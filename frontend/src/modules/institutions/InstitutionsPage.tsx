@@ -16,6 +16,7 @@ import type {
 } from '@/types/institutions'
 import { InstitutionCategoriesTab } from './InstitutionCategoriesTab'
 import { CampusesPanel } from './CampusesPanel'
+import { BrandingAssetsTab } from '@/modules/exams/BrandingAssetsTab'
 
 const instSchema = z.object({
   code: z.string().min(2, 'Institution code is required').max(24),
@@ -70,6 +71,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
   const [currentScheme, setCurrentScheme] = useState('2022 Scheme (NEP)')
   const [activeAy, setActiveAy] = useState('2026-27')
   const [activeTerm, setActiveTerm] = useState('ODD')
+  const [settingsTab, setSettingsTab] = useState<'PROFILE' | 'BRANDING'>('PROFILE')
 
   const { data: institution, isLoading } = useQuery({
     queryKey: ['institution-detail', institutionId],
@@ -200,10 +202,43 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Institutional Configuration</h1>
         <p className="text-sm text-slate-500">
-          Manage profile, affiliation, academic defaults, and campuses for {institution.name}.
+          Manage profile, affiliation, academic defaults, campuses, and print branding/signatures for {institution.name}.
         </p>
       </div>
 
+      <div className="flex gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setSettingsTab('PROFILE')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition ${
+            settingsTab === 'PROFILE'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Profile, Defaults &amp; Campuses
+        </button>
+        <button
+          type="button"
+          onClick={() => setSettingsTab('BRANDING')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition ${
+            settingsTab === 'BRANDING'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Branding, Signatures &amp; Photos
+        </button>
+      </div>
+
+      {settingsTab === 'BRANDING' ? (
+        <BrandingAssetsTab
+          institutionId={institutionId}
+          canManageBranding={canEdit}
+          canManagePhotos={canEdit}
+        />
+      ) : (
+      <>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <form
           onSubmit={handleSubmit((v) => updateProfileMutation.mutate(v))}
@@ -396,6 +431,8 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
         <h2 className="text-sm font-semibold text-slate-900">Campus Configuration</h2>
         <CampusesPanel institutionId={institutionId} canManage={canEdit} />
       </div>
+      </>
+      )}
     </div>
   )
 }

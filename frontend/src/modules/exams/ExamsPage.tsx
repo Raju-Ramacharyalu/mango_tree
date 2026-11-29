@@ -18,7 +18,6 @@ import { EvaluationDeskTab } from './EvaluationDeskTab'
 import { ResultsProcessingTab } from './ResultsProcessingTab'
 import { RevaluationEngineTab } from '@/modules/analytics/RevaluationEngineTab'
 import { SemesterPromotionTab } from '@/modules/academics/SemesterPromotionTab'
-import { BrandingAssetsTab } from './BrandingAssetsTab'
 import { cn } from '@/utils/cn'
 
 const EXAM_TAB_DEFS: Array<{ id: ExamTabId; label: string }> = [
@@ -35,7 +34,6 @@ const EXAM_TAB_DEFS: Array<{ id: ExamTabId; label: string }> = [
   { id: 'results', label: 'Marks & Results' },
   { id: 'revaluation', label: 'Revaluation Engine' },
   { id: 'promotion', label: 'Semester Promotion' },
-  { id: 'branding', label: 'Branding & Photos' },
 ]
 
 export function ExamsPage() {
@@ -57,7 +55,6 @@ export function ExamsPage() {
   const {
     canManageCycles,
     canManageRegistrations,
-    canManageBranding,
     canDecodeBundles,
     canPublishResults,
   } = access.examCapabilities
@@ -359,13 +356,6 @@ export function ExamsPage() {
         <SemesterPromotionTab
           institutionId={activeInstitutionId}
           canManage={canPublishResults}
-        />
-      )}
-      {activeTab === 'branding' && (
-        <BrandingAssetsTab
-          institutionId={activeInstitutionId}
-          canManageBranding={canManageBranding}
-          canManagePhotos={canManageRegistrations}
         />
       )}
     </div>

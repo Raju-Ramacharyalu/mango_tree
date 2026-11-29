@@ -21,7 +21,6 @@ export type ExamTabId =
   | 'results'
   | 'revaluation'
   | 'promotion'
-  | 'branding'
 
 export const ROLE_FALLBACK_META: Record<string, { tier: WorkspaceTier; scope: RoleScopeLevel }> = {
   INSTITUTION_ADMIN: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
@@ -67,7 +66,6 @@ export const ALL_EXAM_TABS: ExamTabId[] = [
   'results',
   'revaluation',
   'promotion',
-  'branding',
 ]
 
 export interface ResolvedWorkspaceAccess {
@@ -200,10 +198,19 @@ export function resolveUserAccess(params: {
     if (instRoles.includes('FINANCE_CLERK')) {
       return ['/front-office', '/exams'].includes(path)
     }
+    if (instRoles.includes('EXAM_STAFF')) {
+      return ['/front-office', '/exams', '/operations', '/student-portal'].includes(path)
+    }
+    if (instRoles.includes('DEPT_COORDINATOR')) {
+      return ['/front-office', '/governance', '/operations', '/exams', '/student-portal'].includes(path)
+    }
     if (instRoles.includes('EVALUATOR')) {
       return ['/faculty-portal', '/exams'].includes(path)
     }
-    return ['/faculty-portal', '/front-office', '/governance', '/operations', '/student-portal', '/academics', '/exams'].includes(path)
+    if (instRoles.includes('FACULTY')) {
+      return ['/faculty-portal', '/exams'].includes(path)
+    }
+    return ['/student-portal'].includes(path)
   }
 
   let allowedExamTabs: ExamTabId[] = ALL_EXAM_TABS
@@ -248,8 +255,8 @@ export function resolveUserAccess(params: {
       allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'forms-qpds']
       canManageRegistrations = true
     } else if (instRoles.includes('FACULTY')) {
-      allowedExamTabs = ['timetable', 'appearing', 'forms-qpds', 'results']
-      canManageRegistrations = true
+      allowedExamTabs = ['timetable', 'appearing']
+      canManageRegistrations = false
     } else if (instRoles.includes('EVALUATOR')) {
       allowedExamTabs = ['eval-desk']
     } else {
