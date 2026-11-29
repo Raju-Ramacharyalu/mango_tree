@@ -42,6 +42,7 @@ interface PromotionCandidate {
   student_id: string
   usn: string
   full_name: string
+  current_enrollment_status?: string
   scheme_batch: number | null
   section_name: string | null
   student_category: string
@@ -135,6 +136,7 @@ export function SemesterPromotionTab({
   const [selectedRuleId, setSelectedRuleId] = useState('AUTO')
   const [targetAy, setTargetAy] = useState(activeAcademicYear || '2026-27')
   const [clearSections, setClearSections] = useState(false)
+  const [markUnpromotedDetained, setMarkUnpromotedDetained] = useState(true)
   const [preview, setPreview] = useState<PromotionPreviewResponse | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [overrideIds, setOverrideIds] = useState<string[]>([])
@@ -261,8 +263,14 @@ export function SemesterPromotionTab({
         throw new Error('Select Program, Source Semester, and Target Semester.')
       }
       if (fromPeriodId === toPeriodId) throw new Error('Target semester must differ from source semester.')
-      if (selectedIds.length === 0 && overrideIds.length === 0) {
-        throw new Error('Select at least one student to promote.')
+      const detainIds =
+        preview?.is_vertical_progression && markUnpromotedDetained
+          ? preview.students
+              .filter((s) => !s.is_eligible && !overrideIds.includes(s.student_id))
+              .map((s) => s.student_id)
+          : []
+      if (selectedIds.length === 0 && overrideIds.length === 0 && detainIds.length === 0) {
+        throw new Error('Select at least one student to promote or mark detained.')
       }
       if (overrideIds.length > 0 && !overrideReason.trim()) {
         throw new Error('Provide an executive override reason for detained student(s).')
@@ -277,14 +285,18 @@ export function SemesterPromotionTab({
         p_override_student_ids: overrideIds,
         p_override_reason: overrideReason.trim() || null,
         p_clear_sections: clearSections,
+        p_detain_student_ids: detainIds,
+        p_detain_reason: preview?.rule_name ? `NFT — ${preview.rule_name}` : 'Vertical Progression Hurdle Not Met (NFT)',
       })
       if (error) throw error
-      return data as { promoted: number; override_promoted: number; total_moved: number }
+      return data as { promoted: number; override_promoted: number; detained?: number; total_moved: number }
     },
     onSuccess: (res) => {
       setErrorMsg(null)
       setNotice(
-        `Promotion complete: ${res.promoted} promoted + ${res.override_promoted} executive-override promoted (${res.total_moved} enrollments updated).`
+        `Promotion complete: ${res.promoted} promoted + ${res.override_promoted} override promoted` +
+          (res.detained ? ` · ${res.detained} marked DETAINED (NFT)` : '') +
+          '.'
       )
       setPreview(null)
       setSelectedIds([])
@@ -839,6 +851,15 @@ export function SemesterPromotionTab({
                   />
                   Clear Section Assignments (re-section next term)
                 </label>
+                <label className="inline-flex items-center gap-1.5 text-amber-900 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={markUnpromotedDetained}
+                    onChange={(e) => setMarkUnpromotedDetained(e.target.checked)}
+                    className="rounded border-amber-400 text-amber-600"
+                  />
+                  Mark unpromoted Even→Odd NFT students as DETAINED
+                </label>
               </div>
 
               <button
@@ -957,7 +978,14 @@ export function SemesterPromotionTab({
                               />
                             </td>
                             <td className="px-3 py-2">
-                              <span className="font-mono font-bold text-slate-900">{s.usn}</span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-bold text-slate-900">{s.usn}</span>
+                                {s.current_enrollment_status === 'DETAINED' && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-900">
+                                    PREV DETAINED
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-slate-600">{s.full_name}</p>
                             </td>
                             <td className="px-3 py-2 text-slate-600">

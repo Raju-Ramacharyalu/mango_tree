@@ -66,6 +66,8 @@ interface StudentCourseRegContext {
   target_term: string
   has_submitted: boolean
   submitted_at: string | null
+  enrollment_status?: string
+  status_block_reason?: string | null
   is_high_priority_pending: boolean
   mandatory_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
   lateral_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
@@ -934,6 +936,14 @@ export function StudentPortalPage() {
                   <span className="font-mono font-semibold text-slate-700 shrink-0">{c.credits} Cr</span>
                 </div>
               ))}
+            </div>
+          </div>
+        ) : courseRegCtx?.status_block_reason ? (
+          <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 text-xs text-amber-950 flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Academic Status: {courseRegCtx.enrollment_status}</p>
+              <p className="mt-1">{courseRegCtx.status_block_reason}</p>
             </div>
           </div>
         ) : !win ? (

@@ -1,18 +1,19 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Store, Receipt, BookOpen, Camera, CreditCard } from 'lucide-react'
+import { Store, Receipt, BookOpen, Camera, CreditCard, UserCheck } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
-import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
+import type { StudentFrontOfficeRecord, StudentLifecycleStatus } from '@/types/frontOffice'
 import { CashBookTab } from './CashBookTab'
 import { CourseRegistrationTab } from './CourseRegistrationTab'
 import { PhotoBoothTab } from './PhotoBoothTab'
 import { TempIdEngineTab } from './TempIdEngineTab'
+import { StudentStatusTab } from './StudentStatusTab'
 import { cn } from '@/utils/cn'
 
-type FrontOfficeTab = 'cash-book' | 'registrations' | 'photo-booth' | 'temp-ids'
+type FrontOfficeTab = 'cash-book' | 'registrations' | 'status-roster' | 'photo-booth' | 'temp-ids'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -77,10 +78,10 @@ export function FrontOfficePage() {
         const { data, error } = await supabase
           .from('students')
           .select(`
-            id, registration_number, admission_number, full_name,
+            id, registration_number, admission_number, full_name, is_active,
             photo_url, photo_pin, photo_upload_count, last_photo_upload,
             student_enrollments (
-              program_id, current_period_id, student_category, is_current,
+              id, program_id, current_period_id, student_category, enrollment_status, is_current,
               programs (code, name, program_level),
               academic_periods (sequence_number, legacy_semester_id),
               academic_sections (section_name),
@@ -142,6 +143,13 @@ export function FrontOfficePage() {
             student_category: String(cur?.student_category ?? 'REGULAR'),
             specialization_code: spec?.code ?? 'GENERAL',
             scheme_batch: batch?.scheme_batch ?? null,
+            enrollment_id: (cur?.id as string | null) ?? null,
+            enrollment_status: (String(
+              cur?.enrollment_status ?? (r.is_active === false ? 'DISCONTINUED' : 'ACTIVE')
+            )
+              .trim()
+              .toUpperCase() || 'ACTIVE') as StudentLifecycleStatus,
+            is_active: Boolean(r.is_active ?? true),
           })
         }
         if (rows.length < pageSize) break
@@ -179,7 +187,9 @@ export function FrontOfficePage() {
           </p>
         </div>
         <span className="text-xs text-slate-500">
-          {loadingStudents ? 'Indexing student roster...' : `${students.length.toLocaleString('en-IN')} active students indexed`}
+          {loadingStudents
+            ? 'Indexing student roster...'
+            : `${students.filter((s) => s.enrollment_status === 'ACTIVE').length.toLocaleString('en-IN')} active · ${students.filter((s) => s.enrollment_status === 'DETAINED').length} detained · ${students.filter((s) => s.enrollment_status === 'DISCONTINUED').length} discontinued`}
         </span>
       </div>
 
@@ -188,6 +198,7 @@ export function FrontOfficePage() {
           [
             { id: 'cash-book', label: 'Cash Book & UTR', icon: Receipt },
             { id: 'registrations', label: 'Course / Summer / ODE', icon: BookOpen },
+            { id: 'status-roster', label: 'Student Status & Roster', icon: UserCheck },
             { id: 'photo-booth', label: 'Student Photo Booth', icon: Camera },
             { id: 'temp-ids', label: 'Temp ID Engine (A4 3×4)', icon: CreditCard },
           ] as const
@@ -225,6 +236,13 @@ export function FrontOfficePage() {
           students={students}
           canManage={!isReadOnlyManagement}
           canApproveCreditOverride={canApproveCreditOverride}
+        />
+      )}
+      {activeTab === 'status-roster' && (
+        <StudentStatusTab
+          institutionId={activeInstitutionId}
+          students={students}
+          canManage={!isReadOnlyManagement}
         />
       )}
       {activeTab === 'photo-booth' && (

@@ -28,6 +28,14 @@ export interface FeeReceiptRow {
   created_at: string
 }
 
+export type StudentLifecycleStatus =
+  | 'ACTIVE'
+  | 'DETAINED'
+  | 'DISCONTINUED'
+  | 'GRADUATED'
+  | 'TRANSFERRED'
+  | 'SUSPENDED'
+
 export interface StudentFrontOfficeRecord {
   id: string
   registration_number: string
@@ -47,4 +55,7 @@ export interface StudentFrontOfficeRecord {
   student_category: string
   specialization_code: string
   scheme_batch: number | null
+  enrollment_id: string | null
+  enrollment_status: StudentLifecycleStatus
+  is_active: boolean
 }

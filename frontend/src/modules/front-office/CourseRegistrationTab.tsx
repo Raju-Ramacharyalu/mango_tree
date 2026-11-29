@@ -448,10 +448,25 @@ export function CourseRegistrationTab({
     return map
   }, [termRegs])
 
+  const excludedNonActiveCounts = useMemo(() => {
+    const targetSemNum = filterSem === 'ALL' ? null : Number(filterSem)
+    let detained = 0
+    let discontinued = 0
+    for (const s of students) {
+      if (filterBranch !== 'ALL' && s.program_code !== filterBranch) continue
+      if (filterLevel !== 'ALL' && s.program_level !== filterLevel) continue
+      if (targetSemNum !== null && s.current_sem !== targetSemNum) continue
+      if (s.enrollment_status === 'DETAINED') detained += 1
+      else if (s.enrollment_status !== 'ACTIVE') discontinued += 1
+    }
+    return { detained, discontinued }
+  }, [students, filterBranch, filterLevel, filterSem])
+
   const trackerCohort = useMemo(() => {
     const targetSemNum = filterSem === 'ALL' ? null : Number(filterSem)
     return students
       .filter((s) => {
+        if (s.enrollment_status !== 'ACTIVE') return false
         if (filterBranch !== 'ALL' && s.program_code !== filterBranch) return false
         if (filterLevel !== 'ALL' && s.program_level !== filterLevel) return false
         if (targetSemNum !== null && s.current_sem !== targetSemNum) return false
@@ -658,6 +673,7 @@ export function CourseRegistrationTab({
   const saveSingleDeskMutation = useMutation({
     mutationFn: async () => {
       if (!activeStudent || !activeStudent.program_id) throw new Error('Select a valid student.')
+      if (activeStudent.enrollment_status !== 'ACTIVE') throw new Error(`Phase 1 Regular registration blocked: student status is ${activeStudent.enrollment_status}.`)
       if ((activeStudent.current_sem % 2 !== 0) !== (activeTerm === 'ODD')) {
         throw new Error(`Term parity mismatch: Active term is ${activeTerm}, student is in Sem ${activeStudent.current_sem}.`)
       }
@@ -746,7 +762,7 @@ export function CourseRegistrationTab({
             const code = (rec.course_code || rec.Course_Code || rec.COURSE_CODE || '').trim().toUpperCase()
             const stu = studentByLookup.get(usn)
             const crs = catalogByCode.get(code)
-            if (!stu || !stu.program_id || !crs) {
+            if (!stu || !stu.program_id || !crs || stu.enrollment_status !== 'ACTIVE') {
               skipped += 1
               continue
             }
@@ -806,6 +822,9 @@ export function CourseRegistrationTab({
     mutationFn: async () => {
       if (!activeSpecialCycle) throw new Error('Select a Target Exam Cycle for this Summer / ODE application.')
       if (!activeStudent || !activeStudent.program_id) throw new Error('Select a valid student first.')
+      if (!['ACTIVE', 'DETAINED'].includes(activeStudent.enrollment_status)) {
+        throw new Error(`Registration Blocked: ${activeStudent.registration_number} is marked ${activeStudent.enrollment_status}.`)
+      }
 
       const chosen = failedCandidates.filter((c) => selectedFailedIds.includes(c.course_id))
       if (chosen.length === 0) throw new Error('Select at least one eligible failed course.')
@@ -1315,6 +1334,12 @@ export function CourseRegistrationTab({
                 <p className="text-xl font-extrabold text-red-700">{trackerStats.pending}</p>
               </div>
             </div>
+            {(excludedNonActiveCounts.detained > 0 || excludedNonActiveCounts.discontinued > 0) && (
+              <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-900">
+                <strong>Excluded from Regular Phase 1 Cohort:</strong> {excludedNonActiveCounts.detained} Detained (NFT —
+                eligible for Arrear/Summer/ODE only) · {excludedNonActiveCounts.discontinued} Discontinued / Graduated.
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
               <div className="flex flex-wrap items-center gap-2">
@@ -1542,6 +1567,18 @@ export function CourseRegistrationTab({
                   </span>
                 )}
                 <span>Category: {activeStudent.student_category}</span>
+                <span
+                  className={cn(
+                    'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                    activeStudent.enrollment_status === 'ACTIVE'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : activeStudent.enrollment_status === 'DETAINED'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-red-100 text-red-800'
+                  )}
+                >
+                  Status: {activeStudent.enrollment_status}
+                </span>
                 {activeStudent.specialization_code !== 'GENERAL' && (
                   <span>Track: {activeStudent.specialization_code}</span>
                 )}
@@ -1549,7 +1586,23 @@ export function CourseRegistrationTab({
             )}
           </div>
 
-          {activeStudent && singleCtx?.found && (
+          {activeStudent && activeStudent.enrollment_status !== 'ACTIVE' && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">
+                  Phase 1 Regular Course Registration Blocked — Student Status: {activeStudent.enrollment_status}
+                </p>
+                <p className="mt-1">
+                  {activeStudent.enrollment_status === 'DETAINED'
+                    ? 'DETAINED (NFT) students cannot register for regular semester classes. Switch to the Summer Rules 1–3 or On-Demand (ODE) tab to register backlogs, or reactivate the student under Student Status & Roster.'
+                    : `${activeStudent.enrollment_status} students are blocked from all course and exam registrations.`}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {activeStudent && activeStudent.enrollment_status === 'ACTIVE' && singleCtx?.found && (
             singleCtx.has_submitted && !editDeskOverride ? (
               <div className="rounded-lg border border-emerald-200 bg-white p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1751,8 +1804,22 @@ export function CourseRegistrationTab({
             </div>
           </div>
 
-          {activeStudent && (
+          {activeStudent && !['ACTIVE', 'DETAINED'].includes(activeStudent.enrollment_status) ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-800 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>
+                <strong>Registration Blocked:</strong> {activeStudent.full_name} ({activeStudent.registration_number}) is
+                marked <strong>{activeStudent.enrollment_status}</strong> and cannot apply for {mode} examinations.
+              </span>
+            </div>
+          ) : activeStudent && (
             <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              {activeStudent.enrollment_status === 'DETAINED' && (
+                <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                  <strong>DETAINED (NFT) Student:</strong> Eligible to register backlogs under {mode} to qualify for
+                  vertical progression / re-admission.
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">
