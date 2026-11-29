@@ -166,7 +166,7 @@ export function ExamsPage() {
                   {activeCyclesGroup.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.is_default_active ? '★ ' : ''}
-                      {c.code} — {c.name} ({c.status.replace('_', ' ')})
+                      {c.code} [{c.program_level ?? 'ALL'}{c.term ? ` · ${c.term}` : ''}] — {c.name} ({c.status.replace('_', ' ')})
                     </option>
                   ))}
                 </optgroup>

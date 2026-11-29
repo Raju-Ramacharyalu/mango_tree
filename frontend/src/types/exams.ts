@@ -1,5 +1,9 @@
 export type ExamCycleType = 'REGULAR' | 'ARREAR' | 'SUPPLEMENTARY' | 'SUMMER' | 'ODE' | 'MAKEUP'
 
+export type ExamCycleTerm = 'ODD' | 'EVEN' | 'SUMMER' | 'SPECIAL'
+
+export type ExamCycleProgramScope = 'ALL' | 'UG' | 'PG' | 'DIPLOMA' | 'INTEGRATED' | 'DOCTORAL'
+
 export type ResultPublishStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'PUBLISHED'
 
 export type ExamCycleStatus =
@@ -34,6 +38,10 @@ export interface ExamCycle {
   name: string
   academic_year: string
   cycle_type: ExamCycleType
+  term?: ExamCycleTerm
+  program_level?: ExamCycleProgramScope
+  target_semesters?: number[] | null
+  scheme_batch?: number | null
   status: ExamCycleStatus
   is_default_active: boolean
   registration_starts_at: string | null

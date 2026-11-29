@@ -3,10 +3,23 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Star, Edit2, Trash2, X, Check } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
-import type { ExamCycle, ExamCycleStatus, ExamCycleType } from '@/types/exams'
+import type {
+  ExamCycle,
+  ExamCycleProgramScope,
+  ExamCycleStatus,
+  ExamCycleTerm,
+  ExamCycleType,
+} from '@/types/exams'
 import { cn } from '@/utils/cn'
 
 const CYCLE_TYPES: ExamCycleType[] = ['REGULAR', 'ARREAR', 'SUPPLEMENTARY', 'SUMMER', 'ODE', 'MAKEUP']
+const CYCLE_TERMS: ExamCycleTerm[] = ['ODD', 'EVEN', 'SUMMER', 'SPECIAL']
+const PROGRAM_SCOPES: Array<{ value: ExamCycleProgramScope; label: string }> = [
+  { value: 'UG', label: 'UG (Undergraduate)' },
+  { value: 'PG', label: 'PG (Postgraduate)' },
+  { value: 'ALL', label: 'UG & PG (All Programs)' },
+  { value: 'DIPLOMA', label: 'Diploma' },
+]
 const CYCLE_STATUSES: ExamCycleStatus[] = [
   'DRAFT',
   'REGISTRATION_OPEN',
@@ -36,6 +49,10 @@ interface CycleFormState {
   name: string
   academic_year: string
   cycle_type: ExamCycleType
+  term: ExamCycleTerm
+  program_level: ExamCycleProgramScope
+  target_semesters: number[]
+  scheme_batch: string
   status: ExamCycleStatus
   is_default_active: boolean
   registration_starts_at: string
@@ -50,6 +67,10 @@ const emptyForm = (): CycleFormState => ({
   name: '',
   academic_year: '2026-27',
   cycle_type: 'REGULAR',
+  term: 'ODD',
+  program_level: 'UG',
+  target_semesters: [1, 3, 5, 7],
+  scheme_batch: '',
   status: 'DRAFT',
   is_default_active: false,
   registration_starts_at: '',
@@ -61,6 +82,14 @@ const emptyForm = (): CycleFormState => ({
 
 const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : '')
 
+function extractError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return String((err as { message: string }).message)
+  }
+  return fallback
+}
+
 export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
   const queryClient = useQueryClient()
   const { activeExamCycleId, setActiveExamCycle, session } = useAppStore()
@@ -69,6 +98,58 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
   const [form, setForm] = useState<CycleFormState>(emptyForm())
   const [formError, setFormError] = useState<string | null>(null)
 
+  const handleCycleTypeChange = (nextType: ExamCycleType) => {
+    let nextTerm: ExamCycleTerm = form.term
+    let nextSems = form.target_semesters
+    if (nextType === 'SUMMER') {
+      nextTerm = 'SUMMER'
+      nextSems = []
+    } else if (nextType === 'ODE' || nextType === 'ARREAR' || nextType === 'SUPPLEMENTARY' || nextType === 'MAKEUP') {
+      nextTerm = 'SPECIAL'
+      nextSems = []
+    } else if (nextType === 'REGULAR') {
+      nextTerm = form.term === 'EVEN' ? 'EVEN' : 'ODD'
+      if (nextSems.length === 0) {
+        nextSems =
+          form.program_level === 'PG'
+            ? nextTerm === 'EVEN'
+              ? [2, 4]
+              : [1, 3]
+            : nextTerm === 'EVEN'
+              ? [2, 4, 6, 8]
+              : [1, 3, 5, 7]
+      }
+    }
+    setForm((f) => ({ ...f, cycle_type: nextType, term: nextTerm, target_semesters: nextSems }))
+  }
+
+  const handleTermChange = (nextTerm: ExamCycleTerm) => {
+    let nextSems = form.target_semesters
+    if (form.cycle_type === 'REGULAR') {
+      if (nextTerm === 'ODD') nextSems = form.program_level === 'PG' ? [1, 3] : [1, 3, 5, 7]
+      else if (nextTerm === 'EVEN') nextSems = form.program_level === 'PG' ? [2, 4] : [2, 4, 6, 8]
+    }
+    setForm((f) => ({ ...f, term: nextTerm, target_semesters: nextSems }))
+  }
+
+  const handleProgramLevelChange = (nextLevel: ExamCycleProgramScope) => {
+    let nextSems = form.target_semesters
+    if (form.cycle_type === 'REGULAR') {
+      if (nextLevel === 'PG') nextSems = form.term === 'EVEN' ? [2, 4] : [1, 3]
+      else if (nextLevel === 'UG' || nextLevel === 'ALL') nextSems = form.term === 'EVEN' ? [2, 4, 6, 8] : [1, 3, 5, 7]
+    }
+    setForm((f) => ({ ...f, program_level: nextLevel, target_semesters: nextSems }))
+  }
+
+  const toggleSemester = (sem: number) => {
+    setForm((f) => ({
+      ...f,
+      target_semesters: f.target_semesters.includes(sem)
+        ? f.target_semesters.filter((s) => s !== sem)
+        : [...f.target_semesters, sem].sort((a, b) => a - b),
+    }))
+  }
+
   const saveMutation = useMutation({
     mutationFn: async () => {
       const code = form.code.trim().toUpperCase()
@@ -76,6 +157,9 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       const academicYear = form.academic_year.trim()
       if (!code || !name || !academicYear) {
         throw new Error('Cycle code, name, and academic year are required.')
+      }
+      if (form.cycle_type === 'REGULAR' && form.target_semesters.length === 0) {
+        throw new Error('Select at least one target semester for a REGULAR exam cycle.')
       }
 
       if (form.is_default_active) {
@@ -88,12 +172,21 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
         if (clearErr) throw clearErr
       }
 
+      const parsedScheme = form.scheme_batch.trim() ? Number(form.scheme_batch.trim()) : null
+      if (parsedScheme !== null && (Number.isNaN(parsedScheme) || parsedScheme < 15 || parsedScheme > 99)) {
+        throw new Error('Scheme Batch must be a 2-digit year like 22, 25, or 26 (or leave blank for All Schemes).')
+      }
+
       const payload = {
         institution_id: institutionId,
         code,
         name,
         academic_year: academicYear,
         cycle_type: form.cycle_type,
+        term: form.term,
+        program_level: form.program_level,
+        target_semesters: form.target_semesters.length > 0 ? form.target_semesters : null,
+        scheme_batch: parsedScheme,
         status: form.status,
         is_default_active: form.is_default_active,
         registration_starts_at: form.registration_starts_at
@@ -140,7 +233,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       setFormError(null)
     },
     onError: (err) => {
-      setFormError(err instanceof Error ? err.message : 'Failed to save exam cycle')
+      setFormError(extractError(err, 'Failed to save exam cycle'))
     },
   })
 
@@ -207,6 +300,10 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       name: cycle.name,
       academic_year: cycle.academic_year,
       cycle_type: cycle.cycle_type,
+      term: cycle.term ?? (cycle.cycle_type === 'SUMMER' ? 'SUMMER' : cycle.cycle_type === 'REGULAR' ? 'ODD' : 'SPECIAL'),
+      program_level: cycle.program_level ?? 'ALL',
+      target_semesters: Array.isArray(cycle.target_semesters) ? cycle.target_semesters : [],
+      scheme_batch: cycle.scheme_batch != null ? String(cycle.scheme_batch) : '',
       status: cycle.status,
       is_default_active: cycle.is_default_active,
       registration_starts_at: toDateInput(cycle.registration_starts_at),
@@ -225,8 +322,8 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
         <div>
           <h2 className="text-base font-semibold text-slate-900">Examination Cycles</h2>
           <p className="text-xs text-slate-500">
-            Manage Regular, Arrear, Summer, and On-Demand (ODE) sessions. The default active cycle drives the global
-            switchboard.
+            Manage Regular, Arrear, Summer, and On-Demand (ODE) sessions scoped by UG/PG, Term Parity, Target
+            Semesters, and Scheme.
           </p>
         </div>
         {canManage && (
@@ -267,7 +364,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               <label className="block text-xs font-medium text-slate-700 mb-1">Cycle Code *</label>
               <input
                 type="text"
-                placeholder="e.g. DEC2026_REG or NOV2026_ODE"
+                placeholder="e.g. DEC2026_UG_ODD or NOV2026_ODE"
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value })}
                 className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
@@ -277,12 +374,13 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               <label className="block text-xs font-medium text-slate-700 mb-1">Cycle Name *</label>
               <input
                 type="text"
-                placeholder="e.g. Odd Semester SEE — December 2026"
+                placeholder="e.g. ODD Semester End Examination — UG Dec 2026 / Jan 2027"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
               />
             </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Academic Year *</label>
               <input
@@ -297,8 +395,8 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               <label className="block text-xs font-medium text-slate-700 mb-1">Cycle Type</label>
               <select
                 value={form.cycle_type}
-                onChange={(e) => setForm({ ...form, cycle_type: e.target.value as ExamCycleType })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+                onChange={(e) => handleCycleTypeChange(e.target.value as ExamCycleType)}
+                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
               >
                 {CYCLE_TYPES.map((t) => (
                   <option key={t} value={t}>
@@ -308,11 +406,58 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               </select>
             </div>
             <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Term / Semester Parity</label>
+              <select
+                value={form.term}
+                onChange={(e) => handleTermChange(e.target.value as ExamCycleTerm)}
+                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
+              >
+                {CYCLE_TERMS.map((t) => (
+                  <option key={t} value={t}>
+                    {t === 'ODD'
+                      ? 'ODD Semester'
+                      : t === 'EVEN'
+                        ? 'EVEN Semester'
+                        : t === 'SUMMER'
+                          ? 'SUMMER Term'
+                          : 'SPECIAL (Any Term / ODE / Arrear)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Program Level (UG / PG)</label>
+              <select
+                value={form.program_level}
+                onChange={(e) => handleProgramLevelChange(e.target.value as ExamCycleProgramScope)}
+                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
+              >
+                {PROGRAM_SCOPES.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Scheme Batch <span className="font-normal text-slate-400">(blank = All)</span>
+              </label>
+              <input
+                type="number"
+                placeholder="All Schemes (or 25 / 26)"
+                value={form.scheme_batch}
+                onChange={(e) => setForm({ ...form, scheme_batch: e.target.value })}
+                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Workflow Status</label>
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value as ExamCycleStatus })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
               >
                 {CYCLE_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -321,6 +466,76 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                 ))}
               </select>
             </div>
+
+            {/* Target Semesters Selector */}
+            <div className="md:col-span-3 rounded-md border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Target Semesters{' '}
+                  <span className="font-normal text-slate-500">
+                    ({form.target_semesters.length === 0 ? 'All Semesters eligible' : `Sem ${form.target_semesters.join(', ')}`})
+                  </span>
+                </label>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, target_semesters: [1, 3, 5, 7] })}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-indigo-50"
+                  >
+                    UG Odd (1,3,5,7)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, target_semesters: [2, 4, 6, 8] })}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-indigo-50"
+                  >
+                    UG Even (2,4,6,8)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, target_semesters: [1, 3] })}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-indigo-50"
+                  >
+                    PG Odd (1,3)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, target_semesters: [2, 4] })}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-indigo-50"
+                  >
+                    PG Even (2,4)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, target_semesters: [] })}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-amber-50"
+                  >
+                    All Sems (Clear)
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => {
+                  const active = form.target_semesters.includes(sem)
+                  return (
+                    <button
+                      key={sem}
+                      type="button"
+                      onClick={() => toggleSemester(sem)}
+                      className={cn(
+                        'rounded-md px-3 py-1 text-xs font-semibold border transition',
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-600 border-slate-300 hover:border-indigo-400'
+                      )}
+                    >
+                      Sem {sem}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Registration Opens</label>
               <input
@@ -406,7 +621,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
             <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
               <tr>
                 <th className="px-4 py-2.5 font-semibold">Cycle</th>
-                <th className="px-4 py-2.5 font-semibold">Type / AY</th>
+                <th className="px-4 py-2.5 font-semibold">Scope (Type / UG-PG / Sem)</th>
                 <th className="px-4 py-2.5 font-semibold">Registration Window</th>
                 <th className="px-4 py-2.5 font-semibold">Exam Dates</th>
                 <th className="px-4 py-2.5 font-semibold">Status</th>
@@ -423,6 +638,10 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               ) : (
                 cycles.map((cycle) => {
                   const isSelected = cycle.id === activeExamCycleId
+                  const semsLabel =
+                    Array.isArray(cycle.target_semesters) && cycle.target_semesters.length > 0
+                      ? `Sem ${cycle.target_semesters.join(', ')}`
+                      : 'All Sems'
                   return (
                     <tr
                       key={cycle.id}
@@ -452,10 +671,27 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                         <p className="text-slate-500 mt-0.5">{cycle.name}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <span className="inline-block rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                          {cycle.cycle_type}
-                        </span>
-                        <p className="text-slate-500 mt-1">{cycle.academic_year}</p>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                            {cycle.cycle_type}
+                          </span>
+                          {cycle.term && (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">
+                              {cycle.term}
+                            </span>
+                          )}
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800">
+                            {cycle.program_level ?? 'ALL'}
+                          </span>
+                          {cycle.scheme_batch != null && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">
+                              {cycle.scheme_batch}S
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-slate-500 mt-1">
+                          AY {cycle.academic_year} · {semsLabel}
+                        </p>
                       </td>
                       <td className="px-4 py-3 text-slate-600">
                         {cycle.registration_starts_at || cycle.registration_ends_at ? (

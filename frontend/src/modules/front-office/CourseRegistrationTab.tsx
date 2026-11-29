@@ -825,6 +825,15 @@ export function CourseRegistrationTab({
       if (!['ACTIVE', 'DETAINED'].includes(activeStudent.enrollment_status)) {
         throw new Error(`Registration Blocked: ${activeStudent.registration_number} is marked ${activeStudent.enrollment_status}.`)
       }
+      if (
+        activeSpecialCycle.program_level &&
+        activeSpecialCycle.program_level !== 'ALL' &&
+        activeSpecialCycle.program_level.toUpperCase() !== activeStudent.program_level.toUpperCase()
+      ) {
+        throw new Error(
+          `Cycle Program Mismatch: Student is ${activeStudent.program_level}, but cycle ${activeSpecialCycle.code} is restricted to ${activeSpecialCycle.program_level}.`
+        )
+      }
 
       const chosen = failedCandidates.filter((c) => selectedFailedIds.includes(c.course_id))
       if (chosen.length === 0) throw new Error('Select at least one eligible failed course.')
@@ -1796,7 +1805,7 @@ export function CourseRegistrationTab({
                   <option value="">Select cycle...</option>
                   {examCycles.map((ec) => (
                     <option key={ec.id} value={ec.id}>
-                      {ec.code} ({ec.cycle_type}) — {ec.name}
+                      {ec.code} ({ec.cycle_type} · {ec.program_level ?? 'ALL'}) — {ec.name}
                     </option>
                   ))}
                 </select>
