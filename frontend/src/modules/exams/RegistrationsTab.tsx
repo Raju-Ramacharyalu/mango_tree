@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { OpenBookSelect, buildCourseFolderOptions } from '@/components/OpenBookSelect'
 import type {
   CourseCatalogOption,
   ExamCycle,
@@ -190,7 +191,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, course_categories(code, is_online)')
+        .select('id, course_code, title, default_credits, course_categories(code, is_online), academic_units(code, name)')
         .eq('institution_id', institutionId)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -198,6 +199,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
       if (error) throw error
       return (data ?? []).map((row) => {
         const cat = unwrap(row.course_categories as { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null)
+        const u = unwrap(row.academic_units as { code: string; name: string } | { code: string; name: string }[] | null)
         return {
           id: row.id as string,
           course_code: row.course_code as string,
@@ -205,6 +207,8 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
           default_credits: Number(row.default_credits ?? 0),
           is_online: Boolean(cat?.is_online),
           category_code: cat?.code ?? null,
+          unit_code: u?.code ?? null,
+          unit_name: u?.name ?? null,
         }
       })
     },
@@ -1046,7 +1050,28 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
 
             {/* Step 2: Pick Courses */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700">2. Add Subjects & Attempt Numbers</label>
+              <label className="block text-xs font-semibold text-slate-700">2. Add Subjects &amp; Attempt Numbers (Open-Book Folders)</label>
+              <OpenBookSelect
+                value=""
+                onChange={(cid) => {
+                  const found = coursesCatalog.find((c) => c.id === cid)
+                  if (!found || selectedCourses.some((x) => x.course.id === found.id)) return
+                  setSelectedCourses((prev) => [
+                    ...prev,
+                    {
+                      course: found,
+                      attempt_number: 1,
+                      registration_category: mapCycleToCourseCategory(cycle.cycle_type),
+                    },
+                  ])
+                }}
+                options={buildCourseFolderOptions(
+                  coursesCatalog.filter((c) => !selectedCourses.some((s) => s.course.id === c.id))
+                )}
+                priorityFolder={selectedStudent?.program_code ?? null}
+                placeholder="Open department folder & click a course to add..."
+                searchPlaceholder="Search course code, title, sem, or dept..."
+              />
               <input
                 type="text"
                 placeholder="Filter courses by code or title (e.g. 1BMATC101)..."
@@ -1249,7 +1274,14 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
                   className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
                 >
                   <option value="">Select Program...</option>
-                  {programs.map((p) => (
+                  {programs
+                    .filter(
+                      (p) =>
+                        !cycle.program_level ||
+                        cycle.program_level === 'ALL' ||
+                        p.program_level.toUpperCase() === cycle.program_level.toUpperCase()
+                    )
+                    .map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} — {p.name} ({p.program_level})
                     </option>
@@ -1278,7 +1310,14 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
                   className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
                 >
                   <option value="">Select Period...</option>
-                  {periods.map((per) => (
+                  {periods
+                    .filter(
+                      (per) =>
+                        !Array.isArray(cycle.target_semesters) ||
+                        cycle.target_semesters.length === 0 ||
+                        cycle.target_semesters.includes(per.sequence_number)
+                    )
+                    .map((per) => (
                     <option key={per.id} value={per.id}>
                       {per.code} — {per.name}
                     </option>

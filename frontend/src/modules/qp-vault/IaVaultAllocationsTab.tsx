@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { OpenBookSelect, buildCourseFolderOptions, buildStaffFolderOptions, type OpenBookOption } from '@/components/OpenBookSelect'
 import type { ExamCycle } from '@/types/exams'
 import type {
   IaDescriptiveQuestion,
@@ -33,12 +34,13 @@ interface Props {
   institutionId: string
   institutionName: string
   cycle: ExamCycle | null
-  courses: Array<{ id: string; course_code: string; title: string; course_type: string }>
-  staff: Array<{ id: string; employee_code: string; full_name: string; branch_label: string | null; department_label: string | null }>
+  courses: Array<{ id: string; course_code: string; title: string; course_type: string; unit_code?: string | null; unit_name?: string | null }>
+  staff: Array<{ id: string; employee_code: string; full_name: string; designation?: string; branch_label: string | null; department_label: string | null; unit_code?: string | null; unit_name?: string | null }>
   sectionTeacherMap: Map<string, string[]>
   allocations: IaQpAllocationRow[]
   coePrivateKeyPem: string
   canManage: boolean
+  preferredDept?: string | string[] | null
   mode?: 'ALLOCATE' | 'COE_VAULT' | 'BOTH'
 }
 
@@ -52,6 +54,7 @@ export function IaVaultAllocationsTab({
   allocations,
   coePrivateKeyPem,
   canManage,
+  preferredDept,
   mode = 'BOTH',
 }: Props) {
   const showAssignForm = canManage && mode !== 'COE_VAULT'
@@ -75,6 +78,24 @@ export function IaVaultAllocationsTab({
     const others = staff.filter((s) => !teacherIds.has(s.id))
     return { teachers, others }
   }, [selectedCourse, staff, sectionTeacherMap])
+
+  const courseFolderOptions = useMemo(() => buildCourseFolderOptions(courses), [courses])
+
+  const staffFolderOptions = useMemo<OpenBookOption[]>(() => {
+    const teacherOptions: OpenBookOption[] = sortedStaffForCourse.teachers.map((s) => ({
+      value: s.id,
+      label: `★ ${s.full_name} (${s.employee_code})`,
+      folder: '★ Assigned Section Teachers',
+      badge: 'Section Teacher',
+      searchText: `${s.full_name} ${s.employee_code} section teacher`.toLowerCase(),
+    }))
+    return [...teacherOptions, ...buildStaffFolderOptions(sortedStaffForCourse.others)]
+  }, [sortedStaffForCourse])
+
+  const staffPriorityFolders = useMemo(() => {
+    const base = Array.isArray(preferredDept) ? preferredDept : preferredDept ? [preferredDept] : []
+    return sortedStaffForCourse.teachers.length > 0 ? ['★ Assigned Section Teachers', ...base] : base
+  }, [preferredDept, sortedStaffForCourse.teachers.length])
 
   const filteredAllocations = useMemo(
     () => allocations.filter((a) => a.ia_number === iaNumber),
@@ -321,10 +342,9 @@ export function IaVaultAllocationsTab({
             </div>
             <div className="md:col-span-2">
               <label className="block font-medium text-slate-700 mb-1">Course</label>
-              <select
+              <OpenBookSelect
                 value={courseId}
-                onChange={(e) => {
-                  const id = e.target.value
+                onChange={(id) => {
                   setCourseId(id)
                   const c = courses.find((x) => x.id === id)
                   if (c && (c.course_type === 'OMR' || /1BKSK|1BKBK|1BENG|OMR/i.test(c.course_code))) {
@@ -333,41 +353,22 @@ export function IaVaultAllocationsTab({
                     setQpPattern('DESCRIPTIVE')
                   }
                 }}
-                className="w-full rounded border border-slate-300 px-2 py-1.5"
-              >
-                <option value="">Select course...</option>
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.course_code} — {c.title}
-                  </option>
-                ))}
-              </select>
+                options={courseFolderOptions}
+                priorityFolder={preferredDept}
+                placeholder="Open folder & select course..."
+                searchPlaceholder="Search course code, title, sem, or dept..."
+              />
             </div>
             <div>
               <label className="block font-medium text-slate-700 mb-1">Faculty (Section Teachers First)</label>
-              <select
+              <OpenBookSelect
                 value={staffId}
-                onChange={(e) => setStaffId(e.target.value)}
-                className="w-full rounded border border-slate-300 px-2 py-1.5"
-              >
-                <option value="">Select faculty...</option>
-                {sortedStaffForCourse.teachers.length > 0 && (
-                  <optgroup label="★ Assigned Section Teachers">
-                    {sortedStaffForCourse.teachers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        ★ {s.full_name} ({s.employee_code})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <optgroup label="All Institution Faculty">
-                  {sortedStaffForCourse.others.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.full_name} ({s.employee_code})
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
+                onChange={setStaffId}
+                options={staffFolderOptions}
+                priorityFolder={staffPriorityFolders}
+                placeholder="Open folder & select faculty..."
+                searchPlaceholder="Search faculty name, ID, or department..."
+              />
             </div>
             <div>
               <label className="block font-medium text-slate-700 mb-1">Pattern / Sets</label>

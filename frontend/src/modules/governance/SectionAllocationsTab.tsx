@@ -5,6 +5,7 @@ import { Plus, ArrowRightLeft, CheckCircle2, AlertTriangle, Trash2, Upload } fro
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { OpenBookSelect, buildCourseFolderOptions, buildStaffFolderOptions } from '@/components/OpenBookSelect'
+import { StudentSectionAllotmentPanel } from './StudentSectionAllotmentPanel'
 import type { ExamCycle } from '@/types/exams'
 import type {
   GovernanceProgramRow,
@@ -23,7 +24,8 @@ interface Props {
   allocations: SectionAllocationRow[]
   isFirstYearDean: boolean
   scopedUnitId: string | null
-  preferredDept?: string | null
+  preferredDept?: string | string[] | null
+  allowedProgramIds?: string[] | null
   canManage: boolean
 }
 
@@ -39,6 +41,7 @@ export function SectionAllocationsTab({
   isFirstYearDean,
   scopedUnitId,
   preferredDept,
+  allowedProgramIds,
   canManage,
 }: Props) {
   const queryClient = useQueryClient()
@@ -46,6 +49,7 @@ export function SectionAllocationsTab({
   const csvRef = useRef<HTMLInputElement | null>(null)
   const [importingCsv, setImportingCsv] = useState(false)
 
+  const [subView, setSubView] = useState<'FACULTY' | 'STUDENTS'>('FACULTY')
   const [programId, setProgramId] = useState('')
   const [semesterNumber, setSemesterNumber] = useState(isFirstYearDean ? 1 : 3)
   const [sectionName, setSectionName] = useState('A')
@@ -55,10 +59,15 @@ export function SectionAllocationsTab({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const visiblePrograms = useMemo(() => {
+    if (allowedProgramIds && allowedProgramIds.length > 0) {
+      const set = new Set(allowedProgramIds)
+      const matched = programs.filter((p) => set.has(p.id))
+      if (matched.length > 0) return matched
+    }
     if (isFirstYearDean || !scopedUnitId) return programs
     const matching = programs.filter((p) => p.academic_unit_id === scopedUnitId)
     return matching.length > 0 ? matching : programs
-  }, [programs, isFirstYearDean, scopedUnitId])
+  }, [programs, isFirstYearDean, scopedUnitId, allowedProgramIds])
 
   const allowedSemesters = useMemo(() => {
     const all = term === 'ODD' ? [1, 3, 5, 7] : [2, 4, 6, 8]
@@ -240,6 +249,37 @@ export function SectionAllocationsTab({
 
   return (
     <div className="space-y-4">
+      <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
+        <button
+          type="button"
+          onClick={() => setSubView('FACULTY')}
+          className={`rounded px-3 py-1.5 font-semibold transition ${
+            subView === 'FACULTY' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Faculty → Course Sections
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubView('STUDENTS')}
+          className={`rounded px-3 py-1.5 font-semibold transition ${
+            subView === 'STUDENTS' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Student → Section Allotment (A / B / C)
+        </button>
+      </div>
+
+      {subView === 'STUDENTS' ? (
+        <StudentSectionAllotmentPanel
+          institutionId={institutionId}
+          academicYear={academicYear}
+          programs={visiblePrograms}
+          allowedSemesters={allowedSemesters}
+          canManage={canManage}
+        />
+      ) : (
+      <>
       {notice && (
         <div className="flex items-center gap-2 rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -460,6 +500,8 @@ export function SectionAllocationsTab({
           </table>
         </div>
       </div>
+      </>
+      )}
     </div>
   )
 }

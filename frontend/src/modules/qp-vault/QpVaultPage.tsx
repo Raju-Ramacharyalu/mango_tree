@@ -84,14 +84,14 @@ export function QpVaultPage() {
   })
 
   const { data: courses = [] } = useQuery<
-    Array<{ id: string; course_code: string; title: string; course_type: string }>
+    Array<{ id: string; course_code: string; title: string; course_type: string; unit_code: string | null; unit_name: string | null }>
   >({
     queryKey: ['qp_vault_courses', activeInstitutionId],
     enabled: Boolean(activeInstitutionId && canCoeVault),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, course_categories(code)')
+        .select('id, course_code, title, course_categories(code), academic_units(code, name)')
         .eq('institution_id', activeInstitutionId!)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -99,11 +99,14 @@ export function QpVaultPage() {
       if (error) throw error
       return (data ?? []).map((c) => {
         const cat = unwrap(c.course_categories as { code: string } | { code: string }[] | null)
+        const u = unwrap(c.academic_units as { code: string; name: string } | { code: string; name: string }[] | null)
         return {
           id: c.id as string,
           course_code: c.course_code as string,
           title: c.title as string,
           course_type: cat?.code ?? 'THEORY',
+          unit_code: u?.code ?? null,
+          unit_name: u?.name ?? null,
         }
       })
     },

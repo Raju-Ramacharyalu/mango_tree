@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Edit2, Trash2, X, Check, Clock, AlertTriangle } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { OpenBookSelect, buildCourseFolderOptions } from '@/components/OpenBookSelect'
 import type { CourseCatalogOption, ExamCycle, ExamSessionCode, ExamTimetableSlot } from '@/types/exams'
 
 interface Props {
@@ -59,7 +60,7 @@ export function TimetableTab({ institutionId, cycle, canManage, canDelete }: Pro
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, course_categories(code, is_online)')
+        .select('id, course_code, title, default_credits, course_categories(code, is_online), academic_units(code, name)')
         .eq('institution_id', institutionId)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -69,6 +70,7 @@ export function TimetableTab({ institutionId, cycle, canManage, canDelete }: Pro
         const cat = unwrap(
           row.course_categories as { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null
         )
+        const u = unwrap(row.academic_units as { code: string; name: string } | { code: string; name: string }[] | null)
         return {
           id: row.id as string,
           course_code: row.course_code as string,
@@ -76,6 +78,8 @@ export function TimetableTab({ institutionId, cycle, canManage, canDelete }: Pro
           default_credits: Number(row.default_credits ?? 0),
           is_online: Boolean(cat?.is_online),
           category_code: cat?.code ?? null,
+          unit_code: u?.code ?? null,
+          unit_name: u?.name ?? null,
         }
       })
     },
@@ -328,19 +332,14 @@ export function TimetableTab({ institutionId, cycle, canManage, canDelete }: Pro
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="md:col-span-2">
               <label className="block text-xs font-medium text-slate-700 mb-1">Course (Non-ONLINE) *</label>
-              <select
+              <OpenBookSelect
                 value={form.course_id}
                 disabled={Boolean(editingId)}
-                onChange={(e) => setForm({ ...form, course_id: e.target.value })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm disabled:bg-slate-100"
-              >
-                <option value="">Select course...</option>
-                {schedulableCourses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.course_code} — {c.title}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setForm({ ...form, course_id: val })}
+                options={buildCourseFolderOptions(schedulableCourses)}
+                placeholder="Open department folder & select course..."
+                searchPlaceholder="Search course code, title, sem, or dept..."
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Exam Date *</label>

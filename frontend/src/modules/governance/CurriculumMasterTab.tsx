@@ -32,7 +32,7 @@ interface Props {
   academicYear: string
   term: 'ODD' | 'EVEN'
   courses: Array<{ id: string; course_code: string; title: string; default_credits: number; course_type?: string; unit_code?: string | null; unit_name?: string | null }>
-  preferredDept?: string | null
+  preferredDept?: string | string[] | null
   canEdit: boolean
 }
 

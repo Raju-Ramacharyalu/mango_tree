@@ -82,6 +82,8 @@ export interface CourseCatalogOption {
   default_credits: number
   is_online: boolean
   category_code: string | null
+  unit_code?: string | null
+  unit_name?: string | null
 }
 
 export interface ExamRegistrationCourseItem {

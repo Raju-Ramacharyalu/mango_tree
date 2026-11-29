@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Book, BookOpen, UserCog, ClipboardCheck, Landmark, FileCheck2, Users } from 'lucide-react'
+import { Book, BookOpen, UserCog, ClipboardCheck, Landmark, FileCheck2, Users, ShieldCheck } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
@@ -18,9 +18,10 @@ import { Faculty360Tab } from './Faculty360Tab'
 import { CieVerificationTab } from './CieVerificationTab'
 import { IaVaultAllocationsTab } from '@/modules/qp-vault/IaVaultAllocationsTab'
 import { BoeAppointmentsTab } from '@/modules/qp-vault/BoeAppointmentsTab'
+import { GovernanceRolesTab } from './GovernanceRolesTab'
 import { cn } from '@/utils/cn'
 
-type GovernanceTab = 'curriculum' | 'allocations' | 'ia-allocations' | 'boe-nominations' | 'faculty-360' | 'cie'
+type GovernanceTab = 'curriculum' | 'allocations' | 'ia-allocations' | 'boe-nominations' | 'faculty-360' | 'cie' | 'roles-committees'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -57,6 +58,28 @@ export function GovernancePage() {
     !isInstitutionWideLead && !isFirstYearDean
       ? (activeMembership?.staffScope?.academic_unit_id ?? null)
       : null
+
+  const { data: myGovScope } = useQuery<{
+    is_institution_wide: boolean
+    is_first_year: boolean
+    active_roles: string[]
+    hod_program_ids: string[]
+    bos_program_ids: string[]
+    bos_course_ids: string[]
+    boe_program_ids: string[]
+    boe_course_ids: string[]
+    priority_folders: string[]
+  }>({
+    queryKey: ['my_governance_scope', activeInstitutionId],
+    enabled: Boolean(activeInstitutionId && context === 'INSTITUTION'),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_my_governance_scope', {
+        p_institution_id: activeInstitutionId!,
+      })
+      if (error) throw error
+      return data
+    },
+  })
 
   const { data: units = [] } = useQuery<GovernanceUnitRow[]>({
     queryKey: ['governance_units', activeInstitutionId],
@@ -304,9 +327,19 @@ export function GovernancePage() {
   }
 
   const instName = activeMembership?.institution.name ?? 'Institution'
-  const preferredDept =
-    activeMembership?.staffScope?.academic_unit_name ??
-    (scopedUnitId ? (units.find((u) => u.id === scopedUnitId)?.code ?? null) : null)
+  const preferredDept: string[] = Array.from(
+    new Set(
+      [
+        ...(myGovScope?.priority_folders ?? []),
+        activeMembership?.staffScope?.academic_unit_code ?? '',
+        activeMembership?.staffScope?.academic_unit_name ?? '',
+        scopedUnitId ? (units.find((u) => u.id === scopedUnitId)?.code ?? '') : '',
+      ].filter(Boolean)
+    )
+  )
+  const canManageRoles =
+    access.effectiveTier === 'ALL' ||
+    instRoles.some((r) => ['PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL', 'EXAM_CONTROLLER', 'ACADEMIC_ADMIN'].includes(r))
   const isLeadOrAdmin = access.effectiveTier === 'ALL' || access.effectiveTier === 'LEAD_TEAM'
   const canEnterCie = access.effectiveTier !== 'MANAGEMENT'
   const showCyclePicker = activeTab === 'ia-allocations' || activeTab === 'boe-nominations' || activeTab === 'cie'
@@ -363,6 +396,7 @@ export function GovernancePage() {
             { id: 'boe-nominations', label: 'BOE Nominations', icon: Users },
             { id: 'faculty-360', label: 'Faculty 360 & Leaves', icon: UserCog },
             { id: 'cie', label: 'Verified CIE Marks', icon: ClipboardCheck },
+            ...(canManageRoles ? [{ id: 'roles-committees' as const, label: 'Roles & BOS/BOE Committees', icon: ShieldCheck }] : []),
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -405,6 +439,7 @@ export function GovernancePage() {
           isFirstYearDean={isFirstYearDean}
           scopedUnitId={scopedUnitId}
           preferredDept={preferredDept}
+          allowedProgramIds={myGovScope?.is_institution_wide ? null : (myGovScope?.hod_program_ids ?? null)}
           canManage={isLeadOrAdmin}
         />
       )}
@@ -419,6 +454,7 @@ export function GovernancePage() {
           allocations={iaAllocations}
           coePrivateKeyPem=""
           canManage={isLeadOrAdmin}
+          preferredDept={preferredDept}
           mode="ALLOCATE"
         />
       )}
@@ -443,6 +479,17 @@ export function GovernancePage() {
           allocations={allocations}
           scopedUnitId={scopedUnitId}
           canManage={isLeadOrAdmin}
+        />
+      )}
+      {activeTab === 'roles-committees' && canManageRoles && (
+        <GovernanceRolesTab
+          institutionId={activeInstitutionId}
+          academicYear={academicYear}
+          staff={staff}
+          units={units}
+          programs={programs}
+          courses={courses}
+          canManage={canManageRoles}
         />
       )}
       {activeTab === 'cie' && (

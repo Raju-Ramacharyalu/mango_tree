@@ -15,7 +15,7 @@ interface Props {
   value: string
   onChange: (value: string) => void
   options: OpenBookOption[]
-  priorityFolder?: string | null
+  priorityFolder?: string | string[] | null
   placeholder?: string
   searchPlaceholder?: string
   disabled?: boolean
@@ -98,11 +98,15 @@ export function buildStaffFolderOptions(
   })
 }
 
-function matchesPriority(folderName: string, priority: string | null | undefined): boolean {
-  if (!priority || !priority.trim()) return false
+function matchesPriority(folderName: string, priority: string | string[] | null | undefined): boolean {
+  if (!priority) return false
+  const list = Array.isArray(priority) ? priority : [priority]
   const f = folderName.toLowerCase()
-  const p = priority.trim().toLowerCase()
-  return f === p || f.startsWith(`${p} `) || f.startsWith(`${p}—`) || f.includes(p)
+  return list.some((item) => {
+    const p = (item ?? '').trim().toLowerCase()
+    if (!p) return false
+    return f === p || f.startsWith(`${p} `) || f.startsWith(`${p}—`) || f.includes(p)
+  })
 }
 
 export function OpenBookSelect({

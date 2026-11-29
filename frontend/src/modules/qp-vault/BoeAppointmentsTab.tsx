@@ -55,7 +55,7 @@ interface Props {
   courses: CourseOption[]
   staff: StaffOption[]
   nominations: BoeNominationRow[]
-  preferredDept?: string | null
+  preferredDept?: string | string[] | null
   canNominate: boolean
   canCoeApprove: boolean
 }

@@ -28,13 +28,16 @@ export const ROLE_FALLBACK_META: Record<string, { tier: WorkspaceTier; scope: Ro
   MANAGEMENT_EXEC: { tier: 'MANAGEMENT', scope: 'INSTITUTION' },
   FINANCE_CONTROLLER: { tier: 'MANAGEMENT', scope: 'INSTITUTION' },
   PRINCIPAL_DIRECTOR: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
+  VICE_PRINCIPAL: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   EXAM_CONTROLLER: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   DEAN_ACADEMICS: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   DEAN_FIRST_YEAR: { tier: 'LEAD_TEAM', scope: 'FIRST_YEAR' },
   ACADEMIC_ADVISOR: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   HOD: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
   BOS_CHAIR: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
+  BOS_MEMBER: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
   BOE_CHAIR: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
+  BOE_MEMBER: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
   ACADEMIC_ADMIN: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   DEPT_ADMIN: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
   FINANCE_CLERK: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
@@ -136,7 +139,7 @@ export function resolveUserAccess(params: {
 
   const isCoeOrExecutiveLead =
     isFullAdmin ||
-    instRoles.some((r) => r === 'EXAM_CONTROLLER' || r === 'PRINCIPAL_DIRECTOR')
+    instRoles.some((r) => r === 'EXAM_CONTROLLER' || r === 'PRINCIPAL_DIRECTOR' || r === 'VICE_PRINCIPAL')
 
   const isFirstYearDean = instRoles.includes('DEAN_FIRST_YEAR')
   const staffUnit = activeMembership?.staffScope?.academic_unit_name
