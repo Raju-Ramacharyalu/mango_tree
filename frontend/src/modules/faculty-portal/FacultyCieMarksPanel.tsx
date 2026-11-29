@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import Papa from 'papaparse'
 import {
@@ -130,6 +130,7 @@ export function FacultyCieMarksPanel({
   faculty,
   allocations,
   onBack,
+  initialAllocation = null,
 }: Props) {
   const { session } = useAppStore()
   const [selectedClass, setSelectedClass] = useState<FacultySectionAllocationItem | null>(null)
@@ -139,6 +140,13 @@ export function FacultyCieMarksPanel({
   const [submissionStatus, setSubmissionStatus] = useState<'DRAFT' | 'SUBMITTED' | 'APPROVED'>('DRAFT')
   const [rows, setRows] = useState<MarkDraft[]>([])
   const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialAllocation && (!selectedClass || selectedClass.id !== initialAllocation.id)) {
+      void handleSelectClass(initialAllocation)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAllocation?.id])
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const hasBosRubrics = bosRubrics.length > 0

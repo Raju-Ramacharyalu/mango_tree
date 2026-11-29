@@ -20,16 +20,18 @@ import {
   CheckCircle2,
   XCircle,
   ExternalLink,
+  CalendarCheck2,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { ExamCycle } from '@/types/exams'
-import type { FacultyPortalSnapshot, FacultySeeDutyItem } from '@/types/facultyPortal'
+import type { FacultyPortalSnapshot, FacultySectionAllocationItem, FacultySeeDutyItem } from '@/types/facultyPortal'
 import { FacultyCieMarksPanel } from './FacultyCieMarksPanel'
+import { FacultyCourseBookPanel } from './FacultyCourseBookPanel'
 import { FacultyIaDrafterPanel } from './FacultyIaDrafterPanel'
 import { cn } from '@/utils/cn'
 
-type FacultyView = 'home' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates'
+type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates'
 
 interface FeedItem {
   id: string
@@ -51,6 +53,7 @@ export function FacultyPortalPage() {
 
   const [view, setView] = useState<FacultyView>('home')
   const [selectedIaId, setSelectedIaId] = useState('')
+  const [selectedBookClass, setSelectedBookClass] = useState<FacultySectionAllocationItem | null>(null)
   const [selectedFacultyCycleId, setSelectedFacultyCycleId] = useState('')
   const [previewInput, setPreviewInput] = useState('')
   const [activePreviewCode, setActivePreviewCode] = useState('')
@@ -290,6 +293,23 @@ export function FacultyPortalPage() {
   // Sub-views shared across Desktop & Mobile layouts
   const renderSubView = () => {
     if (!fac) return null
+    if (view === 'course_book') {
+      return (
+        <FacultyCourseBookPanel
+          institutionId={activeInstitutionId}
+          institutionName={instName}
+          activeCycleId={snapshot?.cycle?.id ?? null}
+          faculty={fac}
+          allocations={allocations}
+          syllabi={syllabi}
+          initialAllocation={selectedBookClass}
+          onBack={() => {
+            setSelectedBookClass(null)
+            setView('home')
+          }}
+        />
+      )
+    }
     if (view === 'ia_marks') {
       return (
         <FacultyCieMarksPanel
@@ -760,7 +780,7 @@ export function FacultyPortalPage() {
                   { label: 'SEE Setting', icon: Lock, bg: 'bg-indigo-100', badge: pendingSeeCount > 0, onClick: () => setView('see_duties') },
                   { label: 'Invigilation', icon: ShieldAlert, bg: 'bg-orange-100', badge: invigDuties.length > 0, onClick: () => setView('invigilation') },
                   { label: 'Evaluation', icon: ClipboardCheck, bg: 'bg-orange-100', badge: evalDuties.length > 0, onClick: () => setView('evaluation') },
-                  { label: 'Syllabus', icon: LayoutGrid, bg: 'bg-orange-100', badge: false, onClick: () => setView('syllabus') },
+                  { label: 'Course Book', icon: CalendarCheck2, bg: 'bg-emerald-100', badge: allocations.length > 0, onClick: () => { setSelectedBookClass(null); setView('course_book') } },
                 ].map(({ label, icon: Icon, bg, badge, onClick }) => (
                   <button
                     key={label}
@@ -776,6 +796,36 @@ export function FacultyPortalPage() {
                   </button>
                 ))}
               </div>
+
+              {allocations.length > 0 && (
+                <div className="rounded-2xl bg-slate-200 p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-extrabold text-slate-900">My Course Books</p>
+                    <span className="text-[11px] font-bold text-indigo-800">{allocations.length} Classes</span>
+                  </div>
+                  {allocations.slice(0, 4).map((cls) => (
+                    <button
+                      key={cls.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedBookClass(cls)
+                        setView('course_book')
+                      }}
+                      className="w-full text-left rounded-xl bg-white p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-mono font-extrabold text-indigo-900">
+                          {cls.course_code} · {cls.program_code} S{cls.semester_number} {cls.section_name}
+                        </p>
+                        <p className="text-[10px] text-slate-500 truncate">{cls.course_title}</p>
+                      </div>
+                      <span className="rounded-lg bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-800 shrink-0">
+                        Attendance →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="rounded-2xl bg-slate-200 p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -890,7 +940,7 @@ export function FacultyPortalPage() {
                     { label: 'SEE QP Setting', icon: Lock, bg: 'bg-indigo-100', badge: pendingSeeCount > 0, onClick: () => setView('see_duties') },
                     { label: 'Invigilation', icon: ShieldAlert, bg: 'bg-orange-100', badge: invigDuties.length > 0, onClick: () => setView('invigilation') },
                     { label: 'Evaluation', icon: ClipboardCheck, bg: 'bg-orange-100', badge: evalDuties.length > 0, onClick: () => setView('evaluation') },
-                    { label: 'BOS Syllabus', icon: LayoutGrid, bg: 'bg-orange-100', badge: false, onClick: () => setView('syllabus') },
+                    { label: 'Course Book (Att/Plan)', icon: CalendarCheck2, bg: 'bg-emerald-100', badge: allocations.length > 0, onClick: () => { setSelectedBookClass(null); setView('course_book') } },
                   ].map(({ label, icon: Icon, bg, badge, onClick }) => (
                     <button
                       key={label}
@@ -906,6 +956,49 @@ export function FacultyPortalPage() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    My Course Books — Attendance, Lesson Plan &amp; CIE ({allocations.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setView('syllabus')}
+                    className="text-xs font-bold text-indigo-600 hover:underline"
+                  >
+                    All BOS Syllabi →
+                  </button>
+                </div>
+                {allocations.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No classroom sections assigned yet. Ask your HOD to map your subjects under <strong>BOS, BOE &amp; CIE → Section Allocations</strong>.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {allocations.map((cls) => (
+                      <button
+                        key={cls.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedBookClass(cls)
+                          setView('course_book')
+                        }}
+                        className="text-left rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 hover:border-indigo-400 hover:bg-white transition space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-extrabold text-indigo-900">{cls.course_code}</span>
+                          <span className="rounded bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                            {cls.program_code} · S{cls.semester_number} · Sec {cls.section_name}
+                          </span>
+                        </div>
+                        <p className="text-xs font-medium text-slate-700 line-clamp-1">{cls.course_title}</p>
+                        <p className="text-[11px] font-bold text-emerald-700">Open Attendance &amp; Lesson Planner →</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">

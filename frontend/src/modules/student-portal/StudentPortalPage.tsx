@@ -18,6 +18,7 @@ import {
   Download,
   ClipboardCheck,
   Sparkles,
+  CalendarCheck2,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -33,9 +34,10 @@ import {
   signStudentPhotosWithFallback,
 } from '@/modules/exams/printBranding'
 import { printOfficialCourseRegistrationForms } from '@/modules/front-office/courseRegPrint'
+import { StudentLiveAttendancePanel, type StudentLiveAttendanceResponse } from './StudentLiveAttendancePanel'
 import { cn } from '@/utils/cn'
 
-type PortalSection = 'home' | 'course-reg' | 'results' | 'exams' | 'hall-ticket' | 'subjects' | 'profile'
+type PortalSection = 'home' | 'attendance' | 'course-reg' | 'results' | 'exams' | 'hall-ticket' | 'subjects' | 'profile'
 
 interface StudentCourseRegContext {
   found: boolean
@@ -162,6 +164,19 @@ export function StudentPortalPage() {
       cancelled = true
     }
   }, [activeInstitutionId, snapshot?.student])
+
+  const { data: liveAttendance, isLoading: loadingAttendance } = useQuery<StudentLiveAttendanceResponse>({
+    queryKey: ['student_live_attendance', activeInstitutionId, activePreviewUsn],
+    enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId),
+    queryFn: async () => {
+      const { data, error: rpcErr } = await supabase.rpc('get_student_live_attendance', {
+        p_institution_id: activeInstitutionId!,
+        p_preview_usn: activePreviewUsn.trim() || null,
+      })
+      if (rpcErr) throw rpcErr
+      return data as StudentLiveAttendanceResponse
+    },
+  })
 
   const { data: courseRegCtx, error: courseRegLoadError } = useQuery<StudentCourseRegContext>({
     queryKey: ['student_course_reg_ctx', activeInstitutionId, activePreviewUsn],
@@ -1369,26 +1384,49 @@ export function StudentPortalPage() {
                       <p className="text-[11px] font-mono text-slate-400">USN: {stu.registration_number}</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-3 rounded-2xl bg-[#fff7ed] p-3 text-center">
+                  <div className="grid grid-cols-4 rounded-2xl bg-[#fff7ed] p-2.5 text-center">
                     <div className="border-r border-amber-200/80">
-                      <p className="text-[10px] font-semibold text-amber-600">Current Sem</p>
-                      <p className="text-xl font-extrabold text-amber-700">
+                      <p className="text-[9px] font-semibold text-amber-600">Sem</p>
+                      <p className="text-lg font-extrabold text-amber-700">
                         {String(stu.current_sem).padStart(2, '0')}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setSection('attendance')}
+                      className="border-r border-amber-200/80 hover:bg-amber-100/50 rounded-l"
+                    >
+                      <p className="text-[9px] font-semibold text-amber-600">Att %</p>
+                      <p
+                        className={cn(
+                          'text-lg font-extrabold',
+                          liveAttendance?.overall_percentage == null
+                            ? 'text-slate-500'
+                            : liveAttendance.overall_percentage >= 85
+                              ? 'text-emerald-700'
+                              : liveAttendance.overall_percentage >= 75
+                                ? 'text-amber-700'
+                                : 'text-red-600'
+                        )}
+                      >
+                        {liveAttendance?.overall_percentage != null
+                          ? `${Math.round(liveAttendance.overall_percentage)}%`
+                          : '—'}
+                      </p>
+                    </button>
                     <div className="border-r border-amber-200/80">
-                      <p className="text-[10px] font-semibold text-amber-600">CGPA</p>
-                      <p className="text-xl font-extrabold text-amber-700">
+                      <p className="text-[9px] font-semibold text-amber-600">CGPA</p>
+                      <p className="text-lg font-extrabold text-amber-700">
                         {consolidatedSummary && consolidatedSummary.total_courses > 0
                           ? Number(consolidatedSummary.cgpa).toFixed(2)
                           : 'TBD'}
                       </p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-semibold text-amber-600">Backlogs</p>
+                      <p className="text-[9px] font-semibold text-amber-600">Backlogs</p>
                       <p
                         className={cn(
-                          'text-xl font-extrabold',
+                          'text-lg font-extrabold',
                           (consolidatedSummary?.active_backlogs ?? 0) > 0 ? 'text-red-600' : 'text-emerald-700'
                         )}
                       >
@@ -1433,10 +1471,10 @@ export function StudentPortalPage() {
                         onClick: () => setSection('hall-ticket'),
                       },
                       {
-                        label: 'My Subjects',
-                        icon: BookOpen,
-                        color: 'text-blue-600',
-                        onClick: () => setSection('subjects'),
+                        label: 'Attendance & CIE',
+                        icon: CalendarCheck2,
+                        color: 'text-emerald-600',
+                        onClick: () => setSection('attendance'),
                       },
                       {
                         label: courseRegCtx?.is_high_priority_pending ? 'Course Reg !' : 'Course Reg',
@@ -1516,7 +1554,21 @@ export function StudentPortalPage() {
               </>
             )}
 
-            {section === 'course-reg' && renderCourseRegContent()}
+            {section === 'attendance' && (
+              <StudentLiveAttendancePanel
+                data={liveAttendance}
+                isLoading={loadingAttendance}
+                currentSem={stu.current_sem}
+              />
+            )}
+            {section === 'attendance' && (
+            <StudentLiveAttendancePanel
+              data={liveAttendance}
+              isLoading={loadingAttendance}
+              currentSem={stu.current_sem}
+            />
+          )}
+          {section === 'course-reg' && renderCourseRegContent()}
             {section === 'results' && renderResultsContent()}
             {section === 'exams' && renderExamsContent()}
             {section === 'hall-ticket' && renderHallTicketContent()}
@@ -1602,9 +1654,10 @@ export function StudentPortalPage() {
             </button>
           )}
 
-          <div className="grid grid-cols-6 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
+          <div className="grid grid-cols-7 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
             {(
               [
+                { id: 'attendance', label: 'Attendance & CIE', icon: CalendarCheck2 },
                 { id: 'course-reg', label: courseRegCtx?.is_high_priority_pending ? 'Course Reg (!)' : 'Course Reg', icon: ClipboardCheck },
                 { id: 'results', label: 'Results (*)', icon: Award },
                 { id: 'exams', label: 'Exams & Seat', icon: Calendar },
