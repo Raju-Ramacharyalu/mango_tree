@@ -41,6 +41,12 @@ export interface FacultySeeDutyItem {
   course_code: string
   course_title: string
   department_name: string
+  is_selected?: boolean
+  faculty_response_status?: 'PENDING' | 'ACCEPTED' | 'DECLINED'
+  faculty_responded_at?: string | null
+  faculty_decline_reason?: string | null
+  paper_submitted?: boolean
+  is_received?: boolean
   access_token: string | null
   token_expires_at: string | null
 }

@@ -256,11 +256,16 @@ export function SeeProgressTab({
               ) : (
                 approvedSetters.map((nom) => {
                   const sub = submittedPapers.find((p) => p.nomination_id === nom.id)
+                  const resp = nom.faculty_response_status ?? 'PENDING'
                   const statusLabel = sub
                     ? `Sealed & Submitted (${sub.paper_format})`
                     : nom.is_received
                       ? 'Received (Handwritten / Manual)'
-                      : 'Drafting in Progress'
+                      : resp === 'DECLINED'
+                        ? 'Declined by Setter (Replace)'
+                        : resp === 'ACCEPTED'
+                          ? 'Accepted · Drafting in Progress'
+                          : 'Awaiting Setter Acceptance'
                   return (
                     <tr key={nom.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-mono font-bold text-indigo-900">{nom.course_code}</td>
@@ -273,11 +278,18 @@ export function SeeProgressTab({
                           className={
                             sub || nom.is_received
                               ? 'rounded-full bg-emerald-50 text-emerald-700 px-2.5 py-0.5 text-[11px] font-semibold'
-                              : 'rounded-full bg-amber-50 text-amber-800 px-2.5 py-0.5 text-[11px] font-semibold'
+                              : resp === 'DECLINED'
+                                ? 'rounded-full bg-red-100 text-red-800 px-2.5 py-0.5 text-[11px] font-bold'
+                                : resp === 'ACCEPTED'
+                                  ? 'rounded-full bg-sky-50 text-sky-800 px-2.5 py-0.5 text-[11px] font-semibold'
+                                  : 'rounded-full bg-amber-50 text-amber-800 px-2.5 py-0.5 text-[11px] font-semibold'
                           }
                         >
                           {statusLabel}
                         </span>
+                        {resp === 'DECLINED' && nom.faculty_decline_reason && (
+                          <p className="text-[10px] text-red-700 mt-0.5">{nom.faculty_decline_reason}</p>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         {sub ? (

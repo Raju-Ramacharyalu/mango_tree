@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
   BookOpen,
@@ -17,16 +17,19 @@ import {
   Search,
   ChevronLeft,
   Bell,
+  CheckCircle2,
+  XCircle,
+  ExternalLink,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { ExamCycle } from '@/types/exams'
-import type { FacultyPortalSnapshot } from '@/types/facultyPortal'
+import type { FacultyPortalSnapshot, FacultySeeDutyItem } from '@/types/facultyPortal'
 import { FacultyCieMarksPanel } from './FacultyCieMarksPanel'
 import { FacultyIaDrafterPanel } from './FacultyIaDrafterPanel'
 import { cn } from '@/utils/cn'
 
-type FacultyView = 'home' | 'ia_marks' | 'ia_drafter' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates'
+type FacultyView = 'home' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates'
 
 interface FeedItem {
   id: string
@@ -92,6 +95,46 @@ export function FacultyPortalPage() {
     },
   })
 
+  const { data: seeNominations = [] } = useQuery<FacultySeeDutyItem[]>({
+    queryKey: ['faculty_see_nominations', activeInstitutionId, effectiveFacultyCycleId, activePreviewCode],
+    enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId),
+    queryFn: async () => {
+      const { data, error: sErr } = await supabase.rpc('get_faculty_see_nominations', {
+        p_institution_id: activeInstitutionId!,
+        p_exam_cycle_id: effectiveFacultyCycleId,
+        p_preview_faculty_code: activePreviewCode.trim() || null,
+      })
+      if (sErr) throw sErr
+      return (data ?? []) as FacultySeeDutyItem[]
+    },
+  })
+
+  const respondSeeMutation = useMutation({
+    mutationFn: async ({
+      nominationId,
+      response,
+      reason,
+    }: {
+      nominationId: string
+      response: 'ACCEPTED' | 'DECLINED'
+      reason?: string | null
+    }) => {
+      const { error: rErr } = await supabase.rpc('respond_to_boe_nomination', {
+        p_institution_id: activeInstitutionId!,
+        p_nomination_id: nominationId,
+        p_response: response,
+        p_reason: reason ?? null,
+        p_preview_faculty_code: activePreviewCode.trim() || null,
+      })
+      if (rErr) throw rErr
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['faculty_see_nominations', activeInstitutionId] })
+      queryClient.invalidateQueries({ queryKey: ['faculty_portal_snapshot', activeInstitutionId] })
+      queryClient.invalidateQueries({ queryKey: ['boe_nominations', activeInstitutionId] })
+    },
+  })
+
   if (!activeInstitutionId || context === 'PLATFORM') {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center space-y-2">
@@ -107,7 +150,8 @@ export function FacultyPortalPage() {
   const instName = activeMembership?.institution.name ?? 'Institution'
   const fac = snapshot?.faculty
   const allocations = snapshot?.allocations ?? []
-  const seeDuties = snapshot?.see_duties ?? []
+  const seeDuties: FacultySeeDutyItem[] = seeNominations.length > 0 ? seeNominations : (snapshot?.see_duties ?? [])
+  const pendingSeeCount = seeDuties.filter((d) => !d.paper_submitted && (d.faculty_response_status ?? 'PENDING') !== 'DECLINED').length
   const iaAllocations = snapshot?.ia_allocations ?? []
   const invigDuties = snapshot?.invigilation_duties ?? []
   const evalDuties = snapshot?.evaluation_duties ?? []
@@ -133,16 +177,24 @@ export function FacultyPortalPage() {
 
   const feedItems: FeedItem[] = []
   for (const d of seeDuties) {
+    const resp = d.faculty_response_status ?? 'PENDING'
+    const isDone = Boolean(d.paper_submitted || d.is_received)
     feedItems.push({
       id: `see-${d.id}`,
-      month: 'NOW',
-      date: '!!',
+      month: 'SEE',
+      date: isDone ? '🔒' : resp === 'DECLINED' ? '✕' : resp === 'ACCEPTED' ? '✓' : '!!',
       title: 'SEE QP Setting',
       code: `${d.course_code} — ${d.course_title}`,
-      time: d.access_token ? 'Secure Link Ready' : 'Awaiting Link Export',
-      location: 'Zero-Trust Vault',
-      status: 'Action Required',
-      onClick: () => openSeeSetter(d.access_token),
+      time: isDone
+        ? 'Sealed in COE Vault'
+        : resp === 'DECLINED'
+          ? 'Declined'
+          : resp === 'ACCEPTED'
+            ? (d.access_token ? 'Accepted · Secure Link Ready' : 'Accepted · Awaiting COE Link')
+            : 'Accept or Decline Nomination',
+      location: d.department_name || 'Zero-Trust Vault',
+      status: isDone ? 'Submitted' : resp === 'PENDING' ? 'Accept / Decline' : resp,
+      onClick: () => setView('see_duties'),
     })
   }
   for (const ia of iaAllocations) {
@@ -189,7 +241,7 @@ export function FacultyPortalPage() {
   }
 
   const pendingIaCount = iaAllocations.filter((i) => i.status !== 'SUBMITTED').length
-  const totalBadgeCount = seeDuties.length + pendingIaCount + invigDuties.length + evalDuties.length
+  const totalBadgeCount = pendingSeeCount + pendingIaCount + invigDuties.length + evalDuties.length
   const useMobileLayout = !isDesktopViewport || forceMobilePreview
   const firstInitial = fac?.full_name?.trim().charAt(0).toUpperCase() || 'F'
 
@@ -290,6 +342,142 @@ export function FacultyPortalPage() {
             queryClient.invalidateQueries({ queryKey: ['faculty_portal_snapshot', activeInstitutionId] })
           }
         />
+      )
+    }
+    if (view === 'see_duties') {
+      return (
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setView('home')}
+            className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 hover:underline"
+          >
+            <ChevronLeft className="h-4 w-4" /> Back to Portal
+          </button>
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  SEE Question Paper Setter Nominations ({seeDuties.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Accept or decline your BOE nomination, then open the zero-trust encrypted SEE drafter once COE releases your secure link.
+                </p>
+              </div>
+            </div>
+            {seeDuties.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">
+                No SEE question paper nominations assigned for {snapshot?.cycle?.code ?? 'this cycle'}.
+              </p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                {seeDuties.map((d) => {
+                  const resp = d.faculty_response_status ?? 'PENDING'
+                  const isDone = Boolean(d.paper_submitted || d.is_received)
+                  return (
+                    <div
+                      key={d.id}
+                      className={cn(
+                        'rounded-xl border p-4 space-y-2.5',
+                        isDone
+                          ? 'border-emerald-200 bg-emerald-50/40'
+                          : resp === 'DECLINED'
+                            ? 'border-red-200 bg-red-50/40'
+                            : 'border-slate-200 bg-slate-50/50'
+                      )}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="font-mono text-sm font-bold text-indigo-950">
+                            {d.course_code} — {d.course_title}
+                          </p>
+                          <p className="text-slate-500 mt-0.5">
+                            Dept: {d.department_name} · {d.is_selected === false ? 'Nominated by HOD (Awaiting COE Selection)' : 'COE Approved Appointment'}
+                          </p>
+                        </div>
+                        <span
+                          className={cn(
+                            'rounded-full px-2.5 py-0.5 text-[10px] font-bold',
+                            isDone
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : resp === 'DECLINED'
+                                ? 'bg-red-100 text-red-800'
+                                : resp === 'ACCEPTED'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-amber-100 text-amber-900'
+                          )}
+                        >
+                          {isDone ? 'Sealed & Submitted' : resp}
+                        </span>
+                      </div>
+
+                      {resp === 'DECLINED' && d.faculty_decline_reason && (
+                        <p className="text-[11px] text-red-700">Decline Reason: {d.faculty_decline_reason}</p>
+                      )}
+
+                      {!isDone && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {resp !== 'ACCEPTED' && (
+                            <button
+                              type="button"
+                              disabled={respondSeeMutation.isPending}
+                              onClick={() =>
+                                respondSeeMutation.mutate({ nominationId: d.id, response: 'ACCEPTED' })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Accept Nomination
+                            </button>
+                          )}
+                          {resp !== 'DECLINED' && (
+                            <button
+                              type="button"
+                              disabled={respondSeeMutation.isPending}
+                              onClick={() => {
+                                const reason = window.prompt(
+                                  `Optional reason for declining ${d.course_code} SEE QP setting:`,
+                                  'Scheduling conflict / not handling this subject'
+                                )
+                                if (reason !== null) {
+                                  respondSeeMutation.mutate({
+                                    nominationId: d.id,
+                                    response: 'DECLINED',
+                                    reason,
+                                  })
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-3 py-1.5 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Decline
+                            </button>
+                          )}
+                          {resp === 'ACCEPTED' && (
+                            d.access_token ? (
+                              <button
+                                type="button"
+                                onClick={() => openSeeSetter(d.access_token)}
+                                className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                Open Encrypted SEE Drafter
+                              </button>
+                            ) : (
+                              <span className="text-[11px] font-medium text-slate-600">
+                                ✓ Accepted — waiting for COE Office to issue secure drafter link.
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       )
     }
     if (view === 'invigilation') {
@@ -569,7 +757,7 @@ export function FacultyPortalPage() {
                 {[
                   { label: 'IA Evaluation', icon: FileText, bg: 'bg-indigo-100', badge: false, onClick: () => setView('ia_marks') },
                   { label: 'IA QP Setter', icon: BookOpen, bg: 'bg-indigo-100', badge: pendingIaCount > 0, onClick: () => openIaSetter() },
-                  { label: 'SEE Setting', icon: Lock, bg: 'bg-indigo-100', badge: seeDuties.length > 0, onClick: () => seeDuties[0] ? openSeeSetter(seeDuties[0].access_token) : window.alert('No pending SEE nominations.') },
+                  { label: 'SEE Setting', icon: Lock, bg: 'bg-indigo-100', badge: pendingSeeCount > 0, onClick: () => setView('see_duties') },
                   { label: 'Invigilation', icon: ShieldAlert, bg: 'bg-orange-100', badge: invigDuties.length > 0, onClick: () => setView('invigilation') },
                   { label: 'Evaluation', icon: ClipboardCheck, bg: 'bg-orange-100', badge: evalDuties.length > 0, onClick: () => setView('evaluation') },
                   { label: 'Syllabus', icon: LayoutGrid, bg: 'bg-orange-100', badge: false, onClick: () => setView('syllabus') },
@@ -699,7 +887,7 @@ export function FacultyPortalPage() {
                   {[
                     { label: 'IA Evaluation (CIE)', icon: FileText, bg: 'bg-indigo-100', badge: false, onClick: () => setView('ia_marks') },
                     { label: 'IA QP Setter', icon: BookOpen, bg: 'bg-indigo-100', badge: pendingIaCount > 0, onClick: () => openIaSetter() },
-                    { label: 'SEE QP Setting', icon: Lock, bg: 'bg-indigo-100', badge: seeDuties.length > 0, onClick: () => seeDuties[0] ? openSeeSetter(seeDuties[0].access_token) : window.alert('No pending SEE nominations.') },
+                    { label: 'SEE QP Setting', icon: Lock, bg: 'bg-indigo-100', badge: pendingSeeCount > 0, onClick: () => setView('see_duties') },
                     { label: 'Invigilation', icon: ShieldAlert, bg: 'bg-orange-100', badge: invigDuties.length > 0, onClick: () => setView('invigilation') },
                     { label: 'Evaluation', icon: ClipboardCheck, bg: 'bg-orange-100', badge: evalDuties.length > 0, onClick: () => setView('evaluation') },
                     { label: 'BOS Syllabus', icon: LayoutGrid, bg: 'bg-orange-100', badge: false, onClick: () => setView('syllabus') },

@@ -10,6 +10,8 @@ import {
   AlertTriangle,
   RefreshCcw,
   CheckSquare,
+  Trash2,
+  FileText,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -54,9 +56,39 @@ interface Props {
   canCoeApprove: boolean
 }
 
+type TrackerFilter = 'ALL' | 'PENDING_COE' | 'APPROVED' | 'ACCEPTED' | 'DECLINED' | 'SUBMITTED'
+
 function escapeCsvCell(val: string | number | null | undefined): string {
   const s = String(val ?? '').replace(/\r?\n/g, ' ').trim()
   return `"${s.replace(/"/g, '""')}"`
+}
+
+/**
+ * Matches amc-bos-boe-portal QP-setting course eligibility rule:
+ * Excludes Non-Credit, Project, Internship, Seminar, OMR, Online, and Lab courses,
+ * EXCEPT Mechanical / Engineering Drawing CAED subjects (which require descriptive QP setting).
+ */
+function isCourseEligibleForSeeQp(c: CourseOption): boolean {
+  const code = c.course_code.toUpperCase()
+  const title = c.title.toUpperCase()
+  const type = (c.course_type || '').toUpperCase().trim()
+
+  // Explicit Mechanical / Engineering Drawing CAED exception
+  if (/CAED|CED[A-Z0-9]*\d|COMPUTER[- ]?AIDED.*DRAWING|ENGINEERING DRAWING/.test(`${code} ${title}`)) {
+    return true
+  }
+
+  // Exclude Non-Credit, Project, Internship, Seminar, OMR, Online, and Lab categories
+  if (['NON CREDIT', 'NON_CREDIT', 'NC', 'AUDIT', 'PROJECT', 'PRJ', 'INTERNSHIP', 'SEMINAR', 'OMR', 'ONLINE', 'LAB', 'LABORATORY', 'PRACTICAL'].includes(type)) {
+    return false
+  }
+  if (/\b(LAB|LABORATORY|PROJECT|MINI[- ]?PROJECT|INTERNSHIP|SEMINAR|SOFT SKILLS|CONSTITUTION|KANNADA|NSS|YOGA|PHYSICAL EDUCATION)\b/.test(title)) {
+    return false
+  }
+  if (/1B(SKS|ICO|KSK|KBK|ENG|PRJ|IDTL)|25MINT|L\d{2,3}$/.test(code)) {
+    return false
+  }
+  return true
 }
 
 export function BoeAppointmentsTab({
@@ -83,7 +115,9 @@ export function BoeAppointmentsTab({
   const [mobile, setMobile] = useState('')
   const [email, setEmail] = useState('')
   const [isCoeDirectOmr, setIsCoeDirectOmr] = useState(false)
+  const [showAllCoursesOverride, setShowAllCoursesOverride] = useState(false)
   const [deptFilter, setDeptFilter] = useState('ALL')
+  const [statusFilter, setStatusFilter] = useState<TrackerFilter>('ALL')
   const [isExporting, setIsExporting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -94,16 +128,56 @@ export function BoeAppointmentsTab({
     return map
   }, [courses])
 
+  const eligibleCourses = useMemo(() => {
+    if (isCoeDirectOmr) {
+      return courses.filter(
+        (c) => c.course_type.toUpperCase() === 'OMR' || /1BKSK|1BKBK|1BENG|1BICO|OMR/i.test(c.course_code)
+      )
+    }
+    if (showAllCoursesOverride) return courses
+    return courses.filter(isCourseEligibleForSeeQp)
+  }, [courses, isCoeDirectOmr, showAllCoursesOverride])
+
   const departments = useMemo(
     () => Array.from(new Set(nominations.map((n) => n.department_name))).sort(),
     [nominations]
   )
 
-  const filteredNoms = useMemo(
-    () =>
-      nominations.filter((n) => deptFilter === 'ALL' || n.department_name === deptFilter),
+  const deptScopedNoms = useMemo(
+    () => nominations.filter((n) => deptFilter === 'ALL' || n.department_name === deptFilter),
     [nominations, deptFilter]
   )
+
+  const trackerStats = useMemo(() => {
+    let pendingCoe = 0
+    let approved = 0
+    let accepted = 0
+    let declined = 0
+    let submitted = 0
+    for (const n of deptScopedNoms) {
+      const resp = n.faculty_response_status ?? 'PENDING'
+      const isSub = Boolean(n.paper_submitted || n.is_received)
+      if (!n.is_selected) pendingCoe += 1
+      else approved += 1
+      if (resp === 'ACCEPTED') accepted += 1
+      if (resp === 'DECLINED') declined += 1
+      if (isSub) submitted += 1
+    }
+    return { total: deptScopedNoms.length, pendingCoe, approved, accepted, declined, submitted }
+  }, [deptScopedNoms])
+
+  const filteredNoms = useMemo(() => {
+    return deptScopedNoms.filter((n) => {
+      const resp = n.faculty_response_status ?? 'PENDING'
+      const isSub = Boolean(n.paper_submitted || n.is_received)
+      if (statusFilter === 'PENDING_COE') return !n.is_selected
+      if (statusFilter === 'APPROVED') return n.is_selected
+      if (statusFilter === 'ACCEPTED') return resp === 'ACCEPTED'
+      if (statusFilter === 'DECLINED') return resp === 'DECLINED'
+      if (statusFilter === 'SUBMITTED') return isSub
+      return true
+    })
+  }, [deptScopedNoms, statusFilter])
 
   const handlePickInternalStaff = (sid: string) => {
     setSelectedStaffId(sid)
@@ -121,7 +195,7 @@ export function BoeAppointmentsTab({
 
   const addNominationMutation = useMutation({
     mutationFn: async () => {
-      if (!cycle) throw new Error('Select an active Exam Cycle in the sidebar first.')
+      if (!cycle) throw new Error('Select an active Exam Cycle first.')
       const crs = courses.find((c) => c.id === courseId)
       if (!crs) throw new Error('Select a course.')
       if (!setterName.trim() || !email.trim()) {
@@ -140,11 +214,12 @@ export function BoeAppointmentsTab({
         faculty_code: st?.employee_code ?? null,
         setter_name: setterName.trim(),
         designation: designation.trim() || 'Professor',
-        college_name: (facultyType === 'Internal' || isCoeDirectOmr) ? institutionName : collegeName.trim(),
+        college_name: facultyType === 'Internal' || isCoeDirectOmr ? institutionName : collegeName.trim(),
         college_address: collegeAddress.trim(),
         mobile: mobile.trim(),
         email: email.trim().toLowerCase(),
         nomination_status: 'SUBMITTED',
+        faculty_response_status: 'PENDING',
         is_selected: isCoeDirectOmr && canCoeApprove,
         created_by: session?.user.id ?? null,
         updated_by: session?.user.id ?? null,
@@ -179,6 +254,22 @@ export function BoeAppointmentsTab({
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Approval toggle failed'),
   })
 
+  const deleteNominationMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase
+        .from('boe_nominations')
+        .delete()
+        .eq('id', id)
+        .eq('institution_id', institutionId)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      setNotice('Nomination removed.')
+      queryClient.invalidateQueries({ queryKey: ['boe_nominations', institutionId, cycle?.id] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Delete failed'),
+  })
+
   const resetExportMutation = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase
@@ -194,9 +285,11 @@ export function BoeAppointmentsTab({
   })
 
   const handleExportMailMergeCsv = async () => {
-    const pending = nominations.filter((n) => n.is_selected && !n.is_exported)
+    const pending = nominations.filter(
+      (n) => n.is_selected && !n.is_exported && (n.faculty_response_status ?? 'PENDING') !== 'DECLINED'
+    )
     if (pending.length === 0) {
-      setErrorMsg('No newly approved setters waiting for Mail Merge export.')
+      setErrorMsg('No newly approved non-declined setters waiting for Mail Merge export.')
       return
     }
     if (!window.confirm(`Generate 15-day secure links and export Mail Merge CSV for ${pending.length} setters?`)) {
@@ -289,7 +382,9 @@ export function BoeAppointmentsTab({
 
   const handleExportBlueprintJson = () => {
     if (!cycle) return
-    const approved = nominations.filter((n) => n.is_selected)
+    const approved = nominations.filter(
+      (n) => n.is_selected && (n.faculty_response_status ?? 'PENDING') !== 'DECLINED'
+    )
     const blueprint = {
       cycle: {
         id: cycle.id,
@@ -312,6 +407,7 @@ export function BoeAppointmentsTab({
           setter_name: n.setter_name,
           setter_email: n.email,
           department: n.department_name,
+          faculty_response_status: n.faculty_response_status ?? 'PENDING',
         }
       }),
     }
@@ -324,6 +420,51 @@ export function BoeAppointmentsTab({
     URL.revokeObjectURL(url)
   }
 
+  // Official HOD / BOE Chair Nomination Letter PDF (NO confidential COE link exposed!)
+  const printHodNominationLetter = async (nom: BoeNominationRow) => {
+    const branding = await fetchInstitutionBranding(institutionId, institutionName)
+    const crs = courseByCode.get(nom.course_code)
+
+    openBrandedPrintWindow({
+      title: `BOE_Nomination_${nom.course_code}_${nom.setter_name}`,
+      landscape: false,
+      branding,
+      watermarkMode: 'per-page',
+      bodyHtml: `<section class="page">
+        ${renderWatermarkHtml(branding, 'per-page')}
+        <div class="doc-body" style="padding:12px">
+          ${renderBrandedHeaderHtml(
+            branding,
+            'BOARD OF EXAMINERS (BOE) — QUESTION PAPER SETTER NOMINATION',
+            `Department of ${nom.department_name} · Cycle: ${cycle?.code ?? ''} (${cycle?.academic_year ?? ''})`
+          )}
+          <p style="text-align:right;font-weight:600">Date: ${new Date().toLocaleDateString('en-IN')}</p>
+          <p style="margin-top:8px"><strong>To,</strong><br/>The Controller of Examinations (COE),<br/>${escapeHtml(institutionName)}</p>
+          <p style="margin-top:14px"><strong>Subject:</strong> BOE Panel Nomination of Question Paper Setter for <strong>${escapeHtml(nom.course_code)} — ${escapeHtml(crs?.title ?? nom.course_code)}</strong>.</p>
+          <p style="line-height:1.6">Respected Sir / Madam,<br/>
+          The Board of Examiners (BOE) of the Department of <strong>${escapeHtml(nom.department_name)}</strong> hereby nominates the following subject expert for consideration and confidential appointment by the Controller of Examinations:</p>
+          <table style="margin-top:10px">
+            <tbody>
+              <tr><th style="width:170px">Course Code &amp; Title</th><td><strong>${escapeHtml(nom.course_code)}</strong> — ${escapeHtml(crs?.title ?? nom.course_code)}</td></tr>
+              <tr><th>Nominee Name</th><td><strong>${escapeHtml(nom.setter_name)}</strong> (${escapeHtml(nom.designation)})</td></tr>
+              <tr><th>Category</th><td>${escapeHtml(nom.faculty_type)} Examiner</td></tr>
+              <tr><th>Institution / Affiliation</th><td>${escapeHtml(nom.college_name || institutionName)}${nom.college_address ? `, ${escapeHtml(nom.college_address)}` : ''}</td></tr>
+              <tr><th>Contact Details</th><td>Email: ${escapeHtml(nom.email)}${nom.mobile ? ` · Mobile: ${escapeHtml(nom.mobile)}` : ''}</td></tr>
+            </tbody>
+          </table>
+          <p style="font-size:10px;color:#475569;margin-top:12px">
+            <em>Note: Final setter selection, appointment order issuance, and confidential question paper dispatch remain strictly under the Controller of Examinations (COE).</em>
+          </p>
+          <div class="signatures" style="margin-top:46px">
+            <div class="sig-col"><div class="sig-img-wrap"></div><div class="sig-line"></div><span>BOE Chairperson</span></div>
+            <div class="sig-col"><div class="sig-img-wrap"></div><div class="sig-line"></div><span>Head of Department (HOD)</span></div>
+          </div>
+        </div>
+      </section>`,
+    })
+  }
+
+  // Official COE Appointment Order PDF (COE Office only — includes COE signature + encrypted link)
   const printAppointmentOrder = async (nom: BoeNominationRow) => {
     const branding = await fetchInstitutionBranding(institutionId, institutionName)
     const sigMap = await signPrivateAssets([branding.coe_signature_path])
@@ -382,41 +523,59 @@ export function BoeAppointmentsTab({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
             <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <Plus className="h-4 w-4 text-indigo-600" />
-              Nominate BOE Question Paper Setter / COE Internal OMR Assignment
+              {canCoeApprove
+                ? 'Nominate BOE Question Paper Setter / COE Internal OMR Assignment'
+                : 'Nominate BOE Question Paper Setter (HOD / BOE Chair)'}
             </h2>
-            {canCoeApprove && (
-              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-purple-800">
-                <input
-                  type="checkbox"
-                  checked={isCoeDirectOmr}
-                  onChange={(e) => {
-                    setIsCoeDirectOmr(e.target.checked)
-                    if (e.target.checked) setFacultyType('Internal')
-                  }}
-                  className="rounded border-purple-400 text-purple-600"
-                />
-                <CheckSquare className="h-3.5 w-3.5" />
-                Direct COE Internal OMR Assignment (Auto-Approve)
-              </label>
-            )}
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              {!isCoeDirectOmr && (
+                <label className="inline-flex items-center gap-1.5 text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={showAllCoursesOverride}
+                    onChange={(e) => setShowAllCoursesOverride(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  Show All Courses ({courses.length})
+                </label>
+              )}
+              {canCoeApprove && (
+                <label className="inline-flex items-center gap-1.5 font-medium text-purple-800">
+                  <input
+                    type="checkbox"
+                    checked={isCoeDirectOmr}
+                    onChange={(e) => {
+                      setIsCoeDirectOmr(e.target.checked)
+                      if (e.target.checked) setFacultyType('Internal')
+                    }}
+                    className="rounded border-purple-400 text-purple-600"
+                  />
+                  <CheckSquare className="h-3.5 w-3.5" />
+                  Direct COE Internal OMR Assignment (Auto-Approve)
+                </label>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
             <div className="md:col-span-2">
-              <label className="block font-medium text-slate-700 mb-1">Course *</label>
+              <label className="block font-medium text-slate-700 mb-1">
+                Eligible SEE Course *{' '}
+                <span className="font-normal text-slate-400">
+                  ({eligibleCourses.length} shown · excludes Non-Credit/Project/Lab/OMR, keeps CAED)
+                </span>
+              </label>
               <select
                 value={courseId}
                 onChange={(e) => setCourseId(e.target.value)}
                 className="w-full rounded border border-slate-300 px-2.5 py-1.5"
               >
-                <option value="">Select course...</option>
-                {courses
-                  .filter((c) => !isCoeDirectOmr || c.course_type === 'OMR' || /1BKSK|1BKBK|1BENG|OMR/i.test(c.course_code))
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.course_code} — {c.title}
-                    </option>
-                  ))}
+                <option value="">Select eligible course...</option>
+                {eligibleCourses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.course_code} — {c.title}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
@@ -537,14 +696,41 @@ export function BoeAppointmentsTab({
         </div>
       )}
 
-      {/* Appointments Table & COE Exports */}
+      {/* Setter Status Tracker KPI Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs">
+        {(
+          [
+            { id: 'ALL', label: 'Total Nominated', val: trackerStats.total, cls: 'border-slate-200 bg-white text-slate-900' },
+            { id: 'PENDING_COE', label: 'Awaiting COE', val: trackerStats.pendingCoe, cls: 'border-amber-200 bg-amber-50/60 text-amber-900' },
+            { id: 'APPROVED', label: 'COE Approved', val: trackerStats.approved, cls: 'border-indigo-200 bg-indigo-50/60 text-indigo-900' },
+            { id: 'ACCEPTED', label: 'Faculty Accepted', val: trackerStats.accepted, cls: 'border-sky-200 bg-sky-50/60 text-sky-900' },
+            { id: 'DECLINED', label: 'Declined (Replace)', val: trackerStats.declined, cls: 'border-red-200 bg-red-50/70 text-red-800' },
+            { id: 'SUBMITTED', label: 'Paper Submitted', val: trackerStats.submitted, cls: 'border-emerald-200 bg-emerald-50/60 text-emerald-900' },
+          ] as const
+        ).map((card) => (
+          <button
+            key={card.id}
+            type="button"
+            onClick={() => setStatusFilter(card.id)}
+            className={cn(
+              'text-left rounded-lg border p-2.5 transition',
+              card.cls,
+              statusFilter === card.id && 'ring-2 ring-indigo-500'
+            )}
+          >
+            <p className="text-[10px] font-bold uppercase opacity-75">{card.label}</p>
+            <p className="text-lg font-extrabold mt-0.5">{card.val}</p>
+          </button>
+        ))}
+      </div>
+
+      {/* Setter Status Tracker & Appointments Table */}
       <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs">
             <Users className="h-4 w-4 text-indigo-600" />
             <span className="font-semibold text-slate-800">
-              BOE Nominations ({filteredNoms.length} total · {filteredNoms.filter((n) => n.is_selected).length} COE
-              Approved)
+              Setter Status Tracker ({filteredNoms.length} shown)
             </span>
             <select
               value={deptFilter}
@@ -590,7 +776,7 @@ export function BoeAppointmentsTab({
                 <th className="px-3 py-2.5">Course &amp; Dept</th>
                 <th className="px-3 py-2.5">Nominee</th>
                 <th className="px-3 py-2.5">Type / College</th>
-                <th className="px-3 py-2.5">Status</th>
+                <th className="px-3 py-2.5">Pipeline Status</th>
                 <th className="px-3 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
@@ -598,91 +784,151 @@ export function BoeAppointmentsTab({
               {filteredNoms.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                    No BOE setter nominations recorded for this exam cycle yet.
+                    No BOE setter nominations match this filter.
                   </td>
                 </tr>
               ) : (
-                filteredNoms.map((n) => (
-                  <tr key={n.id} className={n.is_selected ? 'bg-emerald-50/40' : ''}>
-                    <td className="px-3 py-2.5">
-                      <span className="font-mono font-bold text-indigo-900">{n.course_code}</span>
-                      <p className="text-[11px] text-slate-500">{n.department_name}</p>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <p className="font-semibold text-slate-900">{n.setter_name}</p>
-                      <p className="text-[11px] text-slate-500">{n.email}</p>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span
-                        className={cn(
-                          'font-semibold',
-                          n.faculty_type === 'External' ? 'text-rose-700' : 'text-indigo-700'
-                        )}
-                      >
-                        {n.faculty_type}
-                      </span>
-                      <p className="text-[11px] text-slate-500 truncate max-w-[180px]">
-                        {n.college_name || institutionName}
-                      </p>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex flex-col gap-1 items-start">
+                filteredNoms.map((n) => {
+                  const resp = n.faculty_response_status ?? 'PENDING'
+                  const isSub = Boolean(n.paper_submitted || n.is_received)
+                  const canDeleteRow = canCoeApprove || (!n.is_selected && !isSub) || resp === 'DECLINED'
+                  return (
+                    <tr
+                      key={n.id}
+                      className={
+                        resp === 'DECLINED'
+                          ? 'bg-red-50/40'
+                          : isSub
+                            ? 'bg-emerald-50/40'
+                            : n.is_selected
+                              ? 'bg-indigo-50/20'
+                              : ''
+                      }
+                    >
+                      <td className="px-3 py-2.5">
+                        <span className="font-mono font-bold text-indigo-900">{n.course_code}</span>
+                        <p className="text-[11px] text-slate-500">{n.department_name}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <p className="font-semibold text-slate-900">{n.setter_name}</p>
+                        <p className="text-[11px] text-slate-500">{n.email}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
                         <span
                           className={cn(
-                            'rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                            n.is_selected ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                            'font-semibold',
+                            n.faculty_type === 'External' ? 'text-rose-700' : 'text-indigo-700'
                           )}
                         >
-                          {n.is_selected ? 'COE Approved' : 'Pending'}
+                          {n.faculty_type}
                         </span>
-                        {n.is_selected && (
-                          <span className="text-[10px] text-slate-500">
-                            {n.is_exported ? '✓ Link Exported' : '★ Ready to Export'}
+                        <p className="text-[11px] text-slate-500 truncate max-w-[170px]">
+                          {n.college_name || institutionName}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap gap-1 items-center">
+                          <span
+                            className={cn(
+                              'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                              n.is_selected ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'
+                            )}
+                          >
+                            {n.is_selected ? 'COE Approved' : 'Pending COE'}
                           </span>
+                          {resp === 'ACCEPTED' && (
+                            <span className="rounded-full bg-sky-100 text-sky-800 px-2 py-0.5 text-[10px] font-bold">
+                              Accepted
+                            </span>
+                          )}
+                          {resp === 'DECLINED' && (
+                            <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold">
+                              Declined
+                            </span>
+                          )}
+                          {isSub && (
+                            <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-bold">
+                              {n.paper_submitted ? 'Submitted in Vault' : 'Received'}
+                            </span>
+                          )}
+                        </div>
+                        {resp === 'DECLINED' && n.faculty_decline_reason && (
+                          <p className="text-[10px] text-red-700 mt-0.5 max-w-[220px] truncate" title={n.faculty_decline_reason}>
+                            Reason: {n.faculty_decline_reason}
+                          </p>
                         )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-                        {canCoeApprove && (
-                          <button
-                            type="button"
-                            onClick={() => printAppointmentOrder(n)}
-                            className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
-                          >
-                            <Printer className="h-3 w-3" />
-                            Order PDF
-                          </button>
+                        {canCoeApprove && n.is_selected && !isSub && resp !== 'DECLINED' && (
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            {n.is_exported ? '✓ Link Exported' : '★ Ready for Mail Merge'}
+                          </p>
                         )}
-                        {canCoeApprove && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              toggleApprovalMutation.mutate({ id: n.id, nextSelected: !n.is_selected })
-                            }
-                            className={
-                              n.is_selected
-                                ? 'rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700'
-                                : 'rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700'
-                            }
-                          >
-                            {n.is_selected ? 'Revoke' : 'Approve'}
-                          </button>
-                        )}
-                        {canCoeApprove && n.is_selected && n.is_exported && (
-                          <button
-                            type="button"
-                            onClick={() => resetExportMutation.mutate(n.id)}
-                            className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 underline hover:text-slate-800"
-                            title="Re-include in next Mail Merge CSV export"
-                          >
-                            <RefreshCcw className="h-2.5 w-2.5" /> Reset
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                          {!canCoeApprove && (
+                            <button
+                              type="button"
+                              onClick={() => printHodNominationLetter(n)}
+                              className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-900 hover:bg-indigo-100"
+                            >
+                              <FileText className="h-3 w-3" />
+                              Nomination PDF
+                            </button>
+                          )}
+                          {canCoeApprove && (
+                            <button
+                              type="button"
+                              onClick={() => printAppointmentOrder(n)}
+                              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                            >
+                              <Printer className="h-3 w-3" />
+                              Order PDF
+                            </button>
+                          )}
+                          {canCoeApprove && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleApprovalMutation.mutate({ id: n.id, nextSelected: !n.is_selected })
+                              }
+                              className={
+                                n.is_selected
+                                  ? 'rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700'
+                                  : 'rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700'
+                              }
+                            >
+                              {n.is_selected ? 'Revoke' : 'Approve'}
+                            </button>
+                          )}
+                          {canCoeApprove && n.is_selected && n.is_exported && (
+                            <button
+                              type="button"
+                              onClick={() => resetExportMutation.mutate(n.id)}
+                              className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 underline hover:text-slate-800"
+                              title="Re-include in next Mail Merge CSV export"
+                            >
+                              <RefreshCcw className="h-2.5 w-2.5" /> Reset
+                            </button>
+                          )}
+                          {canNominate && canDeleteRow && (
+                            <button
+                              type="button"
+                              title="Remove nomination"
+                              onClick={() => {
+                                if (window.confirm(`Remove nomination of ${n.setter_name} for ${n.course_code}?`)) {
+                                  deleteNominationMutation.mutate(n.id)
+                                }
+                              }}
+                              className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>

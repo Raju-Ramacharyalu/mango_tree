@@ -31,6 +31,11 @@ export interface BoeNominationRow {
   is_selected: boolean
   is_exported: boolean
   is_received: boolean
+  faculty_response_status?: 'PENDING' | 'ACCEPTED' | 'DECLINED'
+  faculty_responded_at?: string | null
+  faculty_decline_reason?: string | null
+  paper_submitted?: boolean
+  paper_submitted_at?: string | null
   access_token: string | null
   token_expires_at: string | null
   created_at: string
