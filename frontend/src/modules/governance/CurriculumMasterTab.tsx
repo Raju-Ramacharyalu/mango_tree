@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { OpenBookSelect, buildCourseFolderOptions } from '@/components/OpenBookSelect'
 import type {
   BloomsLevel,
   CourseOutcomeDraft,
@@ -30,7 +31,8 @@ interface Props {
   institutionId: string
   academicYear: string
   term: 'ODD' | 'EVEN'
-  courses: Array<{ id: string; course_code: string; title: string; default_credits: number }>
+  courses: Array<{ id: string; course_code: string; title: string; default_credits: number; course_type?: string; unit_code?: string | null; unit_name?: string | null }>
+  preferredDept?: string | null
   canEdit: boolean
 }
 
@@ -71,12 +73,11 @@ function defaultRubrics(): EvaluationRubricDraft[] {
   ]
 }
 
-export function CurriculumMasterTab({ institutionId, academicYear, term, courses, canEdit }: Props) {
+export function CurriculumMasterTab({ institutionId, academicYear, term, courses, preferredDept, canEdit }: Props) {
   const queryClient = useQueryClient()
   const { session } = useAppStore()
 
   const [selectedCourseId, setSelectedCourseId] = useState('')
-  const [courseFilter, setCourseFilter] = useState('')
   const [syllabusType, setSyllabusType] = useState<SyllabusFormat>('THEORY')
   const [approvalStatus, setApprovalStatus] = useState<SyllabusApprovalStatus>('DRAFT')
   const [modules, setModules] = useState<SyllabusModuleItem[]>(defaultModules)
@@ -105,11 +106,7 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
     },
   })
 
-  const filteredCourses = useMemo(() => {
-    const q = courseFilter.trim().toLowerCase()
-    if (!q) return courses
-    return courses.filter((c) => `${c.course_code} ${c.title}`.toLowerCase().includes(q))
-  }, [courses, courseFilter])
+  const courseFolderOptions = useMemo(() => buildCourseFolderOptions(courses), [courses])
 
   const { data: loadedCurriculum, isFetching } = useQuery({
     queryKey: ['course_curriculum_bundle', institutionId, selectedCourseId, academicYear, term],
@@ -373,39 +370,23 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
         </div>
       )}
 
-      {/* Course Picker */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Filter Course Catalog</label>
-          <input
-            type="text"
-            placeholder="Search code or title..."
-            value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-            className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-          />
-        </div>
-        <div className="md:col-span-2">
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Select Course ({academicYear} · {term} Term)
-          </label>
-          <select
-            value={selectedCourseId}
-            onChange={(e) => {
-              setSelectedCourseId(e.target.value)
-              setNotice(null)
-              setErrorMsg(null)
-            }}
-            className="w-full rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
-          >
-            <option value="">-- Choose a course to configure BOS syllabus &amp; rubrics --</option>
-            {filteredCourses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.course_code} — {c.title} ({c.default_credits} Cr)
-              </option>
-            ))}
-          </select>
-        </div>
+      {/* Open-Book Folder Course Picker */}
+      <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-1.5">
+        <label className="block text-xs font-semibold text-slate-700">
+          Select Course ({academicYear} · {term} Term — Department Open-Book Folders)
+        </label>
+        <OpenBookSelect
+          value={selectedCourseId}
+          onChange={(val) => {
+            setSelectedCourseId(val)
+            setNotice(null)
+            setErrorMsg(null)
+          }}
+          options={courseFolderOptions}
+          priorityFolder={preferredDept}
+          placeholder="-- Open Department Folder & Select Course --"
+          searchPlaceholder="Search course code, title, sem (S1-S8), or department..."
+        />
       </div>
 
       {!selectedCourseId ? (
@@ -716,11 +697,66 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
 
           {/* Section 4: CIE Evaluation Rubrics */}
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <Calculator className="h-4 w-4 text-indigo-600" />
-                4. CIE Evaluation Rubrics
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <Calculator className="h-4 w-4 text-indigo-600" />
+                  4. CIE Evaluation Rubrics (Drives Faculty Portal CIE Grid)
+                </h3>
+                {canEdit && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRubrics([
+                          { component_name: 'IA Tests (Best 2)', component_type: 'THEORY_TEST', max_marks: 50, scaled_to: 25, calculation_logic: 'AVERAGE_BEST_2' },
+                          { component_name: 'AAT / Assignment', component_type: 'CCA_ACTIVITY', max_marks: 25, scaled_to: 25, calculation_logic: 'SUM' },
+                        ])
+                      }
+                      className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      Theory (25+25)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRubrics([
+                          { component_name: 'Theory IA (Best 2)', component_type: 'THEORY_TEST', max_marks: 50, scaled_to: 15, calculation_logic: 'AVERAGE_BEST_2' },
+                          { component_name: 'Theory AAT / Quiz', component_type: 'CCA_ACTIVITY', max_marks: 10, scaled_to: 10, calculation_logic: 'SUM' },
+                          { component_name: 'Lab Conduction & Record', component_type: 'LAB_RECORD', max_marks: 15, scaled_to: 15, calculation_logic: 'SUM' },
+                          { component_name: 'Lab Internal Test', component_type: 'LAB_INTERNAL', max_marks: 50, scaled_to: 10, calculation_logic: 'SCALE_DOWN' },
+                        ])
+                      }
+                      className="rounded border border-purple-200 bg-purple-50 px-2 py-0.5 font-semibold text-purple-800 hover:bg-purple-100"
+                    >
+                      IPCC (15+10+15+10)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRubrics([
+                          { component_name: 'Weekly Conduction & Record', component_type: 'LAB_RECORD', max_marks: 30, scaled_to: 30, calculation_logic: 'SUM' },
+                          { component_name: 'Lab Internal Test', component_type: 'LAB_INTERNAL', max_marks: 50, scaled_to: 20, calculation_logic: 'SCALE_DOWN' },
+                        ])
+                      }
+                      className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      Pure Lab (30+20)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRubrics([
+                          { component_name: 'Continuous Evaluation (PP/NP)', component_type: 'CCA_ACTIVITY', max_marks: 100, scaled_to: 100, calculation_logic: 'SUM' },
+                        ])
+                      }
+                      className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      Non-Credit (100)
+                    </button>
+                  </div>
+                )}
+              </div>
               {canEdit && (
                 <button
                   type="button"

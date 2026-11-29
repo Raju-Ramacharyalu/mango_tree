@@ -89,14 +89,14 @@ export function GovernancePage() {
   })
 
   const { data: courses = [] } = useQuery<
-    Array<{ id: string; course_code: string; title: string; default_credits: number; course_type: string }>
+    Array<{ id: string; course_code: string; title: string; default_credits: number; course_type: string; unit_code: string | null; unit_name: string | null }>
   >({
     queryKey: ['governance_courses', activeInstitutionId],
     enabled: Boolean(activeInstitutionId),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, course_categories(code)')
+        .select('id, course_code, title, default_credits, course_categories(code), academic_units(code, name)')
         .eq('institution_id', activeInstitutionId!)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -104,12 +104,15 @@ export function GovernancePage() {
       if (error) throw error
       return (data ?? []).map((c) => {
         const cat = unwrap(c.course_categories as { code: string } | { code: string }[] | null)
+        const u = unwrap(c.academic_units as { code: string; name: string } | { code: string; name: string }[] | null)
         return {
           id: c.id as string,
           course_code: c.course_code as string,
           title: c.title as string,
           default_credits: Number(c.default_credits ?? 0),
           course_type: cat?.code ?? 'THEORY',
+          unit_code: u?.code ?? null,
+          unit_name: u?.name ?? null,
         }
       })
     },
@@ -301,6 +304,9 @@ export function GovernancePage() {
   }
 
   const instName = activeMembership?.institution.name ?? 'Institution'
+  const preferredDept =
+    activeMembership?.staffScope?.academic_unit_name ??
+    (scopedUnitId ? (units.find((u) => u.id === scopedUnitId)?.code ?? null) : null)
   const isLeadOrAdmin = access.effectiveTier === 'ALL' || access.effectiveTier === 'LEAD_TEAM'
   const canEnterCie = access.effectiveTier !== 'MANAGEMENT'
   const showCyclePicker = activeTab === 'ia-allocations' || activeTab === 'boe-nominations' || activeTab === 'cie'
@@ -382,6 +388,7 @@ export function GovernancePage() {
           academicYear={academicYear}
           term={term}
           courses={courses}
+          preferredDept={preferredDept}
           canEdit={isLeadOrAdmin}
         />
       )}
@@ -397,6 +404,7 @@ export function GovernancePage() {
           allocations={allocations}
           isFirstYearDean={isFirstYearDean}
           scopedUnitId={scopedUnitId}
+          preferredDept={preferredDept}
           canManage={isLeadOrAdmin}
         />
       )}
@@ -422,6 +430,7 @@ export function GovernancePage() {
           courses={courses}
           staff={staff}
           nominations={boeNominations}
+          preferredDept={preferredDept}
           canNominate={isLeadOrAdmin}
           canCoeApprove={false}
         />

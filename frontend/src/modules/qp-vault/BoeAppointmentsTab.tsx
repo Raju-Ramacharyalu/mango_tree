@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { OpenBookSelect, buildCourseFolderOptions, buildStaffFolderOptions } from '@/components/OpenBookSelect'
 import type { ExamCycle } from '@/types/exams'
 import type { BoeNominationRow } from '@/types/qpVault'
 import {
@@ -33,6 +34,8 @@ interface CourseOption {
   course_code: string
   title: string
   course_type: string
+  unit_code?: string | null
+  unit_name?: string | null
 }
 
 interface StaffOption {
@@ -52,6 +55,7 @@ interface Props {
   courses: CourseOption[]
   staff: StaffOption[]
   nominations: BoeNominationRow[]
+  preferredDept?: string | null
   canNominate: boolean
   canCoeApprove: boolean
 }
@@ -98,6 +102,7 @@ export function BoeAppointmentsTab({
   courses,
   staff,
   nominations,
+  preferredDept,
   canNominate,
   canCoeApprove,
 }: Props) {
@@ -137,6 +142,9 @@ export function BoeAppointmentsTab({
     if (showAllCoursesOverride) return courses
     return courses.filter(isCourseEligibleForSeeQp)
   }, [courses, isCoeDirectOmr, showAllCoursesOverride])
+
+  const eligibleCourseFolderOptions = useMemo(() => buildCourseFolderOptions(eligibleCourses), [eligibleCourses])
+  const staffFolderOptions = useMemo(() => buildStaffFolderOptions(staff), [staff])
 
   const departments = useMemo(
     () => Array.from(new Set(nominations.map((n) => n.department_name))).sort(),
@@ -565,18 +573,14 @@ export function BoeAppointmentsTab({
                   ({eligibleCourses.length} shown · excludes Non-Credit/Project/Lab/OMR, keeps CAED)
                 </span>
               </label>
-              <select
+              <OpenBookSelect
                 value={courseId}
-                onChange={(e) => setCourseId(e.target.value)}
-                className="w-full rounded border border-slate-300 px-2.5 py-1.5"
-              >
-                <option value="">Select eligible course...</option>
-                {eligibleCourses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.course_code} — {c.title}
-                  </option>
-                ))}
-              </select>
+                onChange={setCourseId}
+                options={eligibleCourseFolderOptions}
+                priorityFolder={preferredDept || departmentName || null}
+                placeholder="Open department folder & select eligible course..."
+                searchPlaceholder="Search course code, title, sem, or dept..."
+              />
             </div>
             <div>
               <label className="block font-medium text-slate-700 mb-1">Setter Type</label>
@@ -605,18 +609,14 @@ export function BoeAppointmentsTab({
             {facultyType === 'Internal' && (
               <div className="md:col-span-2">
                 <label className="block font-medium text-emerald-800 mb-1">Pick Internal Faculty (Auto-Fill)</label>
-                <select
+                <OpenBookSelect
                   value={selectedStaffId}
-                  onChange={(e) => handlePickInternalStaff(e.target.value)}
-                  className="w-full rounded border border-emerald-300 bg-emerald-50/40 px-2.5 py-1.5"
-                >
-                  <option value="">-- Choose from staff directory --</option>
-                  {staff.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.full_name} ({s.employee_code} · {s.branch_label || s.department_label || 'Staff'})
-                    </option>
-                  ))}
-                </select>
+                  onChange={handlePickInternalStaff}
+                  options={staffFolderOptions}
+                  priorityFolder={preferredDept || departmentName || null}
+                  placeholder="-- Open department folder & pick internal faculty --"
+                  searchPlaceholder="Search faculty name, ID, or department..."
+                />
               </div>
             )}
 

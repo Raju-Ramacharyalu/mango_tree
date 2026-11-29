@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import Papa from 'papaparse'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, ArrowRightLeft, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react'
+import { Plus, ArrowRightLeft, CheckCircle2, AlertTriangle, Trash2, Upload } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { OpenBookSelect, buildCourseFolderOptions, buildStaffFolderOptions } from '@/components/OpenBookSelect'
 import type { ExamCycle } from '@/types/exams'
 import type {
   GovernanceProgramRow,
@@ -16,11 +18,12 @@ interface Props {
   academicYear: string
   term: 'ODD' | 'EVEN'
   programs: GovernanceProgramRow[]
-  courses: Array<{ id: string; course_code: string; title: string; default_credits: number }>
+  courses: Array<{ id: string; course_code: string; title: string; default_credits: number; course_type?: string; unit_code?: string | null; unit_name?: string | null }>
   staff: GovernanceStaffRow[]
   allocations: SectionAllocationRow[]
   isFirstYearDean: boolean
   scopedUnitId: string | null
+  preferredDept?: string | null
   canManage: boolean
 }
 
@@ -35,10 +38,13 @@ export function SectionAllocationsTab({
   allocations,
   isFirstYearDean,
   scopedUnitId,
+  preferredDept,
   canManage,
 }: Props) {
   const queryClient = useQueryClient()
   const { session } = useAppStore()
+  const csvRef = useRef<HTMLInputElement | null>(null)
+  const [importingCsv, setImportingCsv] = useState(false)
 
   const [programId, setProgramId] = useState('')
   const [semesterNumber, setSemesterNumber] = useState(isFirstYearDean ? 1 : 3)
@@ -66,6 +72,80 @@ export function SectionAllocationsTab({
       .filter((s) => s.is_active)
       .sort((a, b) => a.full_name.localeCompare(b.full_name))
   }, [staff])
+
+  const courseFolderOptions = useMemo(() => buildCourseFolderOptions(courses), [courses])
+  const staffFolderOptions = useMemo(() => buildStaffFolderOptions(activeStaff), [activeStaff])
+
+  const handleBulkAllocationCsv = (file: File) => {
+    setImportingCsv(true)
+    setErrorMsg(null)
+    setNotice(null)
+    const progByCode = new Map(programs.map((p) => [p.code.trim().toUpperCase(), p]))
+    const courseByCode = new Map(courses.map((c) => [c.course_code.trim().toUpperCase(), c]))
+    const staffByCode = new Map(activeStaff.map((s) => [s.employee_code.trim().toUpperCase(), s]))
+
+    Papa.parse<Record<string, string>>(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (parsed) => {
+        try {
+          const payloadMap = new Map<string, Record<string, unknown>>()
+          let skipped = 0
+          for (const raw of parsed.data) {
+            const norm: Record<string, string> = {}
+            for (const [k, v] of Object.entries(raw)) norm[k.trim().toLowerCase()] = String(v ?? '').trim()
+            const branch = (norm.branch || norm.branch_code || norm.program_code || '').toUpperCase()
+            const sem = Number(norm.sem || norm.semester || norm.semester_number || 0)
+            const sec = (norm.section || norm.section_name || 'A').toUpperCase()
+            const cCode = (norm.course_code || norm.subject_code || '').toUpperCase()
+            const fCode = (norm.faculty_code || norm.employee_code || norm.faculty_id || '').toUpperCase()
+
+            const prog = progByCode.get(branch)
+            const crs = courseByCode.get(cCode)
+            const st = staffByCode.get(fCode)
+            if (!prog || !crs || !st || !sem || Number.isNaN(sem)) {
+              skipped += 1
+              continue
+            }
+            const key = `${prog.id}::${sem}::${sec}::${crs.id}`
+            payloadMap.set(key, {
+              institution_id: institutionId,
+              exam_cycle_id: cycle?.id ?? null,
+              academic_year: academicYear,
+              term,
+              program_id: prog.id,
+              semester_number: sem,
+              section_name: sec,
+              course_id: crs.id,
+              course_code: crs.course_code,
+              staff_profile_id: st.id,
+              faculty_code: st.employee_code,
+              is_active: true,
+              created_by: session?.user.id ?? null,
+              updated_by: session?.user.id ?? null,
+            })
+          }
+
+          const uniqueRows = Array.from(payloadMap.values())
+          if (uniqueRows.length === 0) {
+            throw new Error(`No valid rows matched (skipped ${skipped}). Expected columns: branch, sem, section, course_code, faculty_code.`)
+          }
+          const { error } = await supabase
+            .from('course_section_allocations')
+            .upsert(uniqueRows, {
+              onConflict: 'institution_id,academic_year,term,program_id,semester_number,section_name,course_id',
+            })
+          if (error) throw error
+          setNotice(`Bulk CSV Sync complete: ${uniqueRows.length} section allocations saved for ${academicYear} ${term}${skipped ? ` (${skipped} unmatched rows skipped)` : ''}.`)
+          queryClient.invalidateQueries({ queryKey: ['governance_allocations', institutionId] })
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : 'Bulk CSV allocation import failed')
+        } finally {
+          setImportingCsv(false)
+        }
+      },
+    })
+  }
 
   const visibleAllocations = useMemo(() => {
     return allocations.filter((a) => {
@@ -229,38 +309,50 @@ export function SectionAllocationsTab({
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Course</label>
-              <select
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Course (Open-Book Folders)</label>
+              <OpenBookSelect
                 value={courseId}
-                onChange={(e) => setCourseId(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
-              >
-                <option value="">Select course...</option>
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.course_code} — {c.title}
-                  </option>
-                ))}
-              </select>
+                onChange={setCourseId}
+                options={courseFolderOptions}
+                priorityFolder={preferredDept || programs.find((p) => p.id === programId)?.code}
+                placeholder="Open folder & pick course..."
+              />
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">Faculty</label>
-              <select
+              <OpenBookSelect
                 value={staffId}
-                onChange={(e) => setStaffId(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
-              >
-                <option value="">Select faculty...</option>
-                {activeStaff.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.full_name} ({s.employee_code})
-                  </option>
-                ))}
-              </select>
+                onChange={setStaffId}
+                options={staffFolderOptions}
+                priorityFolder={preferredDept || programs.find((p) => p.id === programId)?.code}
+                placeholder="Pick faculty..."
+              />
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <input
+                ref={csvRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) handleBulkAllocationCsv(f)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                disabled={importingCsv}
+                onClick={() => csvRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-40"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {importingCsv ? 'Importing CSV...' : 'Bulk CSV Upload (branch, sem, section, course_code, faculty_code)'}
+              </button>
+            </div>
             <button
               type="button"
               disabled={allocateMutation.isPending}
