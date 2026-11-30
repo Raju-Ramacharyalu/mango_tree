@@ -7,13 +7,14 @@ import { resolveUserAccess } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { StudentFrontOfficeRecord, StudentLifecycleStatus } from '@/types/frontOffice'
 import { CashBookTab } from './CashBookTab'
+import { ExamChallansTab } from './ExamChallansTab'
 import { CourseRegistrationTab } from './CourseRegistrationTab'
 import { PhotoBoothTab } from './PhotoBoothTab'
 import { TempIdEngineTab } from './TempIdEngineTab'
 import { StudentStatusTab } from './StudentStatusTab'
 import { cn } from '@/utils/cn'
 
-type FrontOfficeTab = 'cash-book' | 'registrations' | 'status-roster' | 'photo-booth' | 'temp-ids'
+type FrontOfficeTab = 'cash-book' | 'exam-challans' | 'registrations' | 'status-roster' | 'photo-booth' | 'temp-ids'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -197,6 +198,7 @@ export function FrontOfficePage() {
         {(
           [
             { id: 'cash-book', label: 'Cash Book & UTR', icon: Receipt },
+            { id: 'exam-challans', label: 'Exam Challans & Reconcile', icon: CreditCard },
             { id: 'registrations', label: 'Course / Summer / ODE', icon: BookOpen },
             { id: 'status-roster', label: 'Student Status & Roster', icon: UserCheck },
             { id: 'photo-booth', label: 'Student Photo Booth', icon: Camera },
@@ -227,6 +229,23 @@ export function FrontOfficePage() {
           students={students}
           programs={programs}
           canRecordReceipts={!isReadOnlyManagement}
+        />
+      )}
+      {activeTab === 'exam-challans' && (
+        <ExamChallansTab
+          institutionId={activeInstitutionId}
+          institutionName={activeMembership?.institution.name ?? 'Institution'}
+          cycle={activeCycle}
+          students={students}
+          canManage={!isReadOnlyManagement}
+          canReconcile={
+            !isReadOnlyManagement &&
+            (access.effectiveTier === 'ALL' ||
+              access.effectiveTier === 'LEAD_TEAM' ||
+              (activeMembership?.roles ?? []).some((r) =>
+                ['FINANCE_CLERK', 'FINANCE_CONTROLLER', 'DEPT_COORDINATOR'].includes(r)
+              ))
+          }
         />
       )}
       {activeTab === 'registrations' && (

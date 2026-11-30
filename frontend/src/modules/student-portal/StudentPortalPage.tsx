@@ -35,9 +35,10 @@ import {
 } from '@/modules/exams/printBranding'
 import { printOfficialCourseRegistrationForms } from '@/modules/front-office/courseRegPrint'
 import { StudentLiveAttendancePanel, type StudentLiveAttendanceResponse } from './StudentLiveAttendancePanel'
+import { StudentChallansPanel, type StudentChallansResponse } from './StudentChallansPanel'
 import { cn } from '@/utils/cn'
 
-type PortalSection = 'home' | 'attendance' | 'course-reg' | 'results' | 'exams' | 'hall-ticket' | 'subjects' | 'profile'
+type PortalSection = 'home' | 'attendance' | 'challans' | 'course-reg' | 'results' | 'exams' | 'hall-ticket' | 'subjects' | 'profile'
 
 interface StudentCourseRegContext {
   found: boolean
@@ -164,6 +165,19 @@ export function StudentPortalPage() {
       cancelled = true
     }
   }, [activeInstitutionId, snapshot?.student])
+
+  const { data: studentChallans, isLoading: loadingChallans } = useQuery<StudentChallansResponse>({
+    queryKey: ['student_exam_challans', activeInstitutionId, activePreviewUsn],
+    enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId),
+    queryFn: async () => {
+      const { data, error: rpcErr } = await supabase.rpc('get_student_exam_challans', {
+        p_institution_id: activeInstitutionId!,
+        p_preview_usn: activePreviewUsn.trim() || null,
+      })
+      if (rpcErr) throw rpcErr
+      return data as StudentChallansResponse
+    },
+  })
 
   const { data: liveAttendance, isLoading: loadingAttendance } = useQuery<StudentLiveAttendanceResponse>({
     queryKey: ['student_live_attendance', activeInstitutionId, activePreviewUsn],
@@ -1471,6 +1485,16 @@ export function StudentPortalPage() {
                         onClick: () => setSection('hall-ticket'),
                       },
                       {
+                        label: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
+                          ? 'Fee Dispute (!)'
+                          : 'Exam Challans',
+                        icon: ClipboardCheck,
+                        color: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
+                          ? 'text-red-600'
+                          : 'text-amber-600',
+                        onClick: () => setSection('challans'),
+                      },
+                      {
                         label: 'Attendance & CIE',
                         icon: CalendarCheck2,
                         color: 'text-emerald-600',
@@ -1568,6 +1592,14 @@ export function StudentPortalPage() {
               currentSem={stu.current_sem}
             />
           )}
+          {section === 'challans' && (
+            <StudentChallansPanel
+              institutionId={activeInstitutionId}
+              institutionName={activeMembership?.institution.name ?? 'Institution'}
+              data={studentChallans}
+              isLoading={loadingChallans}
+            />
+          )}
           {section === 'course-reg' && renderCourseRegContent()}
             {section === 'results' && renderResultsContent()}
             {section === 'exams' && renderExamsContent()}
@@ -1654,10 +1686,11 @@ export function StudentPortalPage() {
             </button>
           )}
 
-          <div className="grid grid-cols-7 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
+          <div className="grid grid-cols-4 md:grid-cols-8 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
             {(
               [
                 { id: 'attendance', label: 'Attendance & CIE', icon: CalendarCheck2 },
+                { id: 'challans', label: `Fee Challans${(studentChallans?.challans ?? []).some((c) => c.status === 'GENERATED' || c.status === 'DISPUTED') ? ' (!)' : ''}`, icon: ClipboardCheck },
                 { id: 'course-reg', label: courseRegCtx?.is_high_priority_pending ? 'Course Reg (!)' : 'Course Reg', icon: ClipboardCheck },
                 { id: 'results', label: 'Results (*)', icon: Award },
                 { id: 'exams', label: 'Exams & Seat', icon: Calendar },

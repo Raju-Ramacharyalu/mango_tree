@@ -17,6 +17,7 @@ import type {
 import { InstitutionCategoriesTab } from './InstitutionCategoriesTab'
 import { CampusesPanel } from './CampusesPanel'
 import { BrandingAssetsTab } from '@/modules/exams/BrandingAssetsTab'
+import { PaymentChannelsConfigTab } from './PaymentChannelsConfigTab'
 
 const instSchema = z.object({
   code: z.string().min(2, 'Institution code is required').max(24),
@@ -71,7 +72,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
   const [currentScheme, setCurrentScheme] = useState('2022 Scheme (NEP)')
   const [activeAy, setActiveAy] = useState('2026-27')
   const [activeTerm, setActiveTerm] = useState('ODD')
-  const [settingsTab, setSettingsTab] = useState<'PROFILE' | 'BRANDING'>('PROFILE')
+  const [settingsTab, setSettingsTab] = useState<'PROFILE' | 'BRANDING' | 'PAYMENTS'>('PROFILE')
 
   const { data: institution, isLoading } = useQuery({
     queryKey: ['institution-detail', institutionId],
@@ -229,6 +230,17 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
         >
           Branding, Signatures &amp; Photos
         </button>
+        <button
+          type="button"
+          onClick={() => setSettingsTab('PAYMENTS')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition ${
+            settingsTab === 'PAYMENTS'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Payment Channels &amp; Ledger
+        </button>
       </div>
 
       {settingsTab === 'BRANDING' ? (
@@ -236,6 +248,12 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
           institutionId={institutionId}
           canManageBranding={canEdit}
           canManagePhotos={canEdit}
+        />
+      ) : settingsTab === 'PAYMENTS' ? (
+        <PaymentChannelsConfigTab
+          institutionId={institutionId}
+          institutionName={institution.name}
+          canEdit={canEdit}
         />
       ) : (
       <>
