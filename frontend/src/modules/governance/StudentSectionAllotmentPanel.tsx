@@ -89,12 +89,27 @@ export function StudentSectionAllotmentPanel({
             student_id: r.student_id as string,
             usn: stu?.registration_number ?? '—',
             full_name: stu?.full_name ?? '—',
-            current_section: sec?.section_name ?? 'UNASSIGNED',
+            current_section: sec?.section_name ? sec.section_name.trim().toUpperCase() : 'UNASSIGNED',
           }
         })
         .sort((a, b) => a.usn.localeCompare(b.usn, undefined, { numeric: true }))
     },
   })
+
+  const availableSections = useMemo(() => {
+    const set = new Set<string>(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'])
+    for (const s of cohort) {
+      if (s.current_section && s.current_section !== 'UNASSIGNED') set.add(s.current_section)
+    }
+    for (const lbl of sectionLabels.split(',')) {
+      const clean = lbl.trim().toUpperCase()
+      if (clean && clean !== 'UNASSIGNED') set.add(clean)
+    }
+    for (const v of Object.values(draftMap)) {
+      if (v && v !== 'UNASSIGNED') set.add(v.trim().toUpperCase())
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  }, [cohort, sectionLabels, draftMap])
 
   const sectionSummary = useMemo(() => {
     const counts = new Map<string, number>()
@@ -365,7 +380,7 @@ export function StudentSectionAllotmentPanel({
                           className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
                         >
                           <option value="UNASSIGNED">Unassigned</option>
-                          {['A', 'B', 'C', 'D', 'E', 'F'].map((sec) => (
+                          {availableSections.map((sec) => (
                             <option key={sec} value={sec}>Sec {sec}</option>
                           ))}
                         </select>
