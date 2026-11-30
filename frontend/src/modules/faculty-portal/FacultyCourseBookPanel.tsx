@@ -528,7 +528,7 @@ export function FacultyCourseBookPanel({
             <p className="font-bold">No Classroom Sections Allocated Yet</p>
             <p>
               Ask your HOD / Dean to assign your courses &amp; sections under{' '}
-              <strong>BOS, BOE &amp; CIE → Section Allocations</strong>.
+              <strong>Department Desk (HOD) → Section &amp; Faculty Allocations</strong>.
             </p>
           </div>
         ) : (
@@ -862,7 +862,7 @@ export function FacultyCourseBookPanel({
                   <Users className="h-7 w-7 text-slate-300 mx-auto" />
                   <p className="font-bold text-slate-700">No Students Allotted to Section {selectedClass.section_name}</p>
                   <p>
-                    Ask your HOD to allot students under <strong>BOS, BOE &amp; CIE → Section Allocations → Student → Section Allotment</strong>.
+                    Ask your HOD to allot students under <strong>Department Desk (HOD) → Section &amp; Faculty Allocations → Student → Section Allotment</strong>.
                   </p>
                 </div>
               ) : (

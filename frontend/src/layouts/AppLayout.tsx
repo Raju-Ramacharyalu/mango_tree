@@ -49,30 +49,31 @@ const NAV_GROUPS: NavGroupDef[] = [
     title: 'Overview & Intelligence',
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-      { to: '/analytics', label: 'Global Analytics', icon: TrendingUp },
+      { to: '/analytics', label: 'Analytics & Insights', icon: TrendingUp },
+    ],
+  },
+  {
+    id: 'department',
+    title: 'Department & Academics',
+    items: [
+      { to: '/department', label: 'Department Desk (HOD)', icon: BookOpen },
+      { to: '/committees', label: 'BOS & BOE Committees', icon: Landmark },
+      { to: '/academics', label: 'Programs & Catalog', icon: GraduationCap },
     ],
   },
   {
     id: 'coe',
     title: 'COE · Examination Office',
     items: [
-      { to: '/exams', label: 'Examinations', icon: ClipboardList },
+      { to: '/exams', label: 'Examinations (COE)', icon: ClipboardList },
       { to: '/qp-vault', label: 'QP Security Vault', icon: KeyRound },
-      { to: '/operations', label: 'Duties & MIS', icon: Briefcase },
-    ],
-  },
-  {
-    id: 'academic',
-    title: 'Department · BOS & BOE',
-    items: [
-      { to: '/academics', label: 'Academics', icon: GraduationCap },
-      { to: '/governance', label: 'BOS, BOE & CIE', icon: Landmark },
+      { to: '/operations', label: 'Exam Duties & Stores', icon: Briefcase },
     ],
   },
   {
     id: 'front-office',
-    title: 'Front Office & Student Desk',
-    items: [{ to: '/front-office', label: 'Front Office', icon: Store }],
+    title: 'Front Office & Fee Desk',
+    items: [{ to: '/front-office', label: 'Front Office Desk', icon: Store }],
   },
   {
     id: 'portals',
@@ -84,11 +85,11 @@ const NAV_GROUPS: NavGroupDef[] = [
   },
   {
     id: 'system',
-    title: 'Administration & System',
+    title: 'Administration & Setup',
     items: [
-      { to: '/institutions', label: 'Institutions', icon: Building2 },
+      { to: '/institutions', label: 'Institution Setup', icon: Building2 },
       { to: '/organizations', label: 'Organizations', icon: Network },
-      { to: '/users', label: 'Users and Access', icon: Users },
+      { to: '/users', label: 'Users & Access', icon: Users },
       { to: '/configuration', label: 'Configuration', icon: Sliders },
       { to: '/data-management', label: 'Data Management', icon: Database },
       { to: '/audit-logs', label: 'Audit Logs', icon: ShieldCheck },

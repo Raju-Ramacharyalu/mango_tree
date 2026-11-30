@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Book, BookOpen, UserCog, ClipboardCheck, Landmark, FileCheck2, Users, ShieldCheck } from 'lucide-react'
 import { supabase } from '@/services/supabase'
@@ -29,8 +29,17 @@ function unwrap<T>(val: T | T[] | null | undefined): T | null {
   return Array.isArray(val) ? (val[0] ?? null) : val
 }
 
-export function GovernancePage() {
-  const [activeTab, setActiveTab] = useState<GovernanceTab>('curriculum')
+export function GovernancePage({
+  workspaceMode = 'all',
+}: {
+  workspaceMode?: 'department' | 'committees' | 'all'
+}) {
+  const defaultTab: GovernanceTab = workspaceMode === 'department' ? 'allocations' : 'curriculum'
+  const [activeTab, setActiveTab] = useState<GovernanceTab>(defaultTab)
+
+  useEffect(() => {
+    setActiveTab(workspaceMode === 'department' ? 'allocations' : 'curriculum')
+  }, [workspaceMode])
 
   const {
     context,
@@ -349,10 +358,19 @@ export function GovernancePage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">BOS, BOE &amp; CIE Governance</h1>
+          <h1 className="text-xl font-bold text-slate-900">
+            {workspaceMode === 'department'
+              ? 'Department Desk (HOD / Dean)'
+              : workspaceMode === 'committees'
+                ? 'BOS & BOE Committees'
+                : 'Department, BOS & BOE Governance'}
+          </h1>
           <p className="text-sm text-slate-500">
-            Department academic hub: Syllabus &amp; CO-PO, Section &amp; IA QP Allocations, BOE Setter Nominations,
-            Faculty 360, and Verified CIE ({access.scopeBadge}).
+            {workspaceMode === 'department'
+              ? `HOD & Dean Operations: Student & Faculty Section Allocations, Verified CIE Marks, IA QP Setters, Faculty 360, and Cadre Compliance (${access.scopeBadge}).`
+              : workspaceMode === 'committees'
+                ? `Statutory Academic & Exam Governance: BOS Syllabus & CIE Rubrics, BOE Setter Nominations, and Committee Appointments (${access.scopeBadge}).`
+                : `Combined Department & Statutory Committees workspace (${access.scopeBadge}).`}
           </p>
         </div>
 
@@ -390,16 +408,34 @@ export function GovernancePage() {
 
       <div className="border-b border-slate-200 flex gap-5 text-sm overflow-x-auto">
         {(
-          [
-            { id: 'curriculum', label: 'BOS Curriculum', icon: Book },
-            { id: 'allocations', label: 'Section Allocations', icon: BookOpen },
-            { id: 'ia-allocations', label: 'IA QP Allocations', icon: FileCheck2 },
-            { id: 'boe-nominations', label: 'BOE Nominations', icon: Users },
-            { id: 'faculty-360', label: 'Faculty 360 & Leaves', icon: UserCog },
-            { id: 'cadre-vacancies', label: 'Cadre & Vacancies', icon: Users },
-            { id: 'cie', label: 'Verified CIE Marks', icon: ClipboardCheck },
-            ...(canManageRoles ? [{ id: 'roles-committees' as const, label: 'Roles & BOS/BOE Committees', icon: ShieldCheck }] : []),
-          ] as const
+          workspaceMode === 'department'
+            ? [
+                { id: 'allocations' as const, label: 'Section & Faculty Allocations', icon: BookOpen },
+                { id: 'cie' as const, label: 'Verified CIE Marks', icon: ClipboardCheck },
+                { id: 'ia-allocations' as const, label: 'IA QP Allocations', icon: FileCheck2 },
+                { id: 'faculty-360' as const, label: 'Faculty 360 & Unavailability', icon: UserCog },
+                { id: 'cadre-vacancies' as const, label: 'Cadre & Vacancies', icon: Users },
+              ]
+            : workspaceMode === 'committees'
+              ? [
+                  { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
+                  { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
+                  ...(canManageRoles
+                    ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
+                    : []),
+                ]
+              : [
+                  { id: 'allocations' as const, label: 'Section & Faculty Allocations', icon: BookOpen },
+                  { id: 'cie' as const, label: 'Verified CIE Marks', icon: ClipboardCheck },
+                  { id: 'ia-allocations' as const, label: 'IA QP Allocations', icon: FileCheck2 },
+                  { id: 'faculty-360' as const, label: 'Faculty 360 & Unavailability', icon: UserCog },
+                  { id: 'cadre-vacancies' as const, label: 'Cadre & Vacancies', icon: Users },
+                  { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
+                  { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
+                  ...(canManageRoles
+                    ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
+                    : []),
+                ]
         ).map(({ id, label, icon: Icon }) => (
           <button
             key={id}

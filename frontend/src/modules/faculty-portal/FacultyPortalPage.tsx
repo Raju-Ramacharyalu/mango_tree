@@ -340,7 +340,7 @@ export function FacultyPortalPage() {
               </h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
                 Switch the Exam Cycle dropdown above if your IA paper was assigned under another cycle, or ask your HOD
-                to assign your course in <strong>BOS, BOE &amp; CIE → IA QP Allocations</strong>.
+                to assign your course in <strong>Department Desk (HOD) → IA QP Allocations</strong>.
               </p>
             </div>
           </div>
@@ -973,7 +973,7 @@ export function FacultyPortalPage() {
                 </div>
                 {allocations.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    No classroom sections assigned yet. Ask your HOD to map your subjects under <strong>BOS, BOE &amp; CIE → Section Allocations</strong>.
+                    No classroom sections assigned yet. Ask your HOD to map your subjects under <strong>Department Desk (HOD) → Section &amp; Faculty Allocations</strong>.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

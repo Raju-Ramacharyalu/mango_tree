@@ -170,10 +170,26 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/department"
+          element={
+            <TierRouteGuard path="/department">
+              <GovernancePage key="department" workspaceMode="department" />
+            </TierRouteGuard>
+          }
+        />
+        <Route
+          path="/committees"
+          element={
+            <TierRouteGuard path="/committees">
+              <GovernancePage key="committees" workspaceMode="committees" />
+            </TierRouteGuard>
+          }
+        />
+        <Route
           path="/governance"
           element={
             <TierRouteGuard path="/governance">
-              <GovernancePage />
+              <GovernancePage key="all" workspaceMode="all" />
             </TierRouteGuard>
           }
         />

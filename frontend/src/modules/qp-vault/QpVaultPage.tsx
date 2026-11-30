@@ -270,7 +270,7 @@ export function QpVaultPage() {
           The Zero-Trust QP Security Vault (RSA-2048 <code>.pem</code> keys, SEE/IA decryption, and COE appointment
           selection) is strictly restricted to the <strong>Controller of Examinations (COE)</strong>,{' '}
           <strong>Principal</strong>, and <strong>Institution Admins</strong>. Department HODs &amp; BOE Chairs should
-          use <strong>BOS, BOE &amp; CIE</strong> for IA Setter Allocations and BOE Setter Nominations.
+          use <strong>Department Desk (HOD)</strong> for IA Setter Allocations and <strong>BOS &amp; BOE Committees</strong> for BOE Setter Nominations.
         </p>
       </div>
     )

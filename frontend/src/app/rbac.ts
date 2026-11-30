@@ -183,11 +183,11 @@ export function resolveUserAccess(params: {
     }
 
     if (effectiveTier === 'MANAGEMENT') {
-      return ['/front-office', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs'].includes(path)
+      return ['/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs'].includes(path)
     }
 
     if (effectiveTier === 'LEAD_TEAM') {
-      if (['/faculty-portal', '/front-office', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams', '/users'].includes(path)) return true
+      if (['/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams', '/users'].includes(path)) return true
       if (isCoeOrExecutiveLead && ['/qp-vault', '/institutions', '/configuration', '/data-management', '/audit-logs'].includes(path)) {
         return true
       }
@@ -195,7 +195,7 @@ export function resolveUserAccess(params: {
     }
 
     if (isPreviewMode) {
-      return ['/faculty-portal', '/front-office', '/governance', '/operations', '/student-portal', '/academics', '/exams'].includes(path)
+      return ['/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/student-portal', '/academics', '/exams'].includes(path)
     }
     if (instRoles.includes('STUDENT')) {
       return ['/student-portal'].includes(path)
@@ -207,7 +207,7 @@ export function resolveUserAccess(params: {
       return ['/front-office', '/exams', '/operations', '/student-portal'].includes(path)
     }
     if (instRoles.includes('DEPT_COORDINATOR')) {
-      return ['/front-office', '/governance', '/operations', '/exams', '/student-portal'].includes(path)
+      return ['/front-office', '/department', '/committees', '/governance', '/operations', '/exams', '/student-portal'].includes(path)
     }
     if (instRoles.includes('EVALUATOR')) {
       return ['/faculty-portal', '/exams'].includes(path)

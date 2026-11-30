@@ -568,7 +568,7 @@ export function FacultyCieMarksPanel({
         {allocations.length === 0 ? (
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-xs text-blue-900 flex items-center gap-2">
             <Info className="h-4 w-4 shrink-0" />
-            No classroom sections are currently allocated to your Faculty ID. Ask your HOD / Dean to map sections in BOS &amp; CIE → Section Allocations.
+            No classroom sections are currently allocated to your Faculty ID. Ask your HOD / Dean to map sections in Department Desk (HOD) → Section &amp; Faculty Allocations.
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
