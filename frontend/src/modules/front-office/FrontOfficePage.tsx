@@ -11,10 +11,12 @@ import { ExamChallansTab } from './ExamChallansTab'
 import { CourseRegistrationTab } from './CourseRegistrationTab'
 import { PhotoBoothTab } from './PhotoBoothTab'
 import { TempIdEngineTab } from './TempIdEngineTab'
+import { FeeStructuresTab } from './FeeStructuresTab'
+import { Wallet } from 'lucide-react'
 import { StudentStatusTab } from './StudentStatusTab'
 import { cn } from '@/utils/cn'
 
-type FrontOfficeTab = 'cash-book' | 'exam-challans' | 'registrations' | 'status-roster' | 'photo-booth' | 'temp-ids'
+type FrontOfficeTab = 'cash-book' | 'fee-structures' | 'exam-challans' | 'registrations' | 'status-roster' | 'photo-booth' | 'temp-ids'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -198,6 +200,7 @@ export function FrontOfficePage() {
         {(
           [
             { id: 'cash-book', label: 'Cash Book & UTR', icon: Receipt },
+            { id: 'fee-structures', label: 'Fee Structures & Ledger', icon: Wallet },
             { id: 'exam-challans', label: 'Exam Challans & Reconcile', icon: CreditCard },
             { id: 'registrations', label: 'Course / Summer / ODE', icon: BookOpen },
             { id: 'status-roster', label: 'Student Status & Roster', icon: UserCheck },
@@ -269,6 +272,14 @@ export function FrontOfficePage() {
           institutionId={activeInstitutionId}
           students={students}
           canManagePhotos={!isReadOnlyManagement}
+        />
+      )}
+      {activeTab === 'fee-structures' && (
+        <FeeStructuresTab
+          institutionId={activeInstitutionId}
+          students={students}
+          programs={programs}
+          canManage={!isReadOnlyManagement}
         />
       )}
       {activeTab === 'temp-ids' && (

@@ -15,13 +15,14 @@ import type { BoeNominationRow, IaQpAllocationRow } from '@/types/qpVault'
 import { CurriculumMasterTab } from './CurriculumMasterTab'
 import { SectionAllocationsTab } from './SectionAllocationsTab'
 import { Faculty360Tab } from './Faculty360Tab'
+import { CadreComplianceTab } from './CadreComplianceTab'
 import { CieVerificationTab } from './CieVerificationTab'
 import { IaVaultAllocationsTab } from '@/modules/qp-vault/IaVaultAllocationsTab'
 import { BoeAppointmentsTab } from '@/modules/qp-vault/BoeAppointmentsTab'
 import { GovernanceRolesTab } from './GovernanceRolesTab'
 import { cn } from '@/utils/cn'
 
-type GovernanceTab = 'curriculum' | 'allocations' | 'ia-allocations' | 'boe-nominations' | 'faculty-360' | 'cie' | 'roles-committees'
+type GovernanceTab = 'curriculum' | 'allocations' | 'ia-allocations' | 'boe-nominations' | 'faculty-360' | 'cadre-vacancies' | 'cie' | 'roles-committees'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -395,6 +396,7 @@ export function GovernancePage() {
             { id: 'ia-allocations', label: 'IA QP Allocations', icon: FileCheck2 },
             { id: 'boe-nominations', label: 'BOE Nominations', icon: Users },
             { id: 'faculty-360', label: 'Faculty 360 & Leaves', icon: UserCog },
+            { id: 'cadre-vacancies', label: 'Cadre & Vacancies', icon: Users },
             { id: 'cie', label: 'Verified CIE Marks', icon: ClipboardCheck },
             ...(canManageRoles ? [{ id: 'roles-committees' as const, label: 'Roles & BOS/BOE Committees', icon: ShieldCheck }] : []),
           ] as const
@@ -469,6 +471,17 @@ export function GovernancePage() {
           preferredDept={preferredDept}
           canNominate={isLeadOrAdmin}
           canCoeApprove={false}
+        />
+      )}
+      {activeTab === 'cadre-vacancies' && (
+        <CadreComplianceTab
+          institutionId={activeInstitutionId}
+          academicYear={academicYear}
+          units={units}
+          staff={staff}
+          scopedUnitId={scopedUnitId}
+          canManageNorms={isLeadOrAdmin}
+          canApproveVacancies={canManageRoles}
         />
       )}
       {activeTab === 'faculty-360' && (

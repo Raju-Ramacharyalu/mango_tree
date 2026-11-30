@@ -1,0 +1,680 @@
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Wallet,
+  Plus,
+  Trash2,
+  Save,
+  CheckCircle2,
+  AlertTriangle,
+  FileSpreadsheet,
+  Users,
+  CreditCard,
+  Search,
+} from 'lucide-react'
+import { supabase } from '@/services/supabase'
+import { useAppStore } from '@/app/useAppStore'
+import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
+import { cn } from '@/utils/cn'
+
+type AdmissionRoute =
+  | 'KCET'
+  | 'COMEDK'
+  | 'MANAGEMENT'
+  | 'SNQ'
+  | 'PGCET'
+  | 'LATERAL'
+  | 'NRI'
+  | 'REPEATER'
+  | 'DETAINED_READMISSION'
+
+interface FeeHead {
+  head_name: string
+  amount: number
+  ledger_code: string
+  frequency: 'ANNUAL' | 'ONE_TIME' | 'REFUNDABLE'
+}
+
+interface FeeStructureRow {
+  id: string
+  academic_year: string
+  program_id: string | null
+  program_level: 'UG' | 'PG' | 'DIPLOMA' | 'ALL'
+  admission_route: AdmissionRoute
+  study_year: number
+  template_name: string
+  fee_heads_json: FeeHead[]
+  total_amount: number
+  is_active: boolean
+}
+
+interface FeeAllocationRow {
+  id: string
+  academic_year: string
+  student_id: string
+  usn: string
+  student_name: string
+  program_code: string
+  admission_route: string
+  study_year: number
+  gross_amount: number
+  concession_amount: number
+  concession_reason: string | null
+  net_payable: number
+  amount_paid: number
+  balance_due: number
+  last_payment_ref: string | null
+  last_payment_mode: string | null
+  status: 'ASSIGNED' | 'PARTIAL' | 'PAID' | 'HOLD'
+}
+
+interface Props {
+  institutionId: string
+  students: StudentFrontOfficeRecord[]
+  programs: Array<{ id: string; code: string; name: string }>
+  canManage: boolean
+}
+
+const ROUTES: AdmissionRoute[] = [
+  'KCET',
+  'COMEDK',
+  'MANAGEMENT',
+  'SNQ',
+  'PGCET',
+  'LATERAL',
+  'NRI',
+  'REPEATER',
+  'DETAINED_READMISSION',
+]
+
+const defaultHeads = (): FeeHead[] => [
+  { head_name: 'Tuition Fee', amount: 75000, ledger_code: 'FEE-TUITION', frequency: 'ANNUAL' },
+  { head_name: 'VTU / University Registration Fee', amount: 10610, ledger_code: 'FEE-UNIVERSITY', frequency: 'ANNUAL' },
+  { head_name: 'Autonomous Exam & Skill Fee', amount: 8500, ledger_code: 'FEE-EXAM-ANNUAL', frequency: 'ANNUAL' },
+  { head_name: 'Library & Lab Development Fee', amount: 6000, ledger_code: 'FEE-LAB-LIB', frequency: 'ANNUAL' },
+]
+
+export function FeeStructuresTab({ institutionId, students, programs, canManage }: Props) {
+  const queryClient = useQueryClient()
+  const { session, activeAcademicYear } = useAppStore()
+
+  const [subTab, setSubTab] = useState<'LEDGER' | 'TEMPLATES'>('TEMPLATES')
+  const [ay, setAy] = useState(activeAcademicYear)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  // Template Builder state
+  const [tplName, setTplName] = useState('')
+  const [tplLevel, setTplLevel] = useState<'UG' | 'PG' | 'DIPLOMA' | 'ALL'>('UG')
+  const [tplProgId, setTplProgId] = useState('')
+  const [tplRoute, setTplRoute] = useState<AdmissionRoute>('KCET')
+  const [tplYear, setTplYear] = useState('1')
+  const [heads, setHeads] = useState<FeeHead[]>(defaultHeads)
+
+  // Assign Student / Cohort state
+  const [assignTplId, setAssignTplId] = useState('')
+  const [assignUsn, setAssignUsn] = useState('')
+  const [concessionAmt, setConcessionAmt] = useState('0')
+  const [concessionReason, setConcessionReason] = useState('')
+  const [ledgerSearch, setLedgerSearch] = useState('')
+
+  const { data: structures = [], isLoading: loadingStructures } = useQuery<FeeStructureRow[]>({
+    queryKey: ['student_fee_structures', institutionId, ay],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('student_fee_structures')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .eq('academic_year', ay)
+        .eq('is_active', true)
+        .order('admission_route')
+        .order('study_year')
+      if (error) throw error
+      return (data ?? []) as FeeStructureRow[]
+    },
+  })
+
+  const { data: allocations = [], isLoading: loadingAllocs } = useQuery<FeeAllocationRow[]>({
+    queryKey: ['student_fee_allocations', institutionId, ay],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('student_fee_allocations')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .eq('academic_year', ay)
+        .order('created_at', { ascending: false })
+        .limit(500)
+      if (error) throw error
+      return (data ?? []) as FeeAllocationRow[]
+    },
+  })
+
+  const templateTotal = heads.reduce((s, h) => s + (Number(h.amount) || 0), 0)
+
+  const saveStructureMutation = useMutation({
+    mutationFn: async () => {
+      const cleanHeads = heads.filter((h) => h.head_name.trim() !== '')
+      if (cleanHeads.length === 0) throw new Error('Add at least one fee head.')
+      const name =
+        tplName.trim() ||
+        `${tplLevel} ${tplRoute} — Year ${tplYear} (${ay})`
+      const { error } = await supabase.from('student_fee_structures').insert({
+        institution_id: institutionId,
+        academic_year: ay,
+        program_id: tplProgId || null,
+        program_level: tplLevel,
+        admission_route: tplRoute,
+        study_year: Math.max(1, Number(tplYear) || 1),
+        template_name: name,
+        fee_heads_json: cleanHeads,
+        total_amount: cleanHeads.reduce((s, h) => s + (Number(h.amount) || 0), 0),
+        created_by: session?.user.id ?? null,
+        updated_by: session?.user.id ?? null,
+      })
+      if (error) throw error
+      return name
+    },
+    onSuccess: (name) => {
+      setErrorMsg(null)
+      setTplName('')
+      setNotice(`Saved fee structure template "${name}".`)
+      queryClient.invalidateQueries({ queryKey: ['student_fee_structures', institutionId, ay] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to save template'),
+  })
+
+  const deleteStructureMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('student_fee_structures').update({ is_active: false }).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['student_fee_structures', institutionId, ay] }),
+  })
+
+  const assignStudentMutation = useMutation({
+    mutationFn: async () => {
+      const tpl = structures.find((s) => s.id === assignTplId)
+      if (!tpl) throw new Error('Select a Fee Structure Template first.')
+      const q = assignUsn.trim().toUpperCase()
+      const stu = students.find(
+        (s) => s.registration_number.toUpperCase() === q || (s.admission_number ?? '').toUpperCase() === q
+      )
+      if (!stu) throw new Error(`No student found for USN / Admission No "${q}".`)
+
+      const { error } = await supabase.from('student_fee_allocations').upsert(
+        {
+          institution_id: institutionId,
+          academic_year: ay,
+          student_id: stu.id,
+          usn: stu.registration_number,
+          student_name: stu.full_name,
+          program_code: stu.program_code,
+          fee_structure_id: tpl.id,
+          admission_route: tpl.admission_route,
+          study_year: tpl.study_year,
+          gross_amount: tpl.total_amount,
+          concession_amount: Math.max(0, Number(concessionAmt) || 0),
+          concession_reason: concessionReason.trim() || null,
+          fee_heads_snapshot_json: tpl.fee_heads_json,
+          status: 'ASSIGNED',
+          created_by: session?.user.id ?? null,
+          updated_by: session?.user.id ?? null,
+        },
+        { onConflict: 'institution_id,academic_year,student_id' }
+      )
+      if (error) throw error
+      return `${stu.registration_number} → ${tpl.template_name}`
+    },
+    onSuccess: (summary) => {
+      setErrorMsg(null)
+      setAssignUsn('')
+      setConcessionAmt('0')
+      setConcessionReason('')
+      setNotice(`Assigned fee card: ${summary}.`)
+      queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Assignment failed'),
+  })
+
+  const recordPaymentMutation = useMutation({
+    mutationFn: async ({ id, amt, mode, ref }: { id: string; amt: number; mode: string; ref: string }) => {
+      const { data, error } = await supabase.rpc('record_student_fee_payment', {
+        p_institution_id: institutionId,
+        p_allocation_id: id,
+        p_amount: amt,
+        p_payment_mode: mode,
+        p_payment_ref: ref,
+      })
+      if (error) throw error
+      return data as { usn: string; balance_due: number; status: string }
+    },
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      setNotice(`Payment posted for ${res.usn} (${res.status} · Balance Due: ₹${Number(res.balance_due).toLocaleString('en-IN')}).`)
+      queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Payment recording failed'),
+  })
+
+  const exportFeeLedgerCsv = () => {
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const header =
+      'AY,USN,Student_Name,Branch,Admission_Route,Study_Year,Gross_Fee,Concession,Concession_Reason,Net_Payable,Amount_Paid,Balance_Due,Last_Mode,Last_Ref,Status'
+    const lines = [
+      header,
+      ...filteredAllocations.map((a) =>
+        [
+          a.academic_year,
+          a.usn,
+          a.student_name,
+          a.program_code,
+          a.admission_route,
+          a.study_year,
+          a.gross_amount,
+          a.concession_amount,
+          a.concession_reason ?? '',
+          a.net_payable,
+          a.amount_paid,
+          a.balance_due,
+          a.last_payment_mode ?? '',
+          a.last_payment_ref ?? '',
+          a.status,
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ]
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `Student_Fee_Ledger_${ay}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const filteredAllocations = useMemo(() => {
+    const q = ledgerSearch.trim().toLowerCase()
+    if (!q) return allocations
+    return allocations.filter((a) =>
+      `${a.usn} ${a.student_name} ${a.program_code} ${a.admission_route} ${a.last_payment_ref ?? ''}`
+        .toLowerCase()
+        .includes(q)
+    )
+  }, [allocations, ledgerSearch])
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('TEMPLATES')}
+            className={cn(
+              'rounded px-3 py-1.5 font-bold transition',
+              subTab === 'TEMPLATES' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            Route-Wise Fee Templates ({structures.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('LEDGER')}
+            className={cn(
+              'rounded px-3 py-1.5 font-bold transition',
+              subTab === 'LEDGER' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            Student Fee Cards &amp; Due Ledger ({allocations.length})
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="font-semibold text-slate-600">AY:</label>
+          <input
+            value={ay}
+            onChange={(e) => setAy(e.target.value)}
+            className="w-24 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+          />
+          <button
+            type="button"
+            onClick={exportFeeLedgerCsv}
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" /> Export Finance CSV
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="flex items-center gap-2 rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" /> {notice}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-red-700">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" /> {errorMsg}
+        </div>
+      )}
+
+      {subTab === 'TEMPLATES' ? (
+        <div className="space-y-4">
+          {canManage && (
+            <div className="rounded-lg border border-indigo-200 bg-white p-4 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5 border-b border-slate-100 pb-2">
+                <Wallet className="h-4 w-4 text-indigo-600" />
+                Configure Route-Wise Onboarding / Annual Expenditure Sheet ({ay})
+              </h3>
+
+              <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5">
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Template Name</label>
+                  <input
+                    placeholder="e.g. UG KCET 1st Year 2026-27"
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    className="w-full rounded border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Admission Route *</label>
+                  <select
+                    value={tplRoute}
+                    onChange={(e) => setTplRoute(e.target.value as AdmissionRoute)}
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-semibold"
+                  >
+                    {ROUTES.map((r) => (
+                      <option key={r} value={r}>{r.replace('_', ' ')}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Level</label>
+                  <select
+                    value={tplLevel}
+                    onChange={(e) => setTplLevel(e.target.value as 'UG' | 'PG' | 'DIPLOMA' | 'ALL')}
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                  >
+                    <option value="UG">UG</option>
+                    <option value="PG">PG</option>
+                    <option value="DIPLOMA">Diploma</option>
+                    <option value="ALL">All</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Branch (Optional)</label>
+                  <select value={tplProgId} onChange={(e) => setTplProgId(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
+                    <option value="">All Branches</option>
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.id}>{p.code}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Study Year</label>
+                  <select value={tplYear} onChange={(e) => setTplYear(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
+                    {[1, 2, 3, 4].map((y) => (
+                      <option key={y} value={String(y)}>Year {y}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Dynamic Fee Heads Editor */}
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700">Expenditure / Fee Head Breakup (with Tally Ledger Codes)</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHeads((prev) => [
+                        ...prev,
+                        { head_name: '', amount: 0, ledger_code: 'FEE-MISC', frequency: 'ANNUAL' },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                  >
+                    <Plus className="h-3 w-3" /> Add Head
+                  </button>
+                </div>
+                {heads.map((h, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      placeholder="Fee head name..."
+                      value={h.head_name}
+                      onChange={(e) =>
+                        setHeads((p) => p.map((x, i) => (i === idx ? { ...x, head_name: e.target.value } : x)))
+                      }
+                      className="col-span-5 rounded border border-slate-300 px-2 py-1"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={h.amount}
+                      onChange={(e) =>
+                        setHeads((p) => p.map((x, i) => (i === idx ? { ...x, amount: Number(e.target.value) || 0 } : x)))
+                      }
+                      className="col-span-2 rounded border border-slate-300 px-2 py-1 font-bold"
+                    />
+                    <input
+                      placeholder="Ledger Code"
+                      value={h.ledger_code}
+                      onChange={(e) =>
+                        setHeads((p) => p.map((x, i) => (i === idx ? { ...x, ledger_code: e.target.value.toUpperCase() } : x)))
+                      }
+                      className="col-span-2 rounded border border-slate-300 px-2 py-1 font-mono uppercase"
+                    />
+                    <select
+                      value={h.frequency}
+                      onChange={(e) =>
+                        setHeads((p) => p.map((x, i) => (i === idx ? { ...x, frequency: e.target.value as FeeHead['frequency'] } : x)))
+                      }
+                      className="col-span-2 rounded border border-slate-300 bg-white px-1.5 py-1"
+                    >
+                      <option value="ANNUAL">Annual</option>
+                      <option value="ONE_TIME">One-Time</option>
+                      <option value="REFUNDABLE">Refundable</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setHeads((p) => p.filter((_, i) => i !== idx))}
+                      className="col-span-1 text-red-500 flex justify-center"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <span className="font-bold text-slate-900">
+                  Total Annual Template Fee: <strong className="text-indigo-700 text-sm">₹{templateTotal.toLocaleString('en-IN')}</strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={saveStructureMutation.isPending}
+                  onClick={() => saveStructureMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-1.5 font-bold text-white hover:bg-indigo-700"
+                >
+                  <Save className="h-3.5 w-3.5" /> Save Fee Template
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Configured Templates Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {loadingStructures ? (
+              <p className="col-span-3 py-8 text-center text-slate-500">Loading templates...</p>
+            ) : structures.length === 0 ? (
+              <p className="col-span-3 py-8 text-center text-slate-500">No route-wise fee structures configured for {ay} yet.</p>
+            ) : (
+              structures.map((st) => (
+                <div key={st.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 shadow-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="rounded bg-indigo-100 px-2 py-0.5 text-[10px] font-extrabold text-indigo-900">
+                        {st.admission_route} · {st.program_level} · Year {st.study_year}
+                      </span>
+                      <p className="font-bold text-slate-900 mt-1">{st.template_name}</p>
+                    </div>
+                    {canManage && (
+                      <button type="button" onClick={() => deleteStructureMutation.mutate(st.id)} className="text-slate-400 hover:text-red-600">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="divide-y divide-slate-100 text-[11px]">
+                    {(st.fee_heads_json ?? []).map((h, i) => (
+                      <div key={i} className="py-1 flex justify-between">
+                        <span className="text-slate-600">{h.head_name} <span className="font-mono text-[9px] text-slate-400">({h.ledger_code})</span></span>
+                        <span className="font-mono font-bold">₹{Number(h.amount).toLocaleString('en-IN')}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
+                    <span className="font-bold text-slate-700">Total</span>
+                    <span className="text-sm font-extrabold text-indigo-950">₹{Number(st.total_amount).toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ) : (
+        /* STUDENT FEE CARDS & DUE LEDGER */
+        <div className="space-y-4">
+          {canManage && (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <Users className="h-4 w-4 text-indigo-600" />
+                Assign Onboarding / Annual Fee Structure to Student ({ay})
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5 items-end">
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Fee Template *</label>
+                  <select value={assignTplId} onChange={(e) => setAssignTplId(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    <option value="">Select route template...</option>
+                    {structures.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.template_name} (₹{Number(st.total_amount).toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Student USN / Adm No *</label>
+                  <input value={assignUsn} onChange={(e) => setAssignUsn(e.target.value.toUpperCase())} placeholder="1AM26CS001" className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Concession (₹)</label>
+                  <input type="number" min={0} value={concessionAmt} onChange={(e) => setConcessionAmt(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1.5" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Scholarship / Note</label>
+                  <input value={concessionReason} onChange={(e) => setConcessionReason(e.target.value)} placeholder="SSP / Merit" className="w-full rounded border border-slate-300 px-2 py-1.5" />
+                </div>
+                <button
+                  type="button"
+                  disabled={assignStudentMutation.isPending}
+                  onClick={() => assignStudentMutation.mutate()}
+                  className="rounded-md bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700"
+                >
+                  Assign Fee Card
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+            <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  value={ledgerSearch}
+                  onChange={(e) => setLedgerSearch(e.target.value)}
+                  placeholder="Search USN, student name, route, or receipt ref..."
+                  className="w-full rounded border border-slate-300 bg-white pl-8 pr-2.5 py-1.5"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="bg-slate-50/70 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5">Student &amp; Route</th>
+                    <th className="px-3 py-2.5 text-right">Net Payable</th>
+                    <th className="px-3 py-2.5 text-right">Paid</th>
+                    <th className="px-3 py-2.5 text-right">Balance Due</th>
+                    <th className="px-3 py-2.5">Status</th>
+                    {canManage && <th className="px-3 py-2.5 text-right">Post Installment</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loadingAllocs ? (
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">Loading fee ledger...</td></tr>
+                  ) : filteredAllocations.length === 0 ? (
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">No student fee cards assigned for {ay} yet.</td></tr>
+                  ) : (
+                    filteredAllocations.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5">
+                          <span className="font-mono font-bold text-slate-900">{a.usn}</span> · {a.student_name}
+                          <p className="text-[10px] text-slate-500">
+                            {a.program_code} · <strong>{a.admission_route}</strong> · Year {a.study_year}
+                            {a.concession_amount > 0 ? ` · Concession ₹${a.concession_amount}` : ''}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold">₹{Number(a.net_payable).toLocaleString('en-IN')}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-700">₹{Number(a.amount_paid).toLocaleString('en-IN')}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-extrabold text-red-700">₹{Number(a.balance_due).toLocaleString('en-IN')}</td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={cn(
+                              'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                              a.status === 'PAID'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : a.status === 'PARTIAL'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-slate-100 text-slate-700'
+                            )}
+                          >
+                            {a.status}
+                          </span>
+                          {a.last_payment_ref && <p className="font-mono text-[10px] text-slate-400 mt-0.5">{a.last_payment_ref}</p>}
+                        </td>
+                        {canManage && (
+                          <td className="px-3 py-2.5 text-right">
+                            {a.balance_due > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const amtStr = window.prompt(`Enter installment amount received for ${a.usn} (Balance ₹${a.balance_due}):`, String(a.balance_due))
+                                  if (!amtStr) return
+                                  const ref = window.prompt('Enter UTR / Receipt / DD Reference:', '') ?? ''
+                                  recordPaymentMutation.mutate({
+                                    id: a.id,
+                                    amt: Number(amtStr),
+                                    mode: 'UPI_OR_BANK',
+                                    ref,
+                                  })
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                              >
+                                <CreditCard className="h-3 w-3" /> Post Payment
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
