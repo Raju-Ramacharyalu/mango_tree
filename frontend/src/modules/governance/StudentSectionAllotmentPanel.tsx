@@ -178,8 +178,14 @@ export function StudentSectionAllotmentPanel({
       setDraftMap({})
       setNotice(`Saved section allotments for ${res.updated} student(s). Faculty Course Book rosters updated immediately.`)
       queryClient.invalidateQueries({ queryKey: ['hod_student_sections', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['course_book_roster', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['front_office_students', institutionId] })
     },
-    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to save student sections'),
+    onError: (err) => {
+      const e = err as { message?: string; details?: string; hint?: string } | null
+      const msg = [e?.message, e?.details, e?.hint].filter(Boolean).join(' — ')
+      setErrorMsg(msg || 'Failed to save student sections')
+    },
   })
 
   const pendingChangesCount = cohort.filter(
