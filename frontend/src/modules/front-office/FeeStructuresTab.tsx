@@ -73,6 +73,7 @@ interface Props {
   students: StudentFrontOfficeRecord[]
   programs: Array<{ id: string; code: string; name: string }>
   canManage: boolean
+  mode?: 'TEMPLATES_ONLY' | 'LEDGER_ONLY' | 'BOTH'
 }
 
 const ROUTES: AdmissionRoute[] = [
@@ -94,11 +95,11 @@ const defaultHeads = (): FeeHead[] => [
   { head_name: 'Library & Lab Development Fee', amount: 6000, ledger_code: 'FEE-LAB-LIB', frequency: 'ANNUAL' },
 ]
 
-export function FeeStructuresTab({ institutionId, students, programs, canManage }: Props) {
+export function FeeStructuresTab({ institutionId, students, programs, canManage, mode = 'BOTH' }: Props) {
   const queryClient = useQueryClient()
   const { session, activeAcademicYear } = useAppStore()
 
-  const [subTab, setSubTab] = useState<'LEDGER' | 'TEMPLATES'>('TEMPLATES')
+  const [subTab, setSubTab] = useState<'LEDGER' | 'TEMPLATES'>(mode === 'LEDGER_ONLY' ? 'LEDGER' : 'TEMPLATES')
   const [ay, setAy] = useState(activeAcademicYear)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -306,28 +307,43 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage 
   return (
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
-          <button
-            type="button"
-            onClick={() => setSubTab('TEMPLATES')}
-            className={cn(
-              'rounded px-3 py-1.5 font-bold transition',
-              subTab === 'TEMPLATES' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
-            )}
-          >
-            Route-Wise Fee Templates ({structures.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('LEDGER')}
-            className={cn(
-              'rounded px-3 py-1.5 font-bold transition',
-              subTab === 'LEDGER' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
-            )}
-          >
-            Student Fee Cards &amp; Due Ledger ({allocations.length})
-          </button>
-        </div>
+        {mode === 'BOTH' ? (
+          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setSubTab('TEMPLATES')}
+              className={cn(
+                'rounded px-3 py-1.5 font-bold transition',
+                subTab === 'TEMPLATES' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              Route-Wise Fee Templates ({structures.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('LEDGER')}
+              className={cn(
+                'rounded px-3 py-1.5 font-bold transition',
+                subTab === 'LEDGER' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              Student Fee Cards &amp; Due Ledger ({allocations.length})
+            </button>
+          </div>
+        ) : (
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              {mode === 'TEMPLATES_ONLY'
+                ? `Institution Fee Structure Templates (${structures.length} active)`
+                : `Student Onboarding / Annual Fee Cards & Due Ledger (${allocations.length})`}
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {mode === 'TEMPLATES_ONLY'
+                ? 'Configured strictly by Institution Head / Principal / Finance Controller. Front Office clerks assign these locked templates.'
+                : 'Templates are locked by Institution Setup. Assign an approved route template to students and post installments below.'}
+            </p>
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <label className="font-semibold text-slate-600">AY:</label>
@@ -336,13 +352,15 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage 
             onChange={(e) => setAy(e.target.value)}
             className="w-24 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
           />
-          <button
-            type="button"
-            onClick={exportFeeLedgerCsv}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" /> Export Finance CSV
-          </button>
+          {subTab === 'LEDGER' && (
+            <button
+              type="button"
+              onClick={exportFeeLedgerCsv}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Export Finance CSV
+            </button>
+          )}
         </div>
       </div>
 

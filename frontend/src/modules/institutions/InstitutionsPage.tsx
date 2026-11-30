@@ -18,6 +18,7 @@ import { InstitutionCategoriesTab } from './InstitutionCategoriesTab'
 import { CampusesPanel } from './CampusesPanel'
 import { BrandingAssetsTab } from '@/modules/exams/BrandingAssetsTab'
 import { PaymentChannelsConfigTab } from './PaymentChannelsConfigTab'
+import { FeeStructuresTab } from '@/modules/front-office/FeeStructuresTab'
 
 const instSchema = z.object({
   code: z.string().min(2, 'Institution code is required').max(24),
@@ -64,7 +65,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
   const canEdit =
     platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN') ||
     (activeMembership?.roles ?? []).some((r) =>
-      ['INSTITUTION_ADMIN', 'PRINCIPAL_DIRECTOR', 'EXAM_CONTROLLER'].includes(r)
+      ['INSTITUTION_ADMIN', 'PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL', 'EXAM_CONTROLLER', 'FINANCE_CONTROLLER'].includes(r)
     )
 
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
@@ -72,7 +73,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
   const [currentScheme, setCurrentScheme] = useState('2022 Scheme (NEP)')
   const [activeAy, setActiveAy] = useState('2026-27')
   const [activeTerm, setActiveTerm] = useState('ODD')
-  const [settingsTab, setSettingsTab] = useState<'PROFILE' | 'BRANDING' | 'PAYMENTS'>('PROFILE')
+  const [settingsTab, setSettingsTab] = useState<'PROFILE' | 'BRANDING' | 'PAYMENTS' | 'FEES'>('PROFILE')
 
   const { data: institution, isLoading } = useQuery({
     queryKey: ['institution-detail', institutionId],
@@ -93,6 +94,20 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
         .order('sort_order')
       if (error) throw error
       return (data ?? []) as InstitutionCategory[]
+    },
+  })
+
+  const { data: instPrograms = [] } = useQuery<Array<{ id: string; code: string; name: string }>>({
+    queryKey: ['inst_settings_programs', institutionId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('programs')
+        .select('id, code, name')
+        .eq('institution_id', institutionId)
+        .is('deleted_at', null)
+        .order('code')
+      if (error) throw error
+      return (data ?? []) as Array<{ id: string; code: string; name: string }>
     },
   })
 
@@ -241,6 +256,17 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
         >
           Payment Channels &amp; Ledger
         </button>
+        <button
+          type="button"
+          onClick={() => setSettingsTab('FEES')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition ${
+            settingsTab === 'FEES'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Fee Structure Templates
+        </button>
       </div>
 
       {settingsTab === 'BRANDING' ? (
@@ -254,6 +280,14 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
           institutionId={institutionId}
           institutionName={institution.name}
           canEdit={canEdit}
+        />
+      ) : settingsTab === 'FEES' ? (
+        <FeeStructuresTab
+          institutionId={institutionId}
+          students={[]}
+          programs={instPrograms}
+          canManage={canEdit}
+          mode="TEMPLATES_ONLY"
         />
       ) : (
       <>

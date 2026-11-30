@@ -6,17 +6,14 @@ import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { StudentFrontOfficeRecord, StudentLifecycleStatus } from '@/types/frontOffice'
-import { CashBookTab } from './CashBookTab'
-import { ExamChallansTab } from './ExamChallansTab'
+import { PaymentsHubTab } from './PaymentsHubTab'
 import { CourseRegistrationTab } from './CourseRegistrationTab'
+import { StudentStatusTab } from './StudentStatusTab'
 import { PhotoBoothTab } from './PhotoBoothTab'
 import { TempIdEngineTab } from './TempIdEngineTab'
-import { FeeStructuresTab } from './FeeStructuresTab'
-import { Wallet } from 'lucide-react'
-import { StudentStatusTab } from './StudentStatusTab'
 import { cn } from '@/utils/cn'
 
-type FrontOfficeTab = 'cash-book' | 'fee-structures' | 'exam-challans' | 'registrations' | 'status-roster' | 'photo-booth' | 'temp-ids'
+type FrontOfficeTab = 'payments-hub' | 'registrations' | 'status-roster' | 'identity-desk'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -24,7 +21,9 @@ function unwrap<T>(val: T | T[] | null | undefined): T | null {
 }
 
 export function FrontOfficePage() {
-  const [activeTab, setActiveTab] = useState<FrontOfficeTab>('cash-book')
+  const [activeTab, setActiveTab] = useState<FrontOfficeTab>('payments-hub')
+  const [identityMode, setIdentityMode] = useState<'photo' | 'temp-id'>('photo')
+
   const {
     context,
     activeInstitutionId,
@@ -168,8 +167,8 @@ export function FrontOfficePage() {
         <Store className="h-8 w-8 text-indigo-500 mx-auto" />
         <h1 className="text-lg font-semibold text-slate-900">Select an Institution Workspace</h1>
         <p className="text-sm text-slate-500">
-          Switch to <strong>Institution</strong> mode to access the Cash Book, Course Registrations, Photo Booth, and
-          Temp ID Card Engine.
+          Switch to <strong>Institution</strong> mode to access Payments &amp; Challans, Course Registrations, Student
+          Status, and Student ID Desk.
         </p>
       </div>
     )
@@ -178,6 +177,13 @@ export function FrontOfficePage() {
   const activeCycle = cycles.find((c) => c.id === activeExamCycleId) ?? cycles[0] ?? null
   const isReadOnlyManagement = access.effectiveTier === 'MANAGEMENT'
   const canApproveCreditOverride = access.effectiveTier === 'ALL' || access.effectiveTier === 'LEAD_TEAM'
+  const canReconcile =
+    !isReadOnlyManagement &&
+    (access.effectiveTier === 'ALL' ||
+      access.effectiveTier === 'LEAD_TEAM' ||
+      (activeMembership?.roles ?? []).some((r) =>
+        ['FINANCE_CLERK', 'FINANCE_CONTROLLER', 'DEPT_COORDINATOR'].includes(r)
+      ))
 
   return (
     <div className="space-y-5">
@@ -185,8 +191,8 @@ export function FrontOfficePage() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Front Office &amp; Student Desk</h1>
           <p className="text-sm text-slate-500">
-            Unified Cash Book (UTR Desk), Phase 1 &amp; Special Cycle Registrations (Summer / ODE), Student Photo
-            Booth, and A4 3×4 Barcode Temp ID Cards.
+            Unified Payments, Challans &amp; Fee Cards, Course/Summer/ODE Intake, Student Lifecycle Status, and ID /
+            Photo Desk.
           </p>
         </div>
         <span className="text-xs text-slate-500">
@@ -199,13 +205,10 @@ export function FrontOfficePage() {
       <div className="border-b border-slate-200 flex gap-6 text-sm overflow-x-auto">
         {(
           [
-            { id: 'cash-book', label: 'Cash Book & UTR', icon: Receipt },
-            { id: 'fee-structures', label: 'Fee Structures & Ledger', icon: Wallet },
-            { id: 'exam-challans', label: 'Exam Challans & Reconcile', icon: CreditCard },
+            { id: 'payments-hub', label: 'Payments, Challans & Ledger', icon: Receipt },
             { id: 'registrations', label: 'Course / Summer / ODE', icon: BookOpen },
             { id: 'status-roster', label: 'Student Status & Roster', icon: UserCheck },
-            { id: 'photo-booth', label: 'Student Photo Booth', icon: Camera },
-            { id: 'temp-ids', label: 'Temp ID Engine (A4 3×4)', icon: CreditCard },
+            { id: 'identity-desk', label: 'Student ID & Photo Booth', icon: Camera },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -225,32 +228,18 @@ export function FrontOfficePage() {
         ))}
       </div>
 
-      {activeTab === 'cash-book' && (
-        <CashBookTab
-          institutionId={activeInstitutionId}
-          cycle={activeCycle}
-          students={students}
-          programs={programs}
-          canRecordReceipts={!isReadOnlyManagement}
-        />
-      )}
-      {activeTab === 'exam-challans' && (
-        <ExamChallansTab
+      {activeTab === 'payments-hub' && (
+        <PaymentsHubTab
           institutionId={activeInstitutionId}
           institutionName={activeMembership?.institution.name ?? 'Institution'}
           cycle={activeCycle}
           students={students}
+          programs={programs}
           canManage={!isReadOnlyManagement}
-          canReconcile={
-            !isReadOnlyManagement &&
-            (access.effectiveTier === 'ALL' ||
-              access.effectiveTier === 'LEAD_TEAM' ||
-              (activeMembership?.roles ?? []).some((r) =>
-                ['FINANCE_CLERK', 'FINANCE_CONTROLLER', 'DEPT_COORDINATOR'].includes(r)
-              ))
-          }
+          canReconcile={canReconcile}
         />
       )}
+
       {activeTab === 'registrations' && (
         <CourseRegistrationTab
           institutionId={activeInstitutionId}
@@ -260,6 +249,7 @@ export function FrontOfficePage() {
           canApproveCreditOverride={canApproveCreditOverride}
         />
       )}
+
       {activeTab === 'status-roster' && (
         <StudentStatusTab
           institutionId={activeInstitutionId}
@@ -267,27 +257,46 @@ export function FrontOfficePage() {
           canManage={!isReadOnlyManagement}
         />
       )}
-      {activeTab === 'photo-booth' && (
-        <PhotoBoothTab
-          institutionId={activeInstitutionId}
-          students={students}
-          canManagePhotos={!isReadOnlyManagement}
-        />
-      )}
-      {activeTab === 'fee-structures' && (
-        <FeeStructuresTab
-          institutionId={activeInstitutionId}
-          students={students}
-          programs={programs}
-          canManage={!isReadOnlyManagement}
-        />
-      )}
-      {activeTab === 'temp-ids' && (
-        <TempIdEngineTab
-          institutionId={activeInstitutionId}
-          students={students}
-          programs={programs}
-        />
+
+      {activeTab === 'identity-desk' && (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setIdentityMode('photo')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-bold transition',
+                identityMode === 'photo' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <Camera className="h-3.5 w-3.5" /> Student Photo Booth
+            </button>
+            <button
+              type="button"
+              onClick={() => setIdentityMode('temp-id')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-bold transition',
+                identityMode === 'temp-id' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <CreditCard className="h-3.5 w-3.5" /> Temp ID Engine (A4 3×4)
+            </button>
+          </div>
+
+          {identityMode === 'photo' ? (
+            <PhotoBoothTab
+              institutionId={activeInstitutionId}
+              students={students}
+              canManagePhotos={!isReadOnlyManagement}
+            />
+          ) : (
+            <TempIdEngineTab
+              institutionId={activeInstitutionId}
+              students={students}
+              programs={programs}
+            />
+          )}
+        </div>
       )}
     </div>
   )
