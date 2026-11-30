@@ -12,6 +12,7 @@ import { TimetableTab } from './TimetableTab'
 import { AppearingListsTab } from './AppearingListsTab'
 import { HallTicketsTab } from './HallTicketsTab'
 import { RoomAllotmentsTab } from './RoomAllotmentsTab'
+import { LabExamsTab } from './LabExamsTab'
 import { ExamDayFormsTab } from './ExamDayFormsTab'
 import { BundlesDecodingTab } from './BundlesDecodingTab'
 import { EvaluationDeskTab } from './EvaluationDeskTab'
@@ -28,6 +29,7 @@ const EXAM_TAB_DEFS: Array<{ id: ExamTabId; label: string }> = [
   { id: 'appearing', label: 'Appearing Lists' },
   { id: 'hall-tickets', label: 'Hall Tickets' },
   { id: 'allotments', label: 'Room Allotments' },
+  { id: 'lab-exams', label: 'Lab Exams & Batches' },
   { id: 'forms-qpds', label: 'A/B Forms & QPDS' },
   { id: 'bundles', label: 'Bundles & Decoding' },
   { id: 'eval-desk', label: 'Evaluation Desk' },
@@ -299,6 +301,15 @@ export function ExamsPage() {
           cycle={activeCycle}
           canManage={canManageRegistrations}
           canDelete={canManageCycles}
+        />
+      )}
+      {activeTab === 'lab-exams' && (
+        <LabExamsTab
+          institutionId={activeInstitutionId}
+          institutionName={activeMembership?.institution.name ?? 'Institution'}
+          cycle={activeCycle}
+          canManage={canManageRegistrations}
+          canSyncResults={canPublishResults || canManageRegistrations}
         />
       )}
       {activeTab === 'forms-qpds' && (

@@ -15,6 +15,7 @@ export type ExamTabId =
   | 'appearing'
   | 'hall-tickets'
   | 'allotments'
+  | 'lab-exams'
   | 'forms-qpds'
   | 'bundles'
   | 'eval-desk'
@@ -63,6 +64,7 @@ export const ALL_EXAM_TABS: ExamTabId[] = [
   'appearing',
   'hall-tickets',
   'allotments',
+  'lab-exams',
   'forms-qpds',
   'bundles',
   'eval-desk',
@@ -241,7 +243,7 @@ export function resolveUserAccess(params: {
       canDecodeBundles = true
       canPublishResults = true
     } else {
-      allowedExamTabs = ['cycles', 'registrations', 'timetable', 'appearing', 'forms-qpds', 'results']
+      allowedExamTabs = ['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results']
       canManageRegistrations = true
     }
   } else {
@@ -252,10 +254,10 @@ export function resolveUserAccess(params: {
       allowedExamTabs = ['fees', 'registrations']
       canManageRegistrations = true
     } else if (instRoles.includes('EXAM_STAFF')) {
-      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'forms-qpds', 'eval-desk']
+      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'eval-desk']
       canManageRegistrations = true
     } else if (instRoles.includes('DEPT_COORDINATOR')) {
-      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'forms-qpds']
+      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'lab-exams', 'forms-qpds']
       canManageRegistrations = true
     } else if (instRoles.includes('FACULTY')) {
       allowedExamTabs = ['timetable', 'appearing']
