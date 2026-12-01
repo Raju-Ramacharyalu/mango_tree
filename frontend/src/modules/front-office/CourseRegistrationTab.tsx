@@ -109,6 +109,22 @@ interface StudentRegContextResponse {
   has_submitted: boolean
   submitted_at: string | null
   submitted_by_student: boolean
+  requires_specialization?: boolean
+  allow_dual_specialization?: boolean
+  selected_primary_specialization_id?: string | null
+  selected_secondary_specialization_id?: string | null
+  available_specializations?: Array<{ id: string; code: string; name: string }>
+  specialization_courses?: Array<{
+    course_id: string
+    course_code: string
+    course_title: string
+    credits: number
+    course_type: string
+    is_online: boolean
+    specialization_id: string
+    specialization_code: string
+    specialization_name: string
+  }>
   mandatory_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string; is_online: boolean }>
   lateral_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
   pe_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
@@ -218,6 +234,8 @@ export function CourseRegistrationTab({
 
   // Single Student Desk Mode
   const [targetId, setTargetId] = useState('')
+  const [pickedSpec1Id, setPickedSpec1Id] = useState('')
+  const [pickedSpec2Id, setPickedSpec2Id] = useState('')
   const [pickedPeId, setPickedPeId] = useState('')
   const [pickedOeId, setPickedOeId] = useState('')
   const [extraManualIds, setExtraManualIds] = useState<string[]>([])
@@ -285,7 +303,7 @@ export function CourseRegistrationTab({
   // 2. Fast single-call indexed RPC for Phase 1 academic_course_registrations (zero OFFSET paging or per-row RLS)
   const { data: termRegs = [], isLoading: loadingRegs, error: termRegsError } = useQuery<AcademicRegRow[]>({
     queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm, selectedProgramId ?? 'ALL', selectedSemNum ?? 'ALL'],
-    enabled: Boolean(institutionId && (filterBranch === 'ALL' || selectedProgramId)),
+    enabled: Boolean(institutionId && mode === 'TRACKER' && (filterBranch === 'ALL' || selectedProgramId)),
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_term_course_registrations_fast', {
         p_institution_id: institutionId,
@@ -346,6 +364,11 @@ export function CourseRegistrationTab({
       return data as StudentRegContextResponse
     },
   })
+
+  useEffect(() => {
+    setPickedSpec1Id(singleCtx?.selected_primary_specialization_id ?? '')
+    setPickedSpec2Id(singleCtx?.selected_secondary_specialization_id ?? '')
+  }, [activeStudent?.id, singleCtx?.selected_primary_specialization_id, singleCtx?.selected_secondary_specialization_id])
 
   // 5. Exam cycles & latest attempts for Summer / ODE modes
   const { data: examCycles = [] } = useQuery<ExamCycle[]>({
@@ -598,11 +621,18 @@ export function CourseRegistrationTab({
 
       const { data: ccRows, error: ccErr } = await supabase
         .from('curriculum_courses')
-        .select('course_id, credits, is_elective, course_categories(code, is_online)')
+        .select('course_id, credits, is_elective, program_specialization_id, course_categories(code, is_online)')
         .eq('curriculum_id', matched.id)
         .eq('academic_period_id', periodId)
         .eq('is_active', true)
       if (ccErr) throw ccErr
+
+      const hasSpecTracks = (ccRows ?? []).some((r) => Boolean(r.program_specialization_id))
+      if (hasSpecTracks) {
+        throw new Error(
+          `${filterBranch} Sem ${targetSem} requires Specialization Track selection (e.g. MCA/MBA Tracks). Let students choose their track in Student Portal or register individually in Single Student Desk.`
+        )
+      }
 
       const allMapped = ccRows ?? []
       const hasElectives = allMapped.some((r) => {
@@ -690,8 +720,39 @@ export function CourseRegistrationTab({
         throw new Error(`Term parity mismatch: Active term is ${activeTerm}, student is in Sem ${activeStudent.current_sem}.`)
       }
 
+      const requiresSpec = Boolean(singleCtx?.requires_specialization)
+      if (requiresSpec && !pickedSpec1Id) {
+        throw new Error('Select a Primary Specialization Track before saving registration.')
+      }
+
+      const chosenSpecIds = new Set<string>(
+        [pickedSpec1Id, singleCtx?.allow_dual_specialization && pickedSpec2Id !== pickedSpec1Id ? pickedSpec2Id : ''].filter(Boolean)
+      )
+      const chosenSpecCourseIds = new Set<string>(
+        (singleCtx?.specialization_courses ?? [])
+          .filter((sc) => chosenSpecIds.has(sc.specialization_id))
+          .map((sc) => sc.course_id)
+      )
+
+      // Persist chosen specialization(s) onto student_enrollments so Sem 4 auto-inherits Sem 3 track
+      if (requiresSpec && activeStudent.enrollment_id) {
+        const { error: specErr } = await supabase
+          .from('student_enrollments')
+          .update({
+            program_specialization_id: pickedSpec1Id || null,
+            secondary_specialization_id:
+              singleCtx?.allow_dual_specialization && pickedSpec2Id && pickedSpec2Id !== pickedSpec1Id
+                ? pickedSpec2Id
+                : null,
+            updated_by: session?.user.id ?? null,
+          })
+          .eq('id', activeStudent.enrollment_id)
+        if (specErr) throw specErr
+      }
+
       const allIds = new Set<string>()
       for (const m of singleCtx?.mandatory_courses ?? []) allIds.add(m.course_id)
+      for (const scId of chosenSpecCourseIds) allIds.add(scId)
       for (const l of singleCtx?.lateral_courses ?? []) allIds.add(l.course_id)
       if (pickedPeId) allIds.add(pickedPeId)
       if (pickedOeId) allIds.add(pickedOeId)
@@ -708,9 +769,11 @@ export function CourseRegistrationTab({
               ? 'PE'
               : cid === pickedOeId
                 ? 'OE'
-                : cat.is_online
-                  ? 'ONLINE'
-                  : (cat.category_code ?? 'CORE')
+                : chosenSpecCourseIds.has(cid)
+                  ? 'SPEC'
+                  : cat.is_online
+                    ? 'ONLINE'
+                    : (cat.category_code ?? 'CORE')
           return {
             institution_id: institutionId,
             academic_year: activeAcademicYear.trim(),
@@ -754,6 +817,7 @@ export function CourseRegistrationTab({
       queryClient.invalidateQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
       queryClient.refetchQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
       queryClient.invalidateQueries({ queryKey: ['desk_student_reg_ctx', institutionId, activeStudent?.registration_number] })
+      queryClient.invalidateQueries({ queryKey: ['front_office_students', institutionId] })
     },
     onError: (err) => setErrorMsg(extractErrorMessage(err, 'Single student registration failed')),
   })
@@ -1704,11 +1768,93 @@ export function CourseRegistrationTab({
                   )}
                 </div>
 
-                {singleCtx.mandatory_courses.length === 0 ? (
+                {(singleCtx.available_specializations ?? []).length > 0 && (
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold text-indigo-950">
+                        PG Specialization Track ({activeStudent.program_code} Sem {activeStudent.current_sem})
+                      </p>
+                      <span className="text-[11px] text-indigo-700">
+                        Saved to student enrollment &amp; automatically inherited in Semester 4
+                      </span>
+                    </div>
+                    <div className={cn('grid grid-cols-1 gap-3', singleCtx.allow_dual_specialization && 'md:grid-cols-2')}>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          {singleCtx.allow_dual_specialization ? 'Primary Specialization *' : 'Specialization Track *'}
+                        </label>
+                        <select
+                          value={pickedSpec1Id}
+                          onChange={(e) => setPickedSpec1Id(e.target.value)}
+                          className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold text-slate-900"
+                        >
+                          <option value="">-- Choose Specialization Track --</option>
+                          {(singleCtx.available_specializations ?? []).map((sp) => (
+                            <option key={sp.id} value={sp.id}>
+                              {sp.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {singleCtx.allow_dual_specialization && (
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Secondary Specialization (Optional — Dual Spec)
+                          </label>
+                          <select
+                            value={pickedSpec2Id}
+                            onChange={(e) => setPickedSpec2Id(e.target.value)}
+                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold text-slate-900"
+                          >
+                            <option value="">-- Single Specialization Only --</option>
+                            {(singleCtx.available_specializations ?? [])
+                              .filter((sp) => sp.id !== pickedSpec1Id)
+                              .map((sp) => (
+                                <option key={sp.id} value={sp.id}>
+                                  {sp.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
+                    {pickedSpec1Id ? (
+                      <div className="divide-y divide-indigo-100 border border-indigo-200 rounded-md bg-white">
+                        {(singleCtx.specialization_courses ?? [])
+                          .filter(
+                            (sc) =>
+                              sc.specialization_id === pickedSpec1Id ||
+                              (singleCtx.allow_dual_specialization &&
+                                pickedSpec2Id &&
+                                sc.specialization_id === pickedSpec2Id)
+                          )
+                          .map((sc) => (
+                            <div key={sc.course_id} className="px-3 py-2 flex items-center justify-between">
+                              <div>
+                                <span className="font-mono font-bold text-indigo-950">{sc.course_code}</span>
+                                <span className="ml-2 text-slate-700">{sc.course_title}</span>
+                                <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                  {sc.specialization_name}
+                                </span>
+                              </div>
+                              <span className="font-mono text-slate-600">{sc.credits} Cr</span>
+                            </div>
+                          ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-amber-800 font-medium">
+                        Select a specialization above to preview and lock the student&apos;s track subjects.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {singleCtx.mandatory_courses.length === 0 && (singleCtx.available_specializations ?? []).length === 0 ? (
                   <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded p-2.5">
                     No curriculum courses mapped yet for {activeStudent.program_code} Sem {activeStudent.current_sem} ({activeStudent.scheme_batch ?? ''} Scheme). Map courses in <strong>Academics → Curricula</strong> first.
                   </p>
-                ) : (
+                ) : singleCtx.mandatory_courses.length === 0 ? null : (
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
                     {singleCtx.mandatory_courses.map((c) => (
                       <div key={c.course_id} className="px-3 py-2 flex items-center justify-between bg-emerald-50/30">

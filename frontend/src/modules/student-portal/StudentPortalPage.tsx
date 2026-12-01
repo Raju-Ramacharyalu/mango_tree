@@ -72,6 +72,20 @@ interface StudentCourseRegContext {
   enrollment_status?: string
   status_block_reason?: string | null
   is_high_priority_pending: boolean
+  requires_specialization?: boolean
+  allow_dual_specialization?: boolean
+  selected_primary_specialization_id?: string | null
+  selected_secondary_specialization_id?: string | null
+  available_specializations?: Array<{ id: string; code: string; name: string }>
+  specialization_courses?: Array<{
+    course_id: string
+    course_code: string
+    course_title: string
+    credits: number
+    course_type: string
+    specialization_id: string
+    specialization_name: string
+  }>
   mandatory_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
   lateral_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
   pe_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
@@ -119,6 +133,8 @@ export function StudentPortalPage() {
   const [isDesktopViewport, setIsDesktopViewport] = useState(() => window.innerWidth >= 768)
   const queryClient = useQueryClient()
   const [viewMode, setViewMode] = useState<'MOBILE' | 'DESKTOP'>('MOBILE')
+  const [selectedSpec1Id, setSelectedSpec1Id] = useState('')
+  const [selectedSpec2Id, setSelectedSpec2Id] = useState('')
   const [selectedPeId, setSelectedPeId] = useState('')
   const [selectedOeId, setSelectedOeId] = useState('')
   const [regNotice, setRegNotice] = useState<string | null>(null)
@@ -205,6 +221,11 @@ export function StudentPortalPage() {
     },
   })
 
+  useEffect(() => {
+    setSelectedSpec1Id(courseRegCtx?.selected_primary_specialization_id ?? '')
+    setSelectedSpec2Id(courseRegCtx?.selected_secondary_specialization_id ?? '')
+  }, [courseRegCtx?.student?.id, courseRegCtx?.selected_primary_specialization_id, courseRegCtx?.selected_secondary_specialization_id])
+
   const submitStudentRegMutation = useMutation({
     mutationFn: async () => {
       if (!activeInstitutionId || !courseRegCtx?.active_window) {
@@ -216,6 +237,11 @@ export function StudentPortalPage() {
         p_selected_pe_ids: selectedPeId ? [selectedPeId] : [],
         p_selected_oe_ids: selectedOeId ? [selectedOeId] : [],
         p_preview_usn: activePreviewUsn.trim() || null,
+        p_primary_specialization_id: selectedSpec1Id || null,
+        p_secondary_specialization_id:
+          courseRegCtx.allow_dual_specialization && selectedSpec2Id && selectedSpec2Id !== selectedSpec1Id
+            ? selectedSpec2Id
+            : null,
       })
       if (rpcErr) throw rpcErr
       return data as { courses_registered: number; academic_year: string; term: string; semester_number: number }
@@ -1005,9 +1031,69 @@ export function StudentPortalPage() {
               {win.instructions && <p className="text-[11px] mt-1 text-red-800">{win.instructions}</p>}
             </div>
 
+            {(courseRegCtx?.available_specializations ?? []).length > 0 && (
+              <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
+                <p className="text-[11px] font-extrabold uppercase text-indigo-900">
+                  Choose Your Specialization Track *
+                </p>
+                <select
+                  value={selectedSpec1Id}
+                  onChange={(e) => setSelectedSpec1Id(e.target.value)}
+                  className="w-full rounded-xl border border-indigo-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                >
+                  <option value="">-- Select Primary Specialization --</option>
+                  {(courseRegCtx?.available_specializations ?? []).map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+                {courseRegCtx?.allow_dual_specialization && (
+                  <select
+                    value={selectedSpec2Id}
+                    onChange={(e) => setSelectedSpec2Id(e.target.value)}
+                    className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- Optional: 2nd Specialization (Dual MBA) --</option>
+                    {(courseRegCtx?.available_specializations ?? [])
+                      .filter((sp) => sp.id !== selectedSpec1Id)
+                      .map((sp) => (
+                        <option key={sp.id} value={sp.id}>
+                          {sp.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
+                {selectedSpec1Id && (
+                  <div className="divide-y divide-indigo-100 border border-indigo-200 rounded-xl bg-white">
+                    {(courseRegCtx?.specialization_courses ?? [])
+                      .filter(
+                        (sc) =>
+                          sc.specialization_id === selectedSpec1Id ||
+                          (courseRegCtx?.allow_dual_specialization &&
+                            selectedSpec2Id &&
+                            sc.specialization_id === selectedSpec2Id)
+                      )
+                      .map((sc) => (
+                        <div key={sc.course_id} className="px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-indigo-950">{sc.course_code}</span>
+                            <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.2 text-[9px] font-bold text-indigo-800">
+                              {sc.specialization_name}
+                            </span>
+                            <p className="text-[10px] text-slate-600 truncate">{sc.course_title}</p>
+                          </div>
+                          <span className="font-mono text-[11px] text-slate-600 shrink-0">{sc.credits} Cr</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <p className="text-[11px] font-extrabold uppercase text-slate-700">
-                1. Mandatory Courses (Auto-Selected · {mandatory.length + lateral.length})
+                1. Common Mandatory Courses (Auto-Selected · {mandatory.length + lateral.length})
               </p>
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-xs">
                 {[...mandatory, ...lateral].map((c) => (
@@ -1069,6 +1155,7 @@ export function StudentPortalPage() {
               type="button"
               disabled={
                 submitStudentRegMutation.isPending ||
+                (Boolean(courseRegCtx?.requires_specialization) && !selectedSpec1Id) ||
                 (peList.length > 0 && !selectedPeId) ||
                 (oeList.length > 0 && !selectedOeId)
               }
