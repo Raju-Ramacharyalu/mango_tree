@@ -31,6 +31,7 @@ import type {
 import { evaluateCourseGrade, normalizeCourseCode } from './bundleEngine'
 import { fetchInstitutionBranding, openBrandedPrintWindow, renderBrandedHeaderHtml, renderSignatureBlockHtml, renderWatermarkHtml, signPrivateAssets } from './printBranding'
 import { RankAndLedgerPanel } from './RankAndLedgerPanel'
+import { compareVtuCourseCodes, inferCourseSemester, type CycleCgpaMap } from './masterLedgerExcel'
 import { cn } from '@/utils/cn'
 
 interface Props {
@@ -209,7 +210,7 @@ export function ResultsProcessingTab({
         .sort(
           (a, b) =>
             a.student_reg_no.localeCompare(b.student_reg_no, undefined, { numeric: true }) ||
-            a.effective_course_code.localeCompare(b.effective_course_code)
+            compareVtuCourseCodes(a.effective_course_code, b.effective_course_code)
         )
     },
   })
@@ -272,6 +273,20 @@ export function ResultsProcessingTab({
           }
         })
         .sort((a, b) => a.student_reg_no.localeCompare(b.student_reg_no, undefined, { numeric: true }))
+    },
+  })
+
+
+  const { data: cycleCgpaMap = {} } = useQuery<CycleCgpaMap>({
+    queryKey: ['exam_cycle_vtu_cgpa_map', institutionId, cycle?.id],
+    enabled: Boolean(cycle?.id),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_cycle_vtu_cgpa_map', {
+        p_institution_id: institutionId,
+        p_exam_cycle_id: cycle!.id,
+      })
+      if (error) throw error
+      return (data ?? {}) as CycleCgpaMap
     },
   })
 
@@ -476,7 +491,26 @@ export function ResultsProcessingTab({
       )
       const regPeriodMap = new Map((regs ?? []).map((r) => [r.id as string, (r.academic_period_id as string | null) ?? null]))
 
-      // Aggregate per student for SGPA
+      // VTU SGPA Rule: Frozen SGPA applies strictly to REGULAR semester subjects (denominator = all registered graded credits, including F/AB).
+      // Lower-semester arrears in the same cycle & standalone ARREAR/SUMMER/ODE cycles do NOT distort Regular SGPA (they update CGPA dynamically).
+      const isRegularCycle = (cycle.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR'
+      const cycleTerm = (cycle.term || '').toUpperCase()
+
+      const regularSemByStudent = new Map<string, number>()
+      if (isRegularCycle) {
+        for (const { row } of evaluatedCourseUpdates) {
+          const s = inferCourseSemester(row.effective_course_code, row.period_name)
+          const matchesParity =
+            (cycleTerm === 'ODD' && s % 2 === 1) ||
+            (cycleTerm === 'EVEN' && s % 2 === 0) ||
+            (cycleTerm !== 'ODD' && cycleTerm !== 'EVEN')
+          if (matchesParity) {
+            const cur = regularSemByStudent.get(row.student_id) ?? 0
+            if (s > cur) regularSemByStudent.set(row.student_id, s)
+          }
+        }
+      }
+
       const byStudent = new Map<
         string,
         {
@@ -512,24 +546,35 @@ export function ResultsProcessingTab({
           totalGradePoints: 0,
           gradedCredits: 0,
         }
+        const grd = (evalOut.grade_code ?? '').trim().toUpperCase()
+        const isNonCredit =
+          row.is_online_exempt || grd === 'PP' || grd === 'NP' || grd === 'EX' || Number(row.credits ?? 0) === 0
+        const courseSem = inferCourseSemester(row.effective_course_code, row.period_name)
+        const regSem = regularSemByStudent.get(row.student_id)
+        const countsForRegularSgpa = isRegularCycle && !isNonCredit && (regSem === undefined || courseSem === regSem)
+
         agg.totalCourses += 1
-        agg.creditsRegistered += row.credits
+        if (!isNonCredit) agg.creditsRegistered += row.credits
 
         if (evalOut.result_status === 'PASS') {
           agg.passedCourses += 1
-          agg.creditsEarned += row.credits
-          agg.gradedCredits += row.credits
-          agg.totalGradePoints += row.credits * evalOut.grade_point
+          if (!isNonCredit) agg.creditsEarned += row.credits
+          if (countsForRegularSgpa) {
+            agg.gradedCredits += row.credits
+            agg.totalGradePoints += row.credits * evalOut.grade_point
+          }
         } else if (evalOut.result_status === 'EXEMPT') {
           agg.passedCourses += 1
-          agg.creditsEarned += row.credits
+          if (!isNonCredit) agg.creditsEarned += row.credits
         } else if (
           evalOut.result_status === 'FAIL' ||
           evalOut.result_status === 'ABSENT' ||
           evalOut.result_status === 'MALPRACTICE'
         ) {
           agg.failedCourses += 1
-          agg.gradedCredits += row.credits
+          if (countsForRegularSgpa) {
+            agg.gradedCredits += row.credits
+          }
         } else if (evalOut.result_status === 'WITHHELD') {
           agg.withheldCourses += 1
         } else {
@@ -539,7 +584,7 @@ export function ResultsProcessingTab({
       }
 
       const semPayloads = Array.from(byStudent.values()).map((a) => {
-        const sgpa = a.gradedCredits > 0 ? Number((a.totalGradePoints / a.gradedCredits).toFixed(2)) : 0
+        const sgpa = isRegularCycle && a.gradedCredits > 0 ? Number((a.totalGradePoints / a.gradedCredits).toFixed(2)) : 0
         let overall: SemesterResultStatus = 'PASS'
         if (a.withheldCourses > 0) overall = 'WITHHELD'
         else if (a.pendingCourses > 0) overall = 'PENDING'
@@ -726,7 +771,7 @@ export function ResultsProcessingTab({
 
   const filterOptions = useMemo(() => {
     const progs = Array.from(new Set(courseResults.map((r) => r.program_code))).sort()
-    const courses = Array.from(new Set(courseResults.map((r) => r.effective_course_code))).sort()
+    const courses = Array.from(new Set(courseResults.map((r) => r.effective_course_code))).sort(compareVtuCourseCodes)
     return { progs, courses }
   }, [courseResults])
 
@@ -761,56 +806,101 @@ export function ResultsProcessingTab({
     const sigs = await signPrivateAssets([branding.coe_signature_path, branding.principal_signature_path])
     const coeSigUrl = branding.coe_signature_path ? sigs.get(branding.coe_signature_path) : null
     const principalSigUrl = branding.principal_signature_path ? sigs.get(branding.principal_signature_path) : null
+    const isRegularCycle = (cycle.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR'
+    const cycleTerm = (cycle.term || '').toUpperCase()
 
     const pages = batch
       .map((sr) => {
-        const lines = courseResults.filter((c) => c.student_id === sr.student_id)
+        const lines = courseResults
+          .filter((c) => c.student_id === sr.student_id)
+          .sort(
+            (a, b) =>
+              inferCourseSemester(a.effective_course_code, a.period_name) -
+                inferCourseSemester(b.effective_course_code, b.period_name) ||
+              compareVtuCourseCodes(a.effective_course_code, b.effective_course_code)
+          )
+
+        let regSem: number | null = null
+        if (isRegularCycle) {
+          for (const c of lines) {
+            const s = inferCourseSemester(c.effective_course_code, c.period_name)
+            const ok =
+              (cycleTerm === 'ODD' && s % 2 === 1) ||
+              (cycleTerm === 'EVEN' && s % 2 === 0) ||
+              (cycleTerm !== 'ODD' && cycleTerm !== 'EVEN')
+            if (ok && (regSem === null || s > regSem)) regSem = s
+          }
+        }
+
+        const regularLines = isRegularCycle && regSem !== null
+          ? lines.filter((c) => inferCourseSemester(c.effective_course_code, c.period_name) === regSem)
+          : []
+        const arrearLines = isRegularCycle && regSem !== null
+          ? lines.filter((c) => inferCourseSemester(c.effective_course_code, c.period_name) !== regSem)
+          : lines
+
+        const renderCourseRow = (c: ExamCourseResultItem, isArr: boolean) => {
+          const grd = (c.grade_code ?? '').trim().toUpperCase()
+          const nonCr = c.is_online_exempt || grd === 'PP' || grd === 'NP' || grd === 'EX' || Number(c.credits ?? 0) === 0
+          return `<tr>
+            <td style="font-family:monospace;font-weight:700">${escapeHtml(c.effective_course_code)}${isArr ? '<sup>*</sup>' : ''}</td>
+            <td>${escapeHtml(c.course_title)}${c.is_online_exempt ? ' (ONLINE)' : ''}</td>
+            <td style="text-align:center">${c.credits}</td>
+            <td style="text-align:center">${c.is_online_exempt ? 'EX' : c.cie_marks ?? '—'}</td>
+            <td style="text-align:center">${c.is_online_exempt ? 'EX' : nonCr ? '—' : c.see_marks ?? '—'}</td>
+            <td style="text-align:center;font-weight:700">${c.is_online_exempt ? 'EX' : c.total_marks ?? '—'}</td>
+            <td style="text-align:center;font-weight:700">${escapeHtml(c.grade_code ?? '—')}</td>
+            <td style="text-align:center">${nonCr ? '—' : c.grade_point ?? '—'}</td>
+            <td style="text-align:center;font-weight:600">${escapeHtml(c.result_status)}</td>
+          </tr>`
+        }
+
+        const bodyRowsHtml =
+          regularLines.length > 0 && arrearLines.length > 0
+            ? [
+                `<tr style="background:#f1f5f9"><td colspan="9" style="font-weight:700;font-size:10px;text-transform:uppercase">Part A — Regular Examination Subjects (Semester ${regSem})</td></tr>`,
+                ...regularLines.map((c) => renderCourseRow(c, false)),
+                `<tr style="background:#fffbeb"><td colspan="9" style="font-weight:700;font-size:10px;text-transform:uppercase;color:#92400e">Part B — Arrear / Repeat Subjects Appeared in Same Cycle (*)</td></tr>`,
+                ...arrearLines.map((c) => renderCourseRow(c, true)),
+              ].join('')
+            : lines.map((c) => renderCourseRow(c, !isRegularCycle)).join('')
+
+        const cgpaInfo = cycleCgpaMap[sr.student_id]
+        const cgpaText = cgpaInfo && Number(cgpaInfo.cgpa) > 0 ? Number(cgpaInfo.cgpa).toFixed(2) : '—'
+
         return `<section class="page">
           ${renderWatermarkHtml(branding, 'per-page')}
           <div class="box doc-body">
             ${renderBrandedHeaderHtml(branding, `PROVISIONAL STATEMENT OF GRADES — ${cycle.name} (${cycle.code})`)}
             <table class="info">
               <tr><td class="lbl">USN</td><td><strong>${escapeHtml(sr.student_reg_no)}</strong></td><td class="lbl">Program</td><td>${escapeHtml(sr.program_code)} — ${escapeHtml(sr.program_name)}</td></tr>
-              <tr><td class="lbl">Candidate Name</td><td><strong>${escapeHtml(sr.student_name)}</strong></td><td class="lbl">Semester</td><td>${escapeHtml(sr.period_name ?? '—')}</td></tr>
+              <tr><td class="lbl">Candidate Name</td><td><strong>${escapeHtml(sr.student_name)}</strong></td><td class="lbl">Exam Scope</td><td>${escapeHtml(isRegularCycle && regSem ? `Semester ${regSem} (${cycle.cycle_type})` : `${cycle.cycle_type} Examination`)}</td></tr>
             </table>
             <table>
               <thead>
                 <tr>
                   <th style="width:95px">Course Code</th>
                   <th>Course Title</th>
-                  <th style="width:48px;text-align:center">Cr.</th>
-                  <th style="width:52px;text-align:center">CIE</th>
-                  <th style="width:52px;text-align:center">SEE</th>
-                  <th style="width:52px;text-align:center">TOT</th>
-                  <th style="width:48px;text-align:center">GRD</th>
-                  <th style="width:48px;text-align:center">GP</th>
-                  <th style="width:72px;text-align:center">Result</th>
+                  <th style="width:44px;text-align:center">Cr.</th>
+                  <th style="width:48px;text-align:center">CIE</th>
+                  <th style="width:48px;text-align:center">SEE</th>
+                  <th style="width:48px;text-align:center">TOT</th>
+                  <th style="width:44px;text-align:center">GRD</th>
+                  <th style="width:42px;text-align:center">GP</th>
+                  <th style="width:68px;text-align:center">Result</th>
                 </tr>
               </thead>
-              <tbody>
-                ${lines
-                  .map(
-                    (c) => `<tr>
-                      <td style="font-family:monospace;font-weight:700">${escapeHtml(c.effective_course_code)}</td>
-                      <td>${escapeHtml(c.course_title)}${c.is_online_exempt ? ' (ONLINE)' : ''}</td>
-                      <td style="text-align:center">${c.credits}</td>
-                      <td style="text-align:center">${c.is_online_exempt ? 'EX' : c.cie_marks ?? '—'}</td>
-                      <td style="text-align:center">${c.is_online_exempt ? 'EX' : c.see_marks ?? '—'}</td>
-                      <td style="text-align:center;font-weight:700">${c.is_online_exempt ? 'EX' : c.total_marks ?? '—'}</td>
-                      <td style="text-align:center;font-weight:700">${escapeHtml(c.grade_code ?? '—')}</td>
-                      <td style="text-align:center">${c.grade_point ?? '—'}</td>
-                      <td style="text-align:center;font-weight:600">${escapeHtml(c.result_status)}</td>
-                    </tr>`
-                  )
-                  .join('')}
-              </tbody>
+              <tbody>${bodyRowsHtml}</tbody>
             </table>
             <div class="meta">
-              <span><strong>Credits Registered:</strong> ${sr.credits_registered}</span>
-              <span><strong>Credits Earned:</strong> ${sr.credits_earned}</span>
-              <span><strong>SGPA:</strong> ${sr.sgpa.toFixed(2)}</span>
+              <span><strong>Cycle Credits:</strong> ${sr.credits_earned} / ${sr.credits_registered}</span>
+              <span><strong>Regular SGPA:</strong> ${isRegularCycle ? sr.sgpa.toFixed(2) : '— (N/A)'}</span>
+              <span><strong>Updated CGPA:</strong> ${cgpaText}</span>
               <span><strong>Result:</strong> ${escapeHtml(sr.overall_status)}</span>
             </div>
+            <p style="font-size:9px;color:#475569;margin-top:6px">
+              SGPA is frozen for Regular semester exams (all registered graded credits). CGPA is cumulative as per VTU Rule 14* (earned passed graded credits only). <sup>*</sup> Arrear / Repeat attempt.
+            </p>
             <div class="signatures">
               ${renderSignatureBlockHtml('Verified By', null)}
               ${renderSignatureBlockHtml('Controller of Examinations (COE)', coeSigUrl)}
@@ -1128,6 +1218,7 @@ export function ResultsProcessingTab({
           semesterResults={semesterResults}
           loadingCourses={loadingLedger}
           coursesError={courseLedgerError instanceof Error ? courseLedgerError.message : null}
+          cgpaMap={cycleCgpaMap}
         />
       )}
 
@@ -1258,7 +1349,7 @@ export function ResultsProcessingTab({
                   <th className="px-4 py-2.5 font-semibold">Program / Sem</th>
                   <th className="px-4 py-2.5 font-semibold text-center">Courses (P/F)</th>
                   <th className="px-4 py-2.5 font-semibold text-center">Credits</th>
-                  <th className="px-4 py-2.5 font-semibold text-center">SGPA</th>
+                  <th className="px-4 py-2.5 font-semibold text-center">SGPA / CGPA</th>
                   <th className="px-4 py-2.5 font-semibold">Result</th>
                   <th className="px-4 py-2.5 font-semibold text-right">Grade Card</th>
                 </tr>
@@ -1289,8 +1380,15 @@ export function ResultsProcessingTab({
                       <td className="px-4 py-2.5 text-center font-mono">
                         {sr.credits_earned} / {sr.credits_registered}
                       </td>
-                      <td className="px-4 py-2.5 text-center font-mono font-bold text-indigo-700">
-                        {sr.sgpa.toFixed(2)}
+                      <td className="px-4 py-2.5 text-center font-mono">
+                        <span className="font-bold text-indigo-700">
+                          {(cycle.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR' ? sr.sgpa.toFixed(2) : '—'}
+                        </span>
+                        {cycleCgpaMap[sr.student_id] && Number(cycleCgpaMap[sr.student_id].cgpa) > 0 && (
+                          <p className="text-[10px] font-semibold text-emerald-700">
+                            CGPA {Number(cycleCgpaMap[sr.student_id].cgpa).toFixed(2)}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-2.5">
                         <span

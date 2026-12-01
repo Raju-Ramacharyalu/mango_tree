@@ -4,6 +4,29 @@ import type { ExamCourseResultItem, ExamCycle, ExamSemesterResultItem } from '@/
 
 export type ClassAward = 'FCD' | 'FC' | 'SC' | 'PASS' | 'FAIL' | 'WITHHELD' | 'PENDING'
 
+export interface StudentVtuCgpaInfo {
+  cgpa: number
+  credits_earned: number
+  credits_attempted: number
+  active_backlogs: number
+}
+
+export type CycleCgpaMap = Record<string, StudentVtuCgpaInfo>
+
+export function vtuCourseSortNum(courseCode: string): number {
+  const first = (courseCode || '').split('/')[0].trim().toUpperCase()
+  const m = first.match(/[A-Z]+(\d{2,3})[A-Z]*$/)
+  if (m) return Number(m[1])
+  const anyNum = first.match(/(\d+)/)
+  return anyNum ? Number(anyNum[1]) : 9999
+}
+
+export function compareVtuCourseCodes(a: string, b: string): number {
+  const diff = vtuCourseSortNum(a) - vtuCourseSortNum(b)
+  if (diff !== 0) return diff
+  return a.localeCompare(b, undefined, { numeric: true })
+}
+
 export interface ExtendedCourseRow extends ExamCourseResultItem {
   is_graced?: boolean
   grace_marks_added?: number
@@ -79,7 +102,8 @@ function isNonCreditCourse(c: ExtendedCourseRow): boolean {
  * Infers semester number from VTU/AMCEC course codes (e.g. 1BMATC101 -> 1, 1BMATC201 -> 2, 1BPRJ258 -> 2, 25MCS214C -> 2).
  */
 export function inferCourseSemester(courseCode: string, fallbackPeriodName?: string | null): number {
-  const m = courseCode.trim().match(/[A-Za-z]+([1-8])\d{1,2}[A-Za-z]*$/)
+  const first = courseCode.split('/')[0].trim()
+  const m = first.match(/[A-Za-z]+([1-8])\d{1,2}[A-Za-z]*$/)
   if (m) return Number(m[1])
   const pm = (fallbackPeriodName ?? '').match(/([1-8])/)
   if (pm) return Number(pm[1])
@@ -109,7 +133,7 @@ export function classifyStudentAward(
   const pct =
     totalMax > 0
       ? Number(((totalObtained / totalMax) * 100).toFixed(2))
-      : Number(Math.max(0, (sgpa - 0.75) * 10).toFixed(2))
+      : Number(Math.max(0, sgpa * 10).toFixed(2))
 
   if (isWithheld || overallStatus === 'WITHHELD') return { percentage: pct, award: 'WITHHELD' }
   if (overallStatus === 'PENDING') return { percentage: pct, award: 'PENDING' }
@@ -286,7 +310,7 @@ function buildBranchSemesterBuckets(
 
   for (const key of sortedKeys) {
     const raw = bucketMap.get(key)!
-    const orderedCourses = Array.from(raw.courseCodes).sort((a, b) => a.localeCompare(b))
+    const orderedCourses = Array.from(raw.courseCodes).sort(compareVtuCourseCodes)
     const students = Array.from(raw.byStudent.entries())
       .map(([studentId, info]) => {
         const sr = semMetaByStudent.get(studentId)
@@ -404,8 +428,10 @@ function populateStyledBranchSemesterSheet(
   sheetName: string,
   institutionName: string,
   cycle: ExamCycle,
-  bucket: BranchSemBucket
+  bucket: BranchSemBucket,
+  cgpaMap?: CycleCgpaMap
 ): void {
+  const isRegularCycle = (cycle.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR'
   const ws = wb.addWorksheet(sheetName, {
     views: [{ state: 'frozen', xSplit: 3, ySplit: 7 }],
     pageSetup: {
@@ -418,7 +444,7 @@ function populateStyledBranchSemesterSheet(
     },
   })
 
-  const totalCols = 3 + bucket.orderedCourses.length * 4 + 6
+  const totalCols = 3 + bucket.orderedCourses.length * 4 + 7
 
   // Institutional 4-Row Header Banner (matches legacy A3 ledger format)
   const bannerLines = [
@@ -485,7 +511,7 @@ function populateStyledBranchSemesterSheet(
   }
 
   const tailStart = col
-  const tailHeaders = ['GRAND TOT', '%', 'RESULT', 'SGPA', 'GRADE', 'CREDITS']
+  const tailHeaders = ['GRAND TOT', '%', 'RESULT', 'SGPA', 'CGPA', 'GRADE', 'CREDITS']
   tailHeaders.forEach((lbl, idx) => {
     const c = tailStart + idx
     ws.mergeCells(6, c, 7, c)
@@ -566,6 +592,7 @@ function populateStyledBranchSemesterSheet(
       cPos += 4
     }
 
+    const cgpaInfo = cgpaMap?.[stu.student_id]
     if (stu.isWithheld) {
       setDataCell(tailStart, 'W', { red: true })
       setDataCell(tailStart + 1, 'W', { red: true })
@@ -573,14 +600,24 @@ function populateStyledBranchSemesterSheet(
       setDataCell(tailStart + 3, 'W', { red: true })
       setDataCell(tailStart + 4, 'W', { red: true })
       setDataCell(tailStart + 5, 'W', { red: true })
+      setDataCell(tailStart + 6, 'W', { red: true })
     } else {
       const isFail = stu.result !== 'PASS'
       setDataCell(tailStart, stu.grandTotal, { bold: true })
       setDataCell(tailStart + 1, stu.percentage, { numFmt: '0.00' })
       setDataCell(tailStart + 2, stu.result, { red: isFail, bold: true })
-      setDataCell(tailStart + 3, stu.sgpa, { numFmt: '0.00', bold: true })
-      setDataCell(tailStart + 4, stu.overallGrade, { red: isFail, bold: true })
-      setDataCell(tailStart + 5, stu.creditsEarned)
+      if (isRegularCycle) {
+        setDataCell(tailStart + 3, stu.sgpa, { numFmt: '0.00', bold: true })
+      } else {
+        setDataCell(tailStart + 3, '-')
+      }
+      if (cgpaInfo && Number(cgpaInfo.cgpa) > 0) {
+        setDataCell(tailStart + 4, Number(cgpaInfo.cgpa), { numFmt: '0.00', bold: true })
+      } else {
+        setDataCell(tailStart + 4, '-')
+      }
+      setDataCell(tailStart + 5, stu.overallGrade, { red: isFail, bold: true })
+      setDataCell(tailStart + 6, stu.creditsEarned)
     }
   })
 
@@ -625,7 +662,8 @@ function populateStyledBranchSemesterSheet(
   ws.getColumn(tailStart + 2).width = 9.5
   ws.getColumn(tailStart + 3).width = 7.5
   ws.getColumn(tailStart + 4).width = 7.5
-  ws.getColumn(tailStart + 5).width = 8.5
+  ws.getColumn(tailStart + 5).width = 7.5
+  ws.getColumn(tailStart + 6).width = 8.5
 }
 
 /**
@@ -638,8 +676,9 @@ export async function exportA3MasterLedgerWorkbook(params: {
   semesterResults: ExamSemesterResultItem[]
   courseResults: ExtendedCourseRow[]
   programFilter?: string
+  cgpaMap?: CycleCgpaMap
 }): Promise<void> {
-  const { institutionName, cycle, semesterResults, courseResults, programFilter = 'ALL' } = params
+  const { institutionName, cycle, semesterResults, courseResults, programFilter = 'ALL', cgpaMap } = params
   const buckets = buildBranchSemesterBuckets(semesterResults, courseResults, programFilter)
   if (buckets.length === 0) {
     throw new Error('No course-level marks loaded yet for this filter. Wait for the Marks Ledger to finish loading and retry.')
@@ -771,7 +810,7 @@ export async function exportA3MasterLedgerWorkbook(params: {
   const usedNames = new Set<string>(['Summary'])
   for (const b of buckets) {
     const sheetTitle = sanitizeSheetName(`${b.programCode}_Sem${b.semNumber}`, usedNames)
-    populateStyledBranchSemesterSheet(wb, sheetTitle, institutionName, cycle, b)
+    populateStyledBranchSemesterSheet(wb, sheetTitle, institutionName, cycle, b, cgpaMap)
   }
 
   const buffer = await wb.xlsx.writeBuffer()
@@ -791,8 +830,9 @@ export async function exportSplitA3LedgersZip(params: {
   semesterResults: ExamSemesterResultItem[]
   courseResults: ExtendedCourseRow[]
   programFilter?: string
+  cgpaMap?: CycleCgpaMap
 }): Promise<number> {
-  const { institutionName, cycle, semesterResults, courseResults, programFilter = 'ALL' } = params
+  const { institutionName, cycle, semesterResults, courseResults, programFilter = 'ALL', cgpaMap } = params
   const buckets = buildBranchSemesterBuckets(semesterResults, courseResults, programFilter)
   if (buckets.length === 0) {
     throw new Error('No course-level marks loaded yet for this filter. Wait for the Marks Ledger to finish loading and retry.')
@@ -803,7 +843,7 @@ export async function exportSplitA3LedgersZip(params: {
     const wb = new ExcelJS.Workbook()
     wb.creator = 'Mango Tree ERP'
     wb.created = new Date()
-    populateStyledBranchSemesterSheet(wb, `${b.programCode}_Ledger`, institutionName, cycle, b)
+    populateStyledBranchSemesterSheet(wb, `${b.programCode}_Ledger`, institutionName, cycle, b, cgpaMap)
     const buf = await wb.xlsx.writeBuffer()
     const fileName = `Ledger_${b.programCode}_Sem${b.semNumber}_${cycle.cycle_type}.xlsx`
     zip.file(fileName, new Uint8Array(buf as ArrayBuffer))

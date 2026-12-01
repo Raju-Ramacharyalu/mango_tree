@@ -277,7 +277,14 @@ export function StudentPortalPage() {
           }
         }
 
-        const sgpa = gradedCr > 0 ? Number((weightedGp / gradedCr).toFixed(2)) : 0
+        const frozenMap = (snapshot as unknown as { frozen_semester_sgpas?: Record<string, number> })?.frozen_semester_sgpas
+        const frozenVal = frozenMap?.[String(semNumber)]
+        const hasFrozenRegularSgpa = frozenVal !== undefined && frozenVal !== null && !Number.isNaN(Number(frozenVal))
+        const sgpa = hasFrozenRegularSgpa
+          ? Number(frozenVal)
+          : gradedCr > 0
+            ? Number((weightedGp / gradedCr).toFixed(2))
+            : 0
         const pct = marksMax > 0 ? Number(((marksObt / marksMax) * 100).toFixed(2)) : 0
         return {
           semNumber,
@@ -285,13 +292,14 @@ export function StudentPortalPage() {
           crReg,
           crEarn,
           sgpa,
+          isFrozenRegularSgpa: hasFrozenRegularSgpa,
           marksObt,
           marksMax,
           pct,
           status: hasFail ? 'FAIL' : 'PASS',
         }
       })
-  }, [snapshot?.consolidated_results])
+  }, [snapshot])
 
   const printHallTicket = async () => {
     const htCycle = snapshot?.upcoming_cycle ?? snapshot?.cycle
@@ -449,8 +457,9 @@ export function StudentPortalPage() {
           ${
             snapshot.semester_result
               ? `<div class="meta">
-                  <span><strong>Credits Earned:</strong> ${snapshot.semester_result.credits_earned} / ${snapshot.semester_result.credits_registered}</span>
-                  <span><strong>SGPA:</strong> ${Number(snapshot.semester_result.sgpa).toFixed(2)}</span>
+                  <span><strong>Cycle Credits:</strong> ${snapshot.semester_result.credits_earned} / ${snapshot.semester_result.credits_registered}</span>
+                  <span><strong>Regular SGPA:</strong> ${(snapshot.cycle.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR' ? Number(snapshot.semester_result.sgpa).toFixed(2) : '— (N/A)'}</span>
+                  <span><strong>Updated CGPA:</strong> ${snapshot.consolidated_summary && snapshot.consolidated_summary.total_courses > 0 ? Number(snapshot.consolidated_summary.cgpa).toFixed(2) : '—'}</span>
                   <span><strong>Cycle Result:</strong> ${escapeHtml(snapshot.semester_result.overall_status)}</span>
                 </div>`
               : ''
@@ -804,7 +813,9 @@ export function StudentPortalPage() {
                       {snapshot.cycle?.semester_label || snapshot.cycle?.code}
                     </p>
                     <p className="text-lg font-extrabold">
-                      SGPA {Number(snapshot.semester_result.sgpa).toFixed(2)}
+                      {(snapshot.cycle?.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR'
+                        ? `SGPA ${Number(snapshot.semester_result.sgpa).toFixed(2)}`
+                        : `CGPA ${Number(consolidatedSummary?.cgpa ?? 0).toFixed(2)}`}
                     </p>
                   </div>
                   <div className="text-right">
@@ -1585,13 +1596,6 @@ export function StudentPortalPage() {
                 currentSem={stu.current_sem}
               />
             )}
-            {section === 'attendance' && (
-            <StudentLiveAttendancePanel
-              data={liveAttendance}
-              isLoading={loadingAttendance}
-              currentSem={stu.current_sem}
-            />
-          )}
           {section === 'challans' && (
             <StudentChallansPanel
               institutionId={activeInstitutionId}
@@ -1716,6 +1720,21 @@ export function StudentPortalPage() {
             ))}
           </div>
 
+          {section === 'attendance' && (
+            <StudentLiveAttendancePanel
+              data={liveAttendance}
+              isLoading={loadingAttendance}
+              currentSem={stu.current_sem}
+            />
+          )}
+          {section === 'challans' && (
+            <StudentChallansPanel
+              institutionId={activeInstitutionId}
+              institutionName={activeMembership?.institution.name ?? 'Institution'}
+              data={studentChallans}
+              isLoading={loadingChallans}
+            />
+          )}
           {section === 'course-reg' && renderCourseRegContent()}
           {(section === 'home' || section === 'results') && renderResultsContent()}
           {section === 'exams' && renderExamsContent()}

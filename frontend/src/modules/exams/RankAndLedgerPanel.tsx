@@ -7,6 +7,7 @@ import {
   exportSplitA3LedgersZip,
   exportRankListWorkbook,
   type ClassAward,
+  type CycleCgpaMap,
   type ExtendedCourseRow,
 } from './masterLedgerExcel'
 import {
@@ -28,6 +29,7 @@ interface Props {
   semesterResults: ExamSemesterResultItem[]
   loadingCourses?: boolean
   coursesError?: string | null
+  cgpaMap?: CycleCgpaMap
 }
 
 const AWARD_BADGES: Record<ClassAward, string> = {
@@ -48,6 +50,7 @@ export function RankAndLedgerPanel({
   semesterResults,
   loadingCourses = false,
   coursesError = null,
+  cgpaMap,
 }: Props) {
   const [branchFilter, setBranchFilter] = useState('ALL')
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'UG' | 'PG'>('ALL')
@@ -258,6 +261,7 @@ export function RankAndLedgerPanel({
                   semesterResults: scopedSemester,
                   courseResults,
                   programFilter: branchFilter,
+                  cgpaMap,
                 })
               } catch (err) {
                 setExportError(err instanceof Error ? err.message : 'Split A3 ZIP export failed')
@@ -287,6 +291,7 @@ export function RankAndLedgerPanel({
                   semesterResults: scopedSemester,
                   courseResults,
                   programFilter: branchFilter,
+                  cgpaMap,
                 })
               } catch (err) {
                 setExportError(err instanceof Error ? err.message : 'Combined A3 export failed')
