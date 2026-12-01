@@ -68,7 +68,7 @@ export function FrontOfficePage() {
   })
 
   // Paginated student index so all 2,566+ AMCEC records load cleanly
-  const { data: students = [], isLoading: loadingStudents } = useQuery<StudentFrontOfficeRecord[]>({
+  const { data: students = [], isLoading: loadingStudents, error: studentsError } = useQuery<StudentFrontOfficeRecord[]>({
     queryKey: ['front_office_students', activeInstitutionId],
     enabled: Boolean(activeInstitutionId),
     staleTime: 60_000,
@@ -201,6 +201,15 @@ export function FrontOfficePage() {
             : `${students.filter((s) => s.enrollment_status === 'ACTIVE').length.toLocaleString('en-IN')} active · ${students.filter((s) => s.enrollment_status === 'DETAINED').length} detained · ${students.filter((s) => s.enrollment_status === 'DISCONTINUED').length} discontinued`}
         </span>
       </div>
+
+      {studentsError && (
+        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 font-medium">
+          Failed to load student roster:{' '}
+          {studentsError instanceof Error
+            ? studentsError.message
+            : String((studentsError as { message?: string })?.message ?? 'Unknown PostgREST error')}
+        </div>
+      )}
 
       <div className="border-b border-slate-200 flex gap-6 text-sm overflow-x-auto">
         {(
