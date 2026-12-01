@@ -18,7 +18,7 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react'
-import { supabase, fetchAllRows } from '@/services/supabase'
+import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { CourseCatalogOption, ExamCycle } from '@/types/exams'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
@@ -269,21 +269,33 @@ export function CourseRegistrationTab({
 
   const cleanAy = activeAcademicYear.trim()
 
-  // 2. Fetch ALL Phase 1 academic_course_registrations for current AY + Term
+  const programIdByCode = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const s of students) {
+      if (s.program_code && s.program_id && !map.has(s.program_code)) {
+        map.set(s.program_code, s.program_id)
+      }
+    }
+    return map
+  }, [students])
+
+  const selectedProgramId = filterBranch !== 'ALL' ? (programIdByCode.get(filterBranch) ?? null) : null
+  const selectedSemNum = filterSem !== 'ALL' ? Number(filterSem) : null
+
+  // 2. Fast single-call indexed RPC for Phase 1 academic_course_registrations (zero OFFSET paging or per-row RLS)
   const { data: termRegs = [], isLoading: loadingRegs, error: termRegsError } = useQuery<AcademicRegRow[]>({
-    queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm],
+    queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm, selectedProgramId ?? 'ALL', selectedSemNum ?? 'ALL'],
+    enabled: Boolean(institutionId && (filterBranch === 'ALL' || selectedProgramId)),
     queryFn: async () => {
-      return fetchAllRows<AcademicRegRow>((from, to) =>
-        supabase
-          .from('academic_course_registrations')
-          .select('*')
-          .eq('institution_id', institutionId)
-          .eq('academic_year', cleanAy)
-          .eq('term', activeTerm)
-          .eq('status', 'ACTIVE')
-          .order('created_at', { ascending: true })
-          .range(from, to)
-      )
+      const { data, error } = await supabase.rpc('get_term_course_registrations_fast', {
+        p_institution_id: institutionId,
+        p_academic_year: cleanAy,
+        p_term: activeTerm,
+        p_program_id: selectedProgramId,
+        p_semester_number: selectedSemNum,
+      })
+      if (error) throw error
+      return (data ?? []) as AcademicRegRow[]
     },
   })
 
