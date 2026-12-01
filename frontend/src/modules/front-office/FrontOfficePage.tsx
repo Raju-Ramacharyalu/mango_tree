@@ -5,7 +5,7 @@ import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
-import type { StudentFrontOfficeRecord, StudentLifecycleStatus } from '@/types/frontOffice'
+import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { PaymentsHubTab } from './PaymentsHubTab'
 import { CourseRegistrationTab } from './CourseRegistrationTab'
 import { StudentStatusTab } from './StudentStatusTab'
@@ -14,11 +14,6 @@ import { TempIdEngineTab } from './TempIdEngineTab'
 import { cn } from '@/utils/cn'
 
 type FrontOfficeTab = 'payments-hub' | 'registrations' | 'status-roster' | 'identity-desk'
-
-function unwrap<T>(val: T | T[] | null | undefined): T | null {
-  if (!val) return null
-  return Array.isArray(val) ? (val[0] ?? null) : val
-}
 
 export function FrontOfficePage() {
   const [activeTab, setActiveTab] = useState<FrontOfficeTab>('payments-hub')
@@ -67,97 +62,21 @@ export function FrontOfficePage() {
     },
   })
 
-  // Paginated student index so all 2,566+ AMCEC records load cleanly
-  const { data: students = [], isLoading: loadingStudents, error: studentsError } = useQuery<StudentFrontOfficeRecord[]>({
+  // Single-call indexed RPC for full institutional student roster
+  const {
+    data: students = [],
+    isLoading: loadingStudents,
+    error: studentsError,
+  } = useQuery<StudentFrontOfficeRecord[]>({
     queryKey: ['front_office_students', activeInstitutionId],
     enabled: Boolean(activeInstitutionId),
     staleTime: 60_000,
     queryFn: async () => {
-      const collected: StudentFrontOfficeRecord[] = []
-      const pageSize = 1000
-      let from = 0
-      while (true) {
-        const { data, error } = await supabase
-          .from('students')
-          .select(`
-            id, registration_number, admission_number, full_name, is_active,
-            photo_url, photo_pin, photo_upload_count, last_photo_upload,
-            student_enrollments (
-              id, program_id, current_period_id, student_category, enrollment_status, is_current,
-              programs (code, name, program_level),
-              academic_periods (sequence_number, legacy_semester_id),
-              academic_sections (section_name),
-              program_specializations (code),
-              academic_batches (scheme_batch)
-            )
-          `)
-          .eq('institution_id', activeInstitutionId!)
-          .is('deleted_at', null)
-          .order('registration_number', { ascending: true })
-          .range(from, from + pageSize - 1)
-        if (error) throw error
-        const rows = data ?? []
-        for (const r of rows) {
-          const enrollments = (r.student_enrollments as Array<Record<string, unknown>>) ?? []
-          const cur = enrollments.find((e) => e.is_current) ?? enrollments[0] ?? null
-          const prog = cur
-            ? unwrap(
-                cur.programs as
-                  | { code: string; name: string; program_level: string }
-                  | { code: string; name: string; program_level: string }[]
-                  | null
-              )
-            : null
-          const per = cur
-            ? unwrap(
-                cur.academic_periods as
-                  | { sequence_number: number; legacy_semester_id: number | null }
-                  | { sequence_number: number; legacy_semester_id: number | null }[]
-                  | null
-              )
-            : null
-          const sec = cur
-            ? unwrap(cur.academic_sections as { section_name: string } | { section_name: string }[] | null)
-            : null
-          const spec = cur
-            ? unwrap(cur.program_specializations as { code: string } | { code: string }[] | null)
-            : null
-          const batch = cur
-            ? unwrap(cur.academic_batches as { scheme_batch: number } | { scheme_batch: number }[] | null)
-            : null
-
-          collected.push({
-            id: r.id as string,
-            registration_number: r.registration_number as string,
-            admission_number: (r.admission_number as string | null) ?? null,
-            full_name: r.full_name as string,
-            photo_url: (r.photo_url as string | null) ?? null,
-            photo_pin: (r.photo_pin as string | null) ?? null,
-            photo_upload_count: Number(r.photo_upload_count ?? 0),
-            last_photo_upload: (r.last_photo_upload as string | null) ?? null,
-            program_id: (cur?.program_id as string | null) ?? null,
-            program_code: prog?.code ?? 'GEN',
-            program_name: prog?.name ?? 'General',
-            program_level: prog?.program_level ?? 'UG',
-            current_period_id: (cur?.current_period_id as string | null) ?? null,
-            current_sem: Number(per?.legacy_semester_id ?? per?.sequence_number ?? 1),
-            section_name: sec?.section_name ?? null,
-            student_category: String(cur?.student_category ?? 'REGULAR'),
-            specialization_code: spec?.code ?? 'GENERAL',
-            scheme_batch: batch?.scheme_batch ?? null,
-            enrollment_id: (cur?.id as string | null) ?? null,
-            enrollment_status: (String(
-              cur?.enrollment_status ?? (r.is_active === false ? 'DISCONTINUED' : 'ACTIVE')
-            )
-              .trim()
-              .toUpperCase() || 'ACTIVE') as StudentLifecycleStatus,
-            is_active: Boolean(r.is_active ?? true),
-          })
-        }
-        if (rows.length < pageSize) break
-        from += pageSize
-      }
-      return collected
+      const { data, error } = await supabase.rpc('get_front_office_students_fast', {
+        p_institution_id: activeInstitutionId!,
+      })
+      if (error) throw error
+      return (data ?? []) as StudentFrontOfficeRecord[]
     },
   })
 
@@ -207,7 +126,7 @@ export function FrontOfficePage() {
           Failed to load student roster:{' '}
           {studentsError instanceof Error
             ? studentsError.message
-            : String((studentsError as { message?: string })?.message ?? 'Unknown PostgREST error')}
+            : String((studentsError as { message?: string })?.message ?? 'Unknown RPC error')}
         </div>
       )}
 
