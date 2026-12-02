@@ -1,6 +1,12 @@
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import type { ExamCourseResultItem, ExamCycle, ExamSemesterResultItem } from '@/types/exams'
+import {
+  fetchInstitutionAcademicPolicy,
+  GENERIC_DEFAULT_POLICY,
+  type ClassificationBand,
+} from '@/services/institutionPolicy'
+import { fetchInstitutionBranding } from './printBranding'
 
 export type ClassAward = 'FCD' | 'FC' | 'SC' | 'PASS' | 'FAIL' | 'WITHHELD' | 'PENDING'
 
@@ -56,7 +62,7 @@ export interface RankedStudentRow {
   class_award: ClassAward
 }
 
-const NON_CREDIT_GRADES = new Set(['PP', 'NP', 'EX'])
+const DEFAULT_NON_CREDIT_GRADES = new Set(['PP', 'NP', 'EX'])
 const FAIL_HIGHLIGHT_TOKENS = new Set(['F', 'AB', 'MP', 'NP', 'NE', 'FAIL', 'WITHHELD', 'W'])
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -90,16 +96,16 @@ const FILL_TOTAL_ROW: ExcelJS.Fill = {
   fgColor: { argb: 'FFE2E8F0' },
 }
 
-function isNonCreditCourse(c: ExtendedCourseRow): boolean {
+function isNonCreditCourse(c: ExtendedCourseRow, nonCreditGrades: Set<string> = DEFAULT_NON_CREDIT_GRADES): boolean {
   if (c.is_online_exempt) return true
   const grd = (c.grade_code ?? '').trim().toUpperCase()
-  if (NON_CREDIT_GRADES.has(grd)) return true
+  if (nonCreditGrades.has(grd)) return true
   if (Number(c.credits ?? 0) === 0 && (c.see_max_marks === 0 || grd === 'PP' || grd === 'NP')) return true
   return false
 }
 
 /**
- * Infers semester number from VTU/AMCEC course codes (e.g. 1BMATC101 -> 1, 1BMATC201 -> 2, 1BPRJ258 -> 2, 25MCS214C -> 2).
+ * Infers semester number from course code or period name when explicit semester metadata is unavailable.
  */
 export function inferCourseSemester(courseCode: string, fallbackPeriodName?: string | null): number {
   const first = courseCode.split('/')[0].trim()
@@ -128,7 +134,8 @@ export function classifyStudentAward(
   isWithheld: boolean,
   sgpa: number,
   totalObtained: number,
-  totalMax: number
+  totalMax: number,
+  bands: ClassificationBand[] = GENERIC_DEFAULT_POLICY.classification_bands
 ): { percentage: number; award: ClassAward } {
   const pct =
     totalMax > 0
@@ -138,9 +145,15 @@ export function classifyStudentAward(
   if (isWithheld || overallStatus === 'WITHHELD') return { percentage: pct, award: 'WITHHELD' }
   if (overallStatus === 'PENDING') return { percentage: pct, award: 'PENDING' }
   if (overallStatus !== 'PASS') return { percentage: pct, award: 'FAIL' }
-  if (pct >= 70) return { percentage: pct, award: 'FCD' }
-  if (pct >= 60) return { percentage: pct, award: 'FC' }
-  if (pct >= 50) return { percentage: pct, award: 'SC' }
+  const sortedBands = [...bands].sort((a, b) => b.min_percentage - a.min_percentage)
+  for (const b of sortedBands) {
+    if (pct >= b.min_percentage) {
+      const code = b.code.trim().toUpperCase()
+      if (code === 'FCD' || code === 'FC' || code === 'SC' || code === 'PASS') {
+        return { percentage: pct, award: code }
+      }
+    }
+  }
   return { percentage: pct, award: 'PASS' }
 }
 
@@ -164,7 +177,7 @@ export function buildRankedStudentRows(
 
     for (const c of lines) {
       if (c.is_graced) hasGrace = true
-      // Exclude non-credit PP/NP/ONLINE courses from Grand Total & Percentage (VTU/AMCEC rule)
+      // Exclude non-credit/exempt courses from Grand Total & Percentage per institutional policy
       if (!isNonCreditCourse(c)) {
         totalObtained += Number(c.total_marks ?? 0)
         totalMax += Number(c.max_total_marks ?? 100)
@@ -256,7 +269,9 @@ interface BranchSemBucket {
 function buildBranchSemesterBuckets(
   semesterResults: ExamSemesterResultItem[],
   courseResults: ExtendedCourseRow[],
-  programFilter = 'ALL'
+  programFilter = 'ALL',
+  nonCreditGrades: Set<string> = DEFAULT_NON_CREDIT_GRADES,
+  classificationBands: ClassificationBand[] = GENERIC_DEFAULT_POLICY.classification_bands
 ): BranchSemBucket[] {
   const semMetaByStudent = new Map(semesterResults.map((sr) => [sr.student_id, sr]))
 
@@ -326,7 +341,7 @@ function buildBranchSemesterBuckets(
 
         for (const cr of info.rows.values()) {
           const grd = (cr.grade_code ?? '').trim().toUpperCase()
-          const nonCredit = isNonCreditCourse(cr)
+          const nonCredit = isNonCreditCourse(cr, nonCreditGrades)
 
           if (!nonCredit) {
             grandTotal += Number(cr.total_marks ?? 0)
@@ -368,7 +383,7 @@ function buildBranchSemesterBuckets(
             : hasPending
               ? 'PENDING'
               : 'PASS'
-        const { percentage, award } = classifyStudentAward(result, isWithheld, sgpa, grandTotal, maxTotal)
+        const { percentage, award } = classifyStudentAward(result, isWithheld, sgpa, grandTotal, maxTotal, classificationBands)
         const overallGrade = sgpaToOverallGrade(result, sgpa)
 
         return {
@@ -429,7 +444,9 @@ function populateStyledBranchSemesterSheet(
   institutionName: string,
   cycle: ExamCycle,
   bucket: BranchSemBucket,
-  cgpaMap?: CycleCgpaMap
+  cgpaMap?: CycleCgpaMap,
+  affiliationLine = '',
+  nonCreditGrades: Set<string> = DEFAULT_NON_CREDIT_GRADES
 ): void {
   const isRegularCycle = (cycle.cycle_type || 'REGULAR').toUpperCase() === 'REGULAR'
   const ws = wb.addWorksheet(sheetName, {
@@ -449,7 +466,7 @@ function populateStyledBranchSemesterSheet(
   // Institutional 4-Row Header Banner (matches legacy A3 ledger format)
   const bannerLines = [
     { row: 1, text: institutionName.toUpperCase(), size: 14 },
-    { row: 2, text: 'Autonomous Institution affiliated to VTU, Belagavi', size: 11 },
+    { row: 2, text: affiliationLine || 'Autonomous / Affiliated Higher Education Institution', size: 11 },
     { row: 3, text: `DEPARTMENT OF ${bucket.programName.toUpperCase()}`, size: 11 },
     {
       row: 4,
@@ -573,7 +590,7 @@ function populateStyledBranchSemesterSheet(
         setDataCell(cPos + 3, 'W', { red: true })
       } else {
         const grdRaw = (cr.grade_code ?? cr.result_status ?? '-').trim().toUpperCase()
-        const isNonCredit = isNonCreditCourse(cr)
+        const isNonCredit = isNonCreditCourse(cr, nonCreditGrades)
         const cieVal: string | number = cr.cie_marks !== null && cr.cie_marks !== undefined ? Number(cr.cie_marks) : '-'
         const seeVal: string | number = isNonCredit
           ? '-'
@@ -670,16 +687,55 @@ function populateStyledBranchSemesterSheet(
  * Exports a single styled multi-sheet A3 Landscape Master Ledger (.xlsx)
  * with a Summary sheet + one cleanly split sheet per Branch × Semester (e.g. AE_Sem1, AE_Sem2).
  */
+async function resolveLedgerPolicyContext(
+  cycle: ExamCycle,
+  institutionName: string,
+  institutionIdOverride?: string,
+  affiliationOverride?: string
+): Promise<{ affiliationLine: string; nonCreditGrades: Set<string>; classificationBands: ClassificationBand[] }> {
+  const instId = institutionIdOverride ?? (cycle as ExamCycle & { institution_id?: string }).institution_id
+  if (!instId) {
+    return {
+      affiliationLine: affiliationOverride ?? '',
+      nonCreditGrades: DEFAULT_NON_CREDIT_GRADES,
+      classificationBands: GENERIC_DEFAULT_POLICY.classification_bands,
+    }
+  }
+  const [policy, branding] = await Promise.all([
+    fetchInstitutionAcademicPolicy(instId),
+    fetchInstitutionBranding(instId, institutionName),
+  ])
+  return {
+    affiliationLine:
+      affiliationOverride ||
+      branding.header_subtitle ||
+      branding.university_affiliation ||
+      policy.affiliation_line ||
+      '',
+    nonCreditGrades: new Set((policy.non_credit_grades ?? ['PP', 'NP', 'EX']).map((g) => g.trim().toUpperCase())),
+    classificationBands: policy.classification_bands ?? GENERIC_DEFAULT_POLICY.classification_bands,
+  }
+}
+
 export async function exportA3MasterLedgerWorkbook(params: {
+  institutionId?: string
   institutionName: string
+  affiliationLine?: string
   cycle: ExamCycle
   semesterResults: ExamSemesterResultItem[]
   courseResults: ExtendedCourseRow[]
   programFilter?: string
   cgpaMap?: CycleCgpaMap
 }): Promise<void> {
-  const { institutionName, cycle, semesterResults, courseResults, programFilter = 'ALL', cgpaMap } = params
-  const buckets = buildBranchSemesterBuckets(semesterResults, courseResults, programFilter)
+  const { institutionId, institutionName, affiliationLine, cycle, semesterResults, courseResults, programFilter = 'ALL', cgpaMap } = params
+  const policyCtx = await resolveLedgerPolicyContext(cycle, institutionName, institutionId, affiliationLine)
+  const buckets = buildBranchSemesterBuckets(
+    semesterResults,
+    courseResults,
+    programFilter,
+    policyCtx.nonCreditGrades,
+    policyCtx.classificationBands
+  )
   if (buckets.length === 0) {
     throw new Error('No course-level marks loaded yet for this filter. Wait for the Marks Ledger to finish loading and retry.')
   }
@@ -810,7 +866,7 @@ export async function exportA3MasterLedgerWorkbook(params: {
   const usedNames = new Set<string>(['Summary'])
   for (const b of buckets) {
     const sheetTitle = sanitizeSheetName(`${b.programCode}_Sem${b.semNumber}`, usedNames)
-    populateStyledBranchSemesterSheet(wb, sheetTitle, institutionName, cycle, b, cgpaMap)
+    populateStyledBranchSemesterSheet(wb, sheetTitle, institutionName, cycle, b, cgpaMap, policyCtx.affiliationLine, policyCtx.nonCreditGrades)
   }
 
   const buffer = await wb.xlsx.writeBuffer()
@@ -825,15 +881,24 @@ export async function exportA3MasterLedgerWorkbook(params: {
  * (e.g. Ledger_AE_Sem1_REGULAR.xlsx, Ledger_AE_Sem2_REGULAR.xlsx) — 1-to-1 match with legacy COE split ZIP!
  */
 export async function exportSplitA3LedgersZip(params: {
+  institutionId?: string
   institutionName: string
+  affiliationLine?: string
   cycle: ExamCycle
   semesterResults: ExamSemesterResultItem[]
   courseResults: ExtendedCourseRow[]
   programFilter?: string
   cgpaMap?: CycleCgpaMap
 }): Promise<number> {
-  const { institutionName, cycle, semesterResults, courseResults, programFilter = 'ALL', cgpaMap } = params
-  const buckets = buildBranchSemesterBuckets(semesterResults, courseResults, programFilter)
+  const { institutionId, institutionName, affiliationLine, cycle, semesterResults, courseResults, programFilter = 'ALL', cgpaMap } = params
+  const policyCtx = await resolveLedgerPolicyContext(cycle, institutionName, institutionId, affiliationLine)
+  const buckets = buildBranchSemesterBuckets(
+    semesterResults,
+    courseResults,
+    programFilter,
+    policyCtx.nonCreditGrades,
+    policyCtx.classificationBands
+  )
   if (buckets.length === 0) {
     throw new Error('No course-level marks loaded yet for this filter. Wait for the Marks Ledger to finish loading and retry.')
   }
@@ -843,7 +908,7 @@ export async function exportSplitA3LedgersZip(params: {
     const wb = new ExcelJS.Workbook()
     wb.creator = 'Mango Tree ERP'
     wb.created = new Date()
-    populateStyledBranchSemesterSheet(wb, `${b.programCode}_Ledger`, institutionName, cycle, b, cgpaMap)
+    populateStyledBranchSemesterSheet(wb, `${b.programCode}_Ledger`, institutionName, cycle, b, cgpaMap, policyCtx.affiliationLine, policyCtx.nonCreditGrades)
     const buf = await wb.xlsx.writeBuffer()
     const fileName = `Ledger_${b.programCode}_Sem${b.semNumber}_${cycle.cycle_type}.xlsx`
     zip.file(fileName, new Uint8Array(buf as ArrayBuffer))

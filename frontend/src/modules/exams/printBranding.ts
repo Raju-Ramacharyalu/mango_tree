@@ -49,7 +49,7 @@ export async function fetchInstitutionBranding(
       .from('institution_settings')
       .select('setting_key, setting_value')
       .eq('institution_id', institutionId)
-      .eq('setting_group', 'EXAM_BRANDING'),
+      .in('setting_key', ['print_branding', 'exam_signatures', 'academic_policy']),
   ])
 
   const inst = instRes.data
@@ -62,6 +62,7 @@ export async function fetchInstitutionBranding(
 
   const printCfg = settingsMap.get('print_branding') ?? {}
   const sigCfg = settingsMap.get('exam_signatures') ?? {}
+  const policyCfg = settingsMap.get('academic_policy') ?? {}
 
   const rawAddressParts = [inst?.address_line1, inst?.city, inst?.state]
     .filter((v): v is string => Boolean(v && v.trim()))
@@ -73,7 +74,13 @@ export async function fetchInstitutionBranding(
     seenAddrTokens.add(key)
     return true
   })
-  const addressLine = dedupedAddressParts.join(', ') || null
+  const policyAddr = typeof policyCfg.address_lines === 'string' && policyCfg.address_lines.trim()
+    ? policyCfg.address_lines.trim()
+    : null
+  const policyAffiliation = typeof policyCfg.affiliation_line === 'string' && policyCfg.affiliation_line.trim()
+    ? policyCfg.affiliation_line.trim()
+    : null
+  const addressLine = dedupedAddressParts.join(', ') || policyAddr
 
   const leftLogo =
     (typeof printCfg.left_logo_url === 'string' && printCfg.left_logo_url) ||
@@ -103,7 +110,7 @@ export async function fetchInstitutionBranding(
     institution_id: institutionId,
     name: inst?.name ?? fallbackName,
     short_name: inst?.short_name ?? null,
-    university_affiliation: inst?.university_affiliation ?? null,
+    university_affiliation: inst?.university_affiliation || policyAffiliation,
     address_line: addressLine,
     header_subtitle: headerSubtitle,
     left_logo_url: leftLogo,

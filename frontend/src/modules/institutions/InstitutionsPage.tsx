@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Building2, MapPin, Pencil, Plus, Power, Save, Search, X } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { getCurrentDefaultAcademicYear } from '@/services/institutionPolicy'
 import type {
   Institution,
   InstitutionCategory,
@@ -70,8 +71,8 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
 
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null)
-  const [currentScheme, setCurrentScheme] = useState('2022 Scheme (NEP)')
-  const [activeAy, setActiveAy] = useState('2026-27')
+  const [currentScheme, setCurrentScheme] = useState('')
+  const [activeAy, setActiveAy] = useState(() => getCurrentDefaultAcademicYear())
   const [activeTerm, setActiveTerm] = useState('ODD')
   const [settingsTab, setSettingsTab] = useState<'PROFILE' | 'BRANDING' | 'PAYMENTS' | 'FEES'>('PROFILE')
 
@@ -448,7 +449,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
               disabled={!canEdit}
               value={activeAy}
               onChange={(e) => setActiveAy(e.target.value)}
-              placeholder="e.g., 2026-27"
+              placeholder="e.g., YYYY-YY"
               className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
             />
           </div>
@@ -861,7 +862,7 @@ export function InstitutionsPage() {
                   <label className="block text-xs font-medium text-slate-700 mb-1">Code *</label>
                   <input
                     {...register('code')}
-                    placeholder="e.g., AMCEC"
+                    placeholder="e.g., INST01"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm uppercase"
                   />
                   {errors.code && <p className="text-xs text-red-600 mt-1">{errors.code.message}</p>}
@@ -946,7 +947,7 @@ export function InstitutionsPage() {
                 <label className="block text-xs font-medium text-slate-700 mb-1">University Affiliation</label>
                 <input
                   {...register('university_affiliation')}
-                  placeholder="e.g., Visvesvaraya Technological University (VTU)"
+                  placeholder="e.g., Affiliating State / Autonomous University"
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

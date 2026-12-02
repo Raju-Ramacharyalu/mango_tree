@@ -4,6 +4,7 @@ import { Plus, Power, Trash2 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { InstitutionSummary } from '@/types/auth'
+import { AcademicPolicyTab } from './AcademicPolicyTab'
 import type {
   AssessmentPattern,
   CourseCategory,
@@ -26,7 +27,7 @@ export function ConfigurationPage() {
   const isPlatformAdmin = platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN')
 
   const [selectedPlatformInstId, setSelectedPlatformInstId] = useState('')
-  const [activeTab, setActiveTab] = useState<'IDENTIFIERS' | 'CATEGORIES' | 'ASSESSMENTS' | 'GRADING'>('IDENTIFIERS')
+  const [activeTab, setActiveTab] = useState<'POLICY' | 'IDENTIFIERS' | 'CATEGORIES' | 'ASSESSMENTS' | 'GRADING'>('POLICY')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [idEntityType, setIdEntityType] = useState<IdentifierEntityType>('STUDENT_OFFICIAL')
@@ -367,6 +368,7 @@ export function ConfigurationPage() {
 
       <div className="flex flex-wrap gap-2 border-b border-slate-200">
         {[
+          { id: 'POLICY', label: 'Academic & Exam Policy' },
           { id: 'IDENTIFIERS', label: `ID Formats (${idFormats.length})` },
           { id: 'CATEGORIES', label: `Course Categories (${categories.length})` },
           { id: 'ASSESSMENTS', label: `Assessment Patterns (${patterns.length})` },
@@ -391,6 +393,18 @@ export function ConfigurationPage() {
       </div>
 
       {errorMsg && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs text-red-700">{errorMsg}</div>}
+
+      {activeTab === 'POLICY' && (
+        <AcademicPolicyTab
+          institutionId={targetInstitutionId}
+          institutionName={
+            activeMembership?.institution.name ??
+            allInstitutions.find((i) => i.id === targetInstitutionId)?.name ??
+            'Institution'
+          }
+          canManage={canManage}
+        />
+      )}
 
       {activeTab === 'IDENTIFIERS' && (
         <div className="space-y-5">
@@ -418,7 +432,7 @@ export function ConfigurationPage() {
                 <input
                   value={idPattern}
                   onChange={(e) => setIdPattern(e.target.value)}
-                  placeholder="Pattern e.g. 1AM{YY}{BRANCH}{SEQ:3}"
+                  placeholder="Pattern e.g. {INST}{YY}{BRANCH}{SEQ:3}"
                   className="rounded-md border border-slate-300 px-3 py-2 text-sm font-mono sm:col-span-2"
                 />
                 <button
@@ -783,13 +797,13 @@ export function ConfigurationPage() {
                 <input
                   value={gsCode}
                   onChange={(e) => setGsCode(e.target.value)}
-                  placeholder="Code (e.g., VTU_10PT)"
+                  placeholder="Code (e.g., TEN_PT_REL)"
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm uppercase"
                 />
                 <input
                   value={gsName}
                   onChange={(e) => setGsName(e.target.value)}
-                  placeholder="Name (e.g., VTU 10-Point Relative Scale)"
+                  placeholder="Name (e.g., 10-Point Relative Grading Scale)"
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
                 />
                 <button

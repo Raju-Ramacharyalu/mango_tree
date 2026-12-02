@@ -125,7 +125,15 @@ export function resolvePattern(
 ): EvaluationPatternConfig {
   if (snapshot && snapshot.rule_type) return snapshot
   const all = [...customPatterns, ...BUILTIN_EVALUATION_PATTERNS]
-  return all.find((p) => p.code === code) ?? BUILTIN_EVALUATION_PATTERNS[0]
+  const cleanCode = (code ?? '').trim()
+  if (cleanCode) {
+    const exact = all.find((p) => p.code === cleanCode)
+    if (exact) return exact
+    throw new Error(
+      `Unknown QP evaluation pattern "${cleanCode}". Configure this pattern in Evaluation Desk -> Custom Pattern before entering marks.`
+    )
+  }
+  return all[0]
 }
 
 export interface ComputedScriptScore {
@@ -269,7 +277,7 @@ export function computeScriptEvaluation(
 
 const DIGIT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
 
-/** Matches AMCEC Excel Print sheet convention: 85 -> "Eight Five", 0 -> "Zero" */
+/** Digit-by-digit marks in words for official print sheets: 85 -> "Eight Five", 0 -> "Zero" */
 export function marksToDigitWords(marks: number | null | undefined): string {
   if (marks === null || marks === undefined || Number.isNaN(marks)) return ''
   const rounded = Math.round(marks)

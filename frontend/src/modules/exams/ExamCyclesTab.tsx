@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Star, Edit2, Trash2, X, Check } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { getCurrentDefaultAcademicYear } from '@/services/institutionPolicy'
 import type {
   ExamCycle,
   ExamCycleProgramScope,
@@ -62,10 +63,10 @@ interface CycleFormState {
   exam_ends_on: string
 }
 
-const emptyForm = (): CycleFormState => ({
+const emptyForm = (defaultAy = getCurrentDefaultAcademicYear()): CycleFormState => ({
   code: '',
   name: '',
-  academic_year: '2026-27',
+  academic_year: defaultAy,
   cycle_type: 'REGULAR',
   term: 'ODD',
   program_level: 'UG',
@@ -92,10 +93,10 @@ function extractError(err: unknown, fallback: string): string {
 
 export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
   const queryClient = useQueryClient()
-  const { activeExamCycleId, setActiveExamCycle, session } = useAppStore()
+  const { activeExamCycleId, setActiveExamCycle, activeAcademicYear, session } = useAppStore()
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [form, setForm] = useState<CycleFormState>(emptyForm())
+  const [form, setForm] = useState<CycleFormState>(() => emptyForm(activeAcademicYear))
   const [formError, setFormError] = useState<string | null>(null)
 
   const handleCycleTypeChange = (nextType: ExamCycleType) => {
@@ -229,7 +230,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       }
       setShowForm(false)
       setEditingId(null)
-      setForm(emptyForm())
+      setForm(emptyForm(activeAcademicYear))
       setFormError(null)
     },
     onError: (err) => {
@@ -288,7 +289,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
 
   const openCreate = () => {
     setEditingId(null)
-    setForm({ ...emptyForm(), is_default_active: cycles.length === 0 })
+    setForm({ ...emptyForm(activeAcademicYear), is_default_active: cycles.length === 0 })
     setFormError(null)
     setShowForm(true)
   }
@@ -385,7 +386,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               <label className="block text-xs font-medium text-slate-700 mb-1">Academic Year *</label>
               <input
                 type="text"
-                placeholder="2026-27"
+                placeholder="YYYY-YY"
                 value={form.academic_year}
                 onChange={(e) => setForm({ ...form, academic_year: e.target.value })}
                 className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
