@@ -120,7 +120,14 @@ export interface IaVaultPayload {
 }
 
 export interface IaEncryptedEnvelope {
-  v: 1
+  v: 1 | 2
+  alg?: 'AES-256-GCM' | 'AES-256-CBC'
+  tag?: string
+  pin_tag?: string
+  kdf_salt?: string
+  kdf_iters?: number
+  kdf_hash?: 'sha256'
+  aad?: string
   encrypted: true
   qp_pattern: IaQpPattern
   iv: string
