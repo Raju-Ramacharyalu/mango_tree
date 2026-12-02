@@ -13,6 +13,7 @@ import type {
   WorkspaceTier,
 } from '@/types/auth'
 import { ROLE_FALLBACK_META } from './rbac'
+import { getCurrentDefaultAcademicYear } from '@/services/institutionPolicy'
 
 interface PlatformRoleRow {
   platform_roles: { code: string } | { code: string }[] | null
@@ -151,7 +152,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   memberships: [],
   context: 'INSTITUTION',
   activeInstitutionId: null,
-  activeAcademicYear: '2026-27',
+  activeAcademicYear: getCurrentDefaultAcademicYear(),
   activeTerm: 'ODD',
   activeExamCycleId: null,
   previewTier: 'ALL',
@@ -304,7 +305,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const storedTerm = readStoredAcademicTerm(institutionId)
     set({
       activeInstitutionId: institutionId,
-      activeAcademicYear: storedTerm?.academicYear ?? '2026-27',
+      activeAcademicYear: storedTerm?.academicYear ?? getCurrentDefaultAcademicYear(),
       activeTerm: storedTerm?.term ?? 'ODD',
       activeExamCycleId: readStoredCycleId(institutionId),
       context: 'INSTITUTION',
@@ -313,7 +314,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setActiveAcademicTerm: (academicYear, term) => {
-    const cleanAy = academicYear.trim() || '2026-27'
+    const cleanAy = academicYear.trim() || getCurrentDefaultAcademicYear()
     writeStoredAcademicTerm(get().activeInstitutionId, cleanAy, term)
     set({ activeAcademicYear: cleanAy, activeTerm: term })
   },

@@ -26,6 +26,7 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
+import { buildDynamicAcademicYears } from '@/services/institutionPolicy'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess, TIER_LABELS } from '@/app/rbac'
 import type { AdminPreviewTier } from '@/types/auth'
@@ -97,8 +98,6 @@ const NAV_GROUPS: NavGroupDef[] = [
   },
 ]
 
-const DEFAULT_ACADEMIC_YEARS = ['2027-28', '2026-27', '2025-26', '2024-25']
-
 const TIER_BADGE_STYLES: Record<AdminPreviewTier, string> = {
   ALL: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   MANAGEMENT: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -129,17 +128,27 @@ export function AppLayout() {
     enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId),
     staleTime: 120_000,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('institution_settings')
-        .select('setting_key, setting_value')
-        .eq('institution_id', activeInstitutionId!)
-        .in('setting_key', ['active_academic_year', 'active_term'])
-      if (error) throw error
-      const map = new Map((data ?? []).map((r) => [r.setting_key as string, r.setting_value]))
+      const [settingsRes, cyclesRes] = await Promise.all([
+        supabase
+          .from('institution_settings')
+          .select('setting_key, setting_value')
+          .eq('institution_id', activeInstitutionId!)
+          .in('setting_key', ['active_academic_year', 'active_term']),
+        supabase
+          .from('exam_cycles')
+          .select('academic_year')
+          .eq('institution_id', activeInstitutionId!)
+          .is('deleted_at', null),
+      ])
+      if (settingsRes.error) throw settingsRes.error
+      const map = new Map((settingsRes.data ?? []).map((r) => [r.setting_key as string, r.setting_value]))
       const ay = typeof map.get('active_academic_year') === 'string' ? (map.get('active_academic_year') as string) : null
       const termRaw = typeof map.get('active_term') === 'string' ? String(map.get('active_term')).toUpperCase() : null
       const term: 'ODD' | 'EVEN' | null = termRaw === 'EVEN' ? 'EVEN' : termRaw === 'ODD' ? 'ODD' : null
-      return { ay, term }
+      const years = Array.from(
+        new Set((cyclesRes.data ?? []).map((r) => String(r.academic_year ?? '').trim()).filter(Boolean))
+      )
+      return { ay, term, years }
     },
   })
 
@@ -151,10 +160,10 @@ export function AppLayout() {
     }
   }, [activeInstitutionId, instAcademicDefaults, activeTerm, setActiveAcademicTerm])
 
-  const academicYearOptions = useMemo(() => {
-    const set = new Set<string>([...DEFAULT_ACADEMIC_YEARS, activeAcademicYear])
-    return Array.from(set).sort((a, b) => b.localeCompare(a))
-  }, [activeAcademicYear])
+  const academicYearOptions = useMemo(
+    () => buildDynamicAcademicYears(activeAcademicYear, instAcademicDefaults?.years ?? []),
+    [activeAcademicYear, instAcademicDefaults?.years]
+  )
 
   const hasPlatformAccess = platformRoles.length > 0
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)

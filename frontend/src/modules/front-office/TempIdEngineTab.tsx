@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Papa from 'papaparse'
 import JsBarcode from 'jsbarcode'
 import { CreditCard, Printer, Upload, Search } from 'lucide-react'
@@ -10,6 +10,7 @@ import {
   signStudentPhotosWithFallback,
 } from '@/modules/exams/printBranding'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
+import { useInstitutionPolicy } from '@/services/institutionPolicy'
 
 interface Props {
   institutionId: string
@@ -51,7 +52,14 @@ export function TempIdEngineTab({ institutionId, students, programs }: Props) {
   const [branchFilter, setBranchFilter] = useState('ALL')
   const [semFilter, setSemFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
-  const [footerDomain, setFooterDomain] = useState('www.amcgroup.edu.in')
+  const { data: instPolicy } = useInstitutionPolicy(institutionId)
+  const [footerDomain, setFooterDomain] = useState('')
+
+  useEffect(() => {
+    if (instPolicy?.website_domain && !footerDomain) {
+      setFooterDomain(instPolicy.website_domain)
+    }
+  }, [instPolicy?.website_domain, footerDomain])
   const [csvBatch, setCsvBatch] = useState<IdCardPayload[] | null>(null)
   const [isPrinting, setIsPrinting] = useState(false)
 

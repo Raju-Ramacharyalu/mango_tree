@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import JSZip from 'jszip'
 import {
   Package,
@@ -36,6 +36,8 @@ import {
   type PackagerRowContext,
   type SyllabusIndex,
 } from './packagerUtils'
+import { useAppStore } from '@/app/useAppStore'
+import { useInstitutionPolicy } from '@/services/institutionPolicy'
 import { cn } from '@/utils/cn'
 
 interface Props {
@@ -85,9 +87,22 @@ export function DispatchPackagerTab({
 
   // Envelope Address Label Settings
   const [toTemplate, setToTemplate] = useState(DEFAULT_TO_TEMPLATE)
+  const { activeInstitutionId } = useAppStore()
+  const { data: instPolicy } = useInstitutionPolicy(activeInstitutionId)
   const [fromAddress, setFromAddress] = useState(
-    `FROM: The Controller of Examinations\n${institutionName || 'AMC Engineering College (Autonomous)'}\n18th KM, Bannerghatta Main Road, Bengaluru - 560083`
+    `FROM: The Controller of Examinations\n${institutionName || 'Institution'}`
   )
+  const [fromAddressEdited, setFromAddressEdited] = useState(false)
+
+  useEffect(() => {
+    if (fromAddressEdited) return
+    const lines = [
+      'FROM: The Controller of Examinations',
+      institutionName || 'Institution',
+      instPolicy?.address_lines?.trim() || '',
+    ].filter(Boolean)
+    setFromAddress(lines.join('\n'))
+  }, [institutionName, instPolicy?.address_lines, fromAddressEdited])
   const [headerBadge, setHeaderBadge] = useState('CONFIDENTIAL — EXAMINATION WORK')
   const [boxesPerPage, setBoxesPerPage] = useState<6 | 8 | 10>(8)
   const [onlyValidEmailsLabels, setOnlyValidEmailsLabels] = useState(false)
@@ -666,7 +681,7 @@ export function DispatchPackagerTab({
               <textarea
                 rows={3}
                 value={fromAddress}
-                onChange={(e) => setFromAddress(e.target.value)}
+                onChange={(e) => { setFromAddressEdited(true); setFromAddress(e.target.value) }}
                 className="w-full rounded-md border border-slate-300 p-2 text-[11px]"
               />
             </div>

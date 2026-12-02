@@ -73,7 +73,7 @@ export const CSV_TEMPLATES: Record<MigrationEntityType, CsvTemplateConfig> = {
       role: 'Associate Professor',
       dept: 'CSE',
       branch: 'CS',
-      email: 'asha.rao@amceducation.in',
+      email: 'faculty.demo@institution.edu',
       is_evaluator: 'true',
     },
   },
@@ -97,7 +97,7 @@ export const CSV_TEMPLATES: Record<MigrationEntityType, CsvTemplateConfig> = {
       'specialization',
     ],
     sampleRow: {
-      usn: '1AM25CS001',
+      usn: 'INST25CS001',
       full_name: 'ANANYA SHARMA',
       branch_code: 'CS',
       current_sem: '3',
@@ -118,7 +118,7 @@ export const CSV_TEMPLATES: Record<MigrationEntityType, CsvTemplateConfig> = {
     headers: ['temp_usn', 'official_usn'],
     sampleRow: {
       temp_usn: 'TMP-CS-001',
-      official_usn: '1AM26CS001',
+      official_usn: 'INST26CS001',
     },
   },
   STUDENT_STATUS: {
@@ -128,7 +128,7 @@ export const CSV_TEMPLATES: Record<MigrationEntityType, CsvTemplateConfig> = {
     requiredColumns: ['usn', 'status'],
     headers: ['usn', 'status'],
     sampleRow: {
-      usn: '1AM25CS001',
+      usn: 'INST25CS001',
       status: 'DETAINED',
     },
   },
@@ -139,7 +139,7 @@ export const CSV_TEMPLATES: Record<MigrationEntityType, CsvTemplateConfig> = {
     requiredColumns: ['usn', 'specialization'],
     headers: ['usn', 'specialization'],
     sampleRow: {
-      usn: '1AM25MBA01',
+      usn: 'INST25MBA01',
       specialization: 'FINANCE',
     },
   },

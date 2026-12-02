@@ -66,7 +66,7 @@ interface Props {
   canApproveOrIssue: boolean
 }
 
-const DEFAULT_AMCEC_CATALOG: Array<{
+const STARTER_STORE_CATALOG_TEMPLATE: Array<{
   item_code: string
   item_name: string
   category: StoreCategory
@@ -144,7 +144,7 @@ export function OperationalIndentsTab({ institutionId, cycle, canCreateIndent, c
 
   const seedCatalogMutation = useMutation({
     mutationFn: async () => {
-      const rows = DEFAULT_AMCEC_CATALOG.map((it) => ({
+      const rows = STARTER_STORE_CATALOG_TEMPLATE.map((it) => ({
         ...it,
         institution_id: institutionId,
         created_by: session?.user.id ?? null,
@@ -539,7 +539,7 @@ export function OperationalIndentsTab({ institutionId, cycle, canCreateIndent, c
               </div>
 
               <input
-                placeholder="Purpose / Exam or Lab requirement note (e.g. ODD Sem 2026-27 SEE Answer Booklets & IA Bluebooks)..."
+                placeholder="Purpose / Exam or Lab requirement note (e.g. Semester SEE Answer Booklets & IA Bluebooks)..."
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value)}
                 className="w-full rounded border border-slate-300 px-2.5 py-1.5"

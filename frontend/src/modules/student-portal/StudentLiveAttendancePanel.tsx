@@ -52,20 +52,23 @@ export interface StudentLiveAttendanceResponse {
   overall_conducted_hours: number
   overall_attended_hours: number
   overall_percentage: number | null
+  min_attendance_pct?: number
+  condonation_attendance_pct?: number
   subjects: StudentSubjectAttendance[]
   cie_marks: StudentLiveCieItem[]
 }
 
-function getAttendanceHint(attended: number, conducted: number): string {
+function getAttendanceHint(attended: number, conducted: number, minPct: number): string {
   if (conducted <= 0) return 'No classes logged yet.'
+  const ratio = Math.min(0.99, Math.max(0.01, minPct / 100))
   const pct = (attended / conducted) * 100
-  if (pct < 85) {
-    const needed = Math.max(1, Math.ceil((0.85 * conducted - attended - 1e-9) / 0.15))
-    return `Attend next ${needed} consecutive hr${needed === 1 ? '' : 's'} to reach 85%`
+  if (pct < minPct) {
+    const needed = Math.max(1, Math.ceil((ratio * conducted - attended - 1e-9) / (1 - ratio)))
+    return `Attend next ${needed} consecutive hr${needed === 1 ? '' : 's'} to reach ${minPct}%`
   }
-  const margin = Math.floor((attended - 0.85 * conducted + 1e-9) / 0.85)
-  if (margin <= 0) return 'On the 85% boundary — do not miss the next class'
-  return `Safe margin: can miss up to ${margin} hr${margin === 1 ? '' : 's'} and stay ≥85%`
+  const margin = Math.floor((attended - ratio * conducted + 1e-9) / ratio)
+  if (margin <= 0) return `On the ${minPct}% boundary — do not miss the next class`
+  return `Safe margin: can miss up to ${margin} hr${margin === 1 ? '' : 's'} and stay ≥${minPct}%`
 }
 
 export function StudentLiveAttendancePanel({
@@ -91,6 +94,8 @@ export function StudentLiveAttendancePanel({
   const subjects = data?.subjects ?? []
   const cieItems = data?.cie_marks ?? []
   const overallPct = data?.overall_percentage ?? null
+  const minPct = Number(data?.min_attendance_pct ?? 85)
+  const condPct = Number(data?.condonation_attendance_pct ?? 75)
 
   return (
     <div className="space-y-3">
@@ -126,9 +131,9 @@ export function StudentLiveAttendancePanel({
               'rounded-2xl border p-4 flex items-center justify-between gap-3',
               overallPct === null
                 ? 'bg-white border-slate-200'
-                : overallPct >= 85
+                : overallPct >= minPct
                   ? 'bg-emerald-50 border-emerald-200'
-                  : overallPct >= 75
+                  : overallPct >= condPct
                     ? 'bg-amber-50 border-amber-300'
                     : 'bg-red-50 border-red-200'
             )}
@@ -149,17 +154,17 @@ export function StudentLiveAttendancePanel({
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-600">
                   No Classes Logged
                 </span>
-              ) : overallPct >= 85 ? (
+              ) : overallPct >= minPct ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white">
-                  <CheckCircle2 className="h-3 w-3" /> Safe (≥85%)
+                  <CheckCircle2 className="h-3 w-3" /> Safe (≥{minPct}%)
                 </span>
-              ) : overallPct >= 75 ? (
+              ) : overallPct >= condPct ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-1 text-[10px] font-bold text-white">
                   <AlertTriangle className="h-3 w-3" /> Condonation Zone
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-bold text-white">
-                  <AlertTriangle className="h-3 w-3" /> Shortage Risk (&lt;75%)
+                  <AlertTriangle className="h-3 w-3" /> Shortage Risk (&lt;{condPct}%)
                 </span>
               )}
             </div>
@@ -170,7 +175,7 @@ export function StudentLiveAttendancePanel({
               <CalendarCheck2 className="h-7 w-7 text-slate-300 mx-auto" />
               <p className="text-xs font-bold text-slate-800">No Attendance Recorded for Semester {currentSem} Yet</p>
               <p className="text-[11px] text-slate-500">
-                Subject-wise live attendance, 85% eligibility tracking, and daily topics will appear here as soon as your
+                Subject-wise live attendance, {minPct}% eligibility tracking, and daily topics will appear here as soon as your
                 faculty logs classes in their Course Book.
               </p>
             </div>
@@ -233,8 +238,8 @@ export function StudentLiveAttendancePanel({
                         />
                         <div
                           className="absolute top-0 bottom-0 w-0.5 bg-slate-800/50"
-                          style={{ left: '85%' }}
-                          title="85% VTU/AMCEC Eligibility Threshold"
+                          style={{ left: `${Math.min(98, Math.max(5, minPct))}%` }}
+                          title={`${minPct}% Attendance Eligibility Threshold`}
                         />
                       </div>
 
@@ -248,7 +253,7 @@ export function StudentLiveAttendancePanel({
                               : 'text-red-700'
                         )}
                       >
-                        {getAttendanceHint(Number(subj.attended_hours), Number(subj.conducted_hours))}
+                        {getAttendanceHint(Number(subj.attended_hours), Number(subj.conducted_hours), minPct)}
                       </p>
                     </button>
 

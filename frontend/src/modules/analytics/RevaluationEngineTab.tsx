@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
 import { Scale, UploadCloud, Download, CheckCircle2, AlertTriangle, Search } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
+import { useAppStore } from '@/app/useAppStore'
+import { useInstitutionPolicy } from '@/services/institutionPolicy'
 import type { ExamCycle } from '@/types/exams'
 import type { MarksAuditLogRow } from '@/types/analytics'
 import { cn } from '@/utils/cn'
@@ -50,6 +52,8 @@ export function RevaluationEngineTab({
   canProcess: boolean
 }) {
   const queryClient = useQueryClient()
+  const { profile } = useAppStore()
+  const { data: instPolicy } = useInstitutionPolicy(institutionId)
   const [usn, setUsn] = useState('')
   const [courseCode, setCourseCode] = useState('')
   const [newRawMarks, setNewRawMarks] = useState('')
@@ -112,7 +116,7 @@ export function RevaluationEngineTab({
         p_usn: usn.trim().toUpperCase(),
         p_course_code: courseCode.trim().toUpperCase(),
         p_new_raw_marks: Number(newRawMarks),
-        p_evaluator_id: evaluatorId.trim() || 'COE',
+        p_evaluator_id: evaluatorId.trim() || profile?.full_name || profile?.email || 'COE',
       })
       if (error) throw error
       return data as { upgraded: boolean; message: string }
@@ -253,7 +257,7 @@ export function RevaluationEngineTab({
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
             <h3 className="text-sm font-bold text-slate-900">Bulk CSV Revaluation Upload</h3>
             <p className="text-slate-500">
-              Columns: <code>usn, course_code, new_marks, evaluator</code>. Applies <code>ceil(raw/2)</code> scaling and UG/PG VTU passing thresholds atomically.
+              Columns: <code>usn, course_code, new_marks, evaluator</code>. Applies configured scaling (<code>{instPolicy?.see_scaling_rounding ?? 'CEIL'}(raw/{instPolicy?.see_scaling_divisor ?? 2})</code>) and institution pass thresholds (UG {instPolicy?.ug_see_min_marks ?? 18}/{instPolicy?.ug_total_min_marks ?? 40} · PG {instPolicy?.pg_see_min_marks ?? 20}/{instPolicy?.pg_total_min_marks ?? 50}) atomically.
             </p>
             <label className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 cursor-pointer">
               <UploadCloud className="h-4 w-4" />

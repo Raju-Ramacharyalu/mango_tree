@@ -1,3 +1,4 @@
+import { fetchInstitutionAcademicPolicy, renderPolicyClause } from '@/services/institutionPolicy'
 import {
   escapeHtml,
   fetchInstitutionBranding,
@@ -43,7 +44,7 @@ function formatBranchWithSpec(code: string, spec?: string | null): string {
 }
 
 /**
- * Prints official AMCEC Course Registration Copy (single student or multi-page bulk class batch)
+ * Prints official Institution Course Registration Copy (single student or multi-page bulk class batch)
  * matching brs (14).py: Logos, Watermark, Student Details + Photo / Photo Booth PIN, Sorted Courses,
  * Total Credits, 4 Student Undertaking Checkboxes, Declaration, Date, and Student Signature.
  */
@@ -58,7 +59,22 @@ export async function printOfficialCourseRegistrationForms(params: {
   const { institutionId, institutionName, academicYear, term, items, documentTitle } = params
   if (items.length === 0) return
 
-  const branding = await fetchInstitutionBranding(institutionId, institutionName)
+  const [branding, policy] = await Promise.all([
+    fetchInstitutionBranding(institutionId, institutionName),
+    fetchInstitutionAcademicPolicy(institutionId),
+  ])
+  const undertakingHtml = policy.course_reg_undertaking_clauses
+    .map(
+      (clause) =>
+        `<div>&#9744; ${escapeHtml(
+          renderPolicyClause(clause, {
+            institutionName: branding.name || institutionName || 'the Institution',
+            minAttendancePct: policy.min_attendance_pct,
+            condonationPct: policy.condonation_attendance_pct,
+          })
+        )}</div>`
+    )
+    .join('')
   const photoMap = await signStudentPhotosWithFallback(
     institutionId,
     items.map(({ student }) => ({
@@ -158,10 +174,7 @@ export async function printOfficialCourseRegistrationForms(params: {
           <div style="margin-top:12px;font-size:9.8px;line-height:1.55">
             <p style="font-weight:700;margin:0 0 5px">STUDENT UNDERTAKING:</p>
             <div style="margin-left:2px">
-              <div>&#9744; I will strictly follow the AMCEC / VTU autonomy guidelines.</div>
-              <div>&#9744; I have paid the full tuition fees and examination fees for the current semester.</div>
-              <div>&#9744; I am aware that I must maintain a minimum of 85% attendance to appear for SEE.</div>
-              <div>&#9744; I have verified that my selected credits align with the academic regulations.</div>
+              ${undertakingHtml}
             </div>
           </div>
 

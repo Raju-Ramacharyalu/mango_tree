@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { useInstitutionPolicy } from '@/services/institutionPolicy'
 import type {
   FacultyProfileSummary,
   FacultySectionAllocationItem,
@@ -125,6 +126,9 @@ export function FacultyCourseBookPanel({
 }: Props) {
   const queryClient = useQueryClient()
   const { session } = useAppStore()
+  const { data: instPolicy } = useInstitutionPolicy(institutionId)
+  const minAttPct = instPolicy?.min_attendance_pct ?? 85
+  const condAttPct = instPolicy?.condonation_attendance_pct ?? 75
   const csvRef = useRef<HTMLInputElement | null>(null)
 
   const [selectedClass, setSelectedClass] = useState<FacultySectionAllocationItem | null>(
@@ -268,10 +272,10 @@ export function FacultyCourseBookPanel({
     return roster.map((s) => {
       const st = statsByStu.get(s.student_id) ?? { attended: 0, conducted: 0, absentCount: 0 }
       const pct = st.conducted > 0 ? Number(((st.attended / st.conducted) * 100).toFixed(1)) : 100
-      const tier = st.conducted === 0 || pct >= 85 ? 'SAFE' : pct >= 75 ? 'CONDONATION' : 'SHORTAGE'
+      const tier = st.conducted === 0 || pct >= minAttPct ? 'SAFE' : pct >= condAttPct ? 'CONDONATION' : 'SHORTAGE'
       return { ...s, ...st, pct, tier }
     })
-  }, [roster, sessions, allRecords])
+  }, [roster, sessions, allRecords, minAttPct, condAttPct])
 
   // Attendance session save mutation
   const saveAttendanceMutation = useMutation({
@@ -690,7 +694,7 @@ export function FacultyCourseBookPanel({
                   attView === 'REGISTER' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
                 )}
               >
-                Register &amp; Shortage ({shortageCount} &lt;75%)
+                Register &amp; Shortage ({shortageCount} &lt;{condAttPct}%)
               </button>
             </div>
 
@@ -949,17 +953,17 @@ export function FacultyCourseBookPanel({
             <div className="space-y-4">
               <div className="grid grid-cols-3 gap-2.5 text-xs">
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-                  <p className="text-[10px] font-bold uppercase text-emerald-700">Safe (≥85%)</p>
+                  <p className="text-[10px] font-bold uppercase text-emerald-700">Safe (≥{minAttPct}%)</p>
                   <p className="text-xl font-extrabold text-emerald-900">
                     {cumulativeRegister.filter((r) => r.tier === 'SAFE').length}
                   </p>
                 </div>
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                  <p className="text-[10px] font-bold uppercase text-amber-800">Condonation (75–84%)</p>
+                  <p className="text-[10px] font-bold uppercase text-amber-800">Condonation ({condAttPct}–{Math.max(condAttPct, minAttPct - 1)}%)</p>
                   <p className="text-xl font-extrabold text-amber-900">{condonationCount}</p>
                 </div>
                 <div className="rounded-xl border border-red-200 bg-red-50/70 p-3">
-                  <p className="text-[10px] font-bold uppercase text-red-700">Shortage (&lt;75%)</p>
+                  <p className="text-[10px] font-bold uppercase text-red-700">Shortage (&lt;{condAttPct}%)</p>
                   <p className="text-xl font-extrabold text-red-700">{shortageCount}</p>
                 </div>
               </div>
