@@ -90,7 +90,7 @@ const STARTER_STORE_CATALOG_TEMPLATE: Array<{
 
 export function OperationalIndentsTab({ institutionId, cycle, canCreateIndent, canApproveOrIssue }: Props) {
   const queryClient = useQueryClient()
-  const { session, profile, activeAcademicYear } = useAppStore()
+  const { session, activeAcademicYear } = useAppStore()
 
   const [subTab, setSubTab] = useState<'INDENTS' | 'CATALOG'>('INDENTS')
   const [notice, setNotice] = useState<string | null>(null)
@@ -194,62 +194,38 @@ export function OperationalIndentsTab({ institutionId, cycle, canCreateIndent, c
 
   const restockMutation = useMutation({
     mutationFn: async ({ id, addQty }: { id: string; addQty: number }) => {
-      const it = items.find((x) => x.id === id)
-      if (!it) return
-      const { error } = await supabase
-        .from('operational_store_items')
-        .update({ stock_quantity: it.stock_quantity + addQty, updated_by: session?.user.id ?? null })
-        .eq('id', id)
+      const { data, error } = await supabase.rpc('restock_store_item_atomic', {
+        p_institution_id: institutionId,
+        p_item_id: id,
+        p_add_qty: addQty,
+        p_remarks: 'Manual stock-in',
+      })
       if (error) throw error
+      return data as { item_code: string; new_stock_quantity: number }
     },
-    onSuccess: () => {
-      setNotice('Stock quantity updated.')
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      setNotice(`Stock updated atomically (${res.item_code} → ${res.new_stock_quantity}).`)
       queryClient.invalidateQueries({ queryKey: ['operational_store_items', institutionId] })
     },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Stock update failed'),
   })
 
   const submitIndentMutation = useMutation({
     mutationFn: async () => {
       if (!deptName.trim()) throw new Error('Enter requesting Department / Office.')
       if (cart.length === 0) throw new Error('Add at least one item to the indent.')
-      const indentNo = `IND-${new Date().getFullYear().toString().slice(-2)}-${String(indents.length + 1).padStart(4, '0')}-${Math.floor(10 + Math.random() * 89)}`
-      const estTotal = cart.reduce((s, c) => s + c.qty * Number(c.item.unit_cost), 0)
-
-      const { data: hdr, error: hdrErr } = await supabase
-        .from('operational_indents')
-        .insert({
-          institution_id: institutionId,
-          indent_number: indentNo,
-          academic_year: activeAcademicYear,
-          exam_cycle_id: cycle?.id ?? null,
-          cycle_code: cycle?.code ?? null,
-          department_name: deptName.trim(),
-          requested_by: session?.user.id ?? null,
-          requester_name: profile?.full_name ?? profile?.email ?? 'HOD / COE',
-          purpose: purpose.trim() || `${activeAcademicYear} Operational Requirement`,
-          status: 'SUBMITTED',
-          estimated_total: estTotal,
-        })
-        .select('id')
-        .single()
-      if (hdrErr) throw hdrErr
-
-      const lineRows = cart.map((c) => ({
-        institution_id: institutionId,
-        indent_id: hdr.id as string,
-        item_id: c.item.id,
-        item_code: c.item.item_code,
-        item_name: c.item.item_name,
-        category: c.item.category,
-        ledger_code: c.item.ledger_code,
-        requested_qty: c.qty,
-        issued_qty: 0,
-        unit_cost: c.item.unit_cost,
-        line_total: c.qty * Number(c.item.unit_cost),
-      }))
-      const { error: lineErr } = await supabase.from('operational_indent_items').insert(lineRows)
-      if (lineErr) throw lineErr
-      return indentNo
+      const { data, error } = await supabase.rpc('create_operational_indent_atomic', {
+        p_institution_id: institutionId,
+        p_academic_year: activeAcademicYear,
+        p_exam_cycle_id: cycle?.id ?? null,
+        p_cycle_code: cycle?.code ?? null,
+        p_department_name: deptName.trim(),
+        p_purpose: purpose.trim() || `${activeAcademicYear} Operational Requirement`,
+        p_items: cart.map((c) => ({ item_id: c.item.id, requested_qty: c.qty })),
+      })
+      if (error) throw error
+      return (data as { indent_number: string }).indent_number
     },
     onSuccess: (indentNo) => {
       setCart([])
