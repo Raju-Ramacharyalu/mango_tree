@@ -1,4 +1,5 @@
-import * as XLSX from 'xlsx'
+import ExcelJS from 'exceljs'
+import Papa from 'papaparse'
 import {
   computeScriptEvaluation,
   type EvaluationPatternConfig,
@@ -27,6 +28,9 @@ export interface ExcelExportParams {
   scripts: ExcelExportScriptRow[]
 }
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function colLetter(idx0: number): string {
   let n = idx0 + 1
   let out = ''
@@ -48,21 +52,56 @@ function buildMarksInWordsFormula(cellRef: string): string {
   )
 }
 
-export function exportBundleEvaluationWorkbook(params: ExcelExportParams): void {
+function extractExcelJsCellPrimitive(raw: ExcelJS.CellValue): string | number | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
+  if (typeof raw === 'string') return raw
+  if (typeof raw === 'boolean') return raw ? 'TRUE' : 'FALSE'
+  if (raw instanceof Date) return raw.toISOString().slice(0, 10)
+  if (typeof raw === 'object') {
+    if ('result' in raw) {
+      const res = (raw as { result?: unknown }).result
+      if (typeof res === 'number' && Number.isFinite(res)) return res
+      if (typeof res === 'string') return res
+      return null
+    }
+    if ('richText' in raw && Array.isArray((raw as { richText?: Array<{ text?: string }> }).richText)) {
+      return (raw as { richText: Array<{ text?: string }> }).richText.map((t) => t.text ?? '').join('')
+    }
+    if ('text' in raw && typeof (raw as { text?: unknown }).text === 'string') {
+      return (raw as { text: string }).text
+    }
+  }
+  return null
+}
+
+function triggerXlsxDownload(buffer: ArrayBuffer, filename: string): void {
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+export async function exportBundleEvaluationWorkbook(params: ExcelExportParams): Promise<void> {
   const { institutionName, cycleName, bundleCode, courseCode, courseTitle, evaluatorName, pattern, scripts } = params
   const activeScripts = scripts.filter((s) => !s.is_absent && !s.is_malpractice)
   const isDirectOmr = pattern.rule_type === 'DIRECT_OMR' || pattern.total_questions === 0
   const subparts = pattern.subparts.length > 0 ? pattern.subparts : ['total']
 
-  const ws: XLSX.WorkSheet = {}
-  const merges: XLSX.Range[] = []
-  const setCell = (r0: number, c0: number, cell: XLSX.CellObject) => {
-    ws[XLSX.utils.encode_cell({ r: r0, c: c0 })] = cell
-  }
+  const wb = new ExcelJS.Workbook()
+  wb.created = new Date()
 
-  // Track column indices
+  const ws = wb.addWorksheet('Marks Entry')
+
   const qCols: Array<{ q: number; subCols: number[]; totalCol: number }> = []
-  let curCol = 2 // 0=Sl.No., 1=Coding No.
+  let curCol = 2
 
   if (!isDirectOmr) {
     for (let q = 1; q <= pattern.total_questions; q++) {
@@ -81,59 +120,58 @@ export function exportBundleEvaluationWorkbook(params: ExcelExportParams): void 
   const finalCol = curCol++
   const lastColIdx = finalCol
 
-  // Header banners (Rows 1..6, 0-based 0..5)
-  setCell(0, 0, { t: 's', v: institutionName })
-  setCell(1, 0, { t: 's', v: `Examination: ${cycleName}` })
-  setCell(2, 0, { t: 's', v: `Evaluation Pattern: ${pattern.name}` })
-  setCell(4, 0, { t: 's', v: `Course: ${courseCode} - ${courseTitle} | Bundle: ${bundleCode}` })
-  merges.push(
-    { s: { r: 0, c: 0 }, e: { r: 0, c: lastColIdx } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: lastColIdx } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: lastColIdx } },
-    { s: { r: 4, c: 0 }, e: { r: 4, c: lastColIdx } }
-  )
+  ws.getCell(1, 1).value = institutionName
+  ws.getCell(2, 1).value = `Examination: ${cycleName}`
+  ws.getCell(3, 1).value = `Evaluation Pattern: ${pattern.name}`
+  ws.getCell(5, 1).value = `Course: ${courseCode} - ${courseTitle} | Bundle: ${bundleCode}`
+  for (const r1 of [1, 2, 3, 5]) {
+    ws.mergeCells(r1, 1, r1, lastColIdx + 1)
+    ws.getCell(r1, 1).font = { bold: r1 === 1 || r1 === 5, size: r1 === 1 ? 13 : 10 }
+  }
 
-  // Table headers at Row 8 (r0=7) and Row 9 (r0=8) matching BNDL-47039_EC_1BCEDEC203.xlsx
-  setCell(7, 0, { t: 's', v: 'Sl. No.' })
-  setCell(7, 1, { t: 's', v: 'Coding No.' })
-  merges.push({ s: { r: 7, c: 0 }, e: { r: 8, c: 0 } }, { s: { r: 7, c: 1 }, e: { r: 8, c: 1 } })
+  ws.getCell(8, 1).value = 'Sl. No.'
+  ws.getCell(8, 2).value = 'Coding No.'
+  ws.mergeCells(8, 1, 9, 1)
+  ws.mergeCells(8, 2, 9, 2)
 
   if (!isDirectOmr) {
     for (const qc of qCols) {
       const isMand = pattern.mandatory_questions.includes(qc.q)
-      setCell(7, qc.subCols[0], { t: 's', v: isMand ? `Q. ${qc.q} (M)` : `Q. ${qc.q}` })
+      ws.getCell(8, qc.subCols[0] + 1).value = isMand ? `Q. ${qc.q} (M)` : `Q. ${qc.q}`
       if (qc.subCols.length > 1) {
-        merges.push({ s: { r: 7, c: qc.subCols[0] }, e: { r: 7, c: qc.subCols[qc.subCols.length - 1] } })
+        ws.mergeCells(8, qc.subCols[0] + 1, 8, qc.subCols[qc.subCols.length - 1] + 1)
       }
       qc.subCols.forEach((colIdx, sIdx) => {
-        setCell(8, colIdx, { t: 's', v: subparts[sIdx] })
+        ws.getCell(9, colIdx + 1).value = subparts[sIdx]
       })
-      setCell(7, qc.totalCol, { t: 's', v: `Q.${qc.q} Total` })
-      merges.push({ s: { r: 7, c: qc.totalCol }, e: { r: 8, c: qc.totalCol } })
+      ws.getCell(8, qc.totalCol + 1).value = `Q.${qc.q} Total`
+      ws.mergeCells(8, qc.totalCol + 1, 9, qc.totalCol + 1)
     }
   }
 
-  setCell(7, totalSeeCol, { t: 's', v: `Total SEE Marks (${pattern.max_raw_marks})` })
-  setCell(7, modCol, { t: 's', v: 'Total Moderation' })
-  setCell(7, diffCol, { t: 's', v: 'Marks Difference' })
-  setCell(7, finalCol, { t: 's', v: `Final SEE Marks (${pattern.max_raw_marks})` })
-  merges.push(
-    { s: { r: 7, c: totalSeeCol }, e: { r: 8, c: totalSeeCol } },
-    { s: { r: 7, c: modCol }, e: { r: 8, c: modCol } },
-    { s: { r: 7, c: diffCol }, e: { r: 8, c: diffCol } },
-    { s: { r: 7, c: finalCol }, e: { r: 8, c: finalCol } }
-  )
+  ws.getCell(8, totalSeeCol + 1).value = `Total SEE Marks (${pattern.max_raw_marks})`
+  ws.getCell(8, modCol + 1).value = 'Total Moderation'
+  ws.getCell(8, diffCol + 1).value = 'Marks Difference'
+  ws.getCell(8, finalCol + 1).value = `Final SEE Marks (${pattern.max_raw_marks})`
+  ws.mergeCells(8, totalSeeCol + 1, 9, totalSeeCol + 1)
+  ws.mergeCells(8, modCol + 1, 9, modCol + 1)
+  ws.mergeCells(8, diffCol + 1, 9, diffCol + 1)
+  ws.mergeCells(8, finalCol + 1, 9, finalCol + 1)
+
+  for (const r1 of [8, 9]) {
+    const rowObj = ws.getRow(r1)
+    rowObj.font = { bold: true, size: 10 }
+    rowObj.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+  }
 
   const seeColL = colLetter(totalSeeCol)
   const modColL = colLetter(modCol)
   const finalColL = colLetter(finalCol)
 
-  // Data rows starting at Row 10 (r0=9)
   activeScripts.forEach((s, idx) => {
-    const r0 = 9 + idx
-    const excelRow = r0 + 1
-    setCell(r0, 0, { t: 'n', v: idx + 1 })
-    setCell(r0, 1, { t: 's', v: s.dummy_code })
+    const excelRow = 10 + idx
+    ws.getCell(excelRow, 1).value = idx + 1
+    ws.getCell(excelRow, 2).value = s.dummy_code
 
     const qm = s.question_marks_json ?? {}
     if (!isDirectOmr) {
@@ -143,16 +181,15 @@ export function exportBundleEvaluationWorkbook(params: ExcelExportParams): void 
         qc.subCols.forEach((colIdx, sIdx) => {
           const val = qEntry[subparts[sIdx]]
           if (typeof val === 'number' && !Number.isNaN(val)) {
-            setCell(r0, colIdx, { t: 'n', v: val })
+            ws.getCell(excelRow, colIdx + 1).value = val
           }
         })
         const startL = colLetter(qc.subCols[0])
         const endL = colLetter(qc.subCols[qc.subCols.length - 1])
-        setCell(r0, qc.totalCol, { t: 'n', f: `SUM(${startL}${excelRow}:${endL}${excelRow})` })
+        ws.getCell(excelRow, qc.totalCol + 1).value = { formula: `SUM(${startL}${excelRow}:${endL}${excelRow})` }
         qTotRef.set(qc.q, `${colLetter(qc.totalCol)}${excelRow}`)
       }
 
-      // Pattern-specific Total SEE formula
       let totalFormula = '0'
       if (pattern.rule_type === 'PAIRED_OR') {
         const pairs =
@@ -185,88 +222,71 @@ export function exportBundleEvaluationWorkbook(params: ExcelExportParams): void 
         totalFormula = `SUM(${Array.from(qTotRef.values()).join(',')})`
       }
 
-      setCell(r0, totalSeeCol, { t: 'n', f: `MIN(${pattern.max_raw_marks},${totalFormula})` })
-    } else {
-      if (typeof s.see_marks_raw === 'number') {
-        setCell(r0, totalSeeCol, { t: 'n', v: s.see_marks_raw })
-      }
+      ws.getCell(excelRow, totalSeeCol + 1).value = { formula: `MIN(${pattern.max_raw_marks},${totalFormula})` }
+    } else if (typeof s.see_marks_raw === 'number') {
+      ws.getCell(excelRow, totalSeeCol + 1).value = s.see_marks_raw
     }
 
     if (typeof s.moderation_marks === 'number') {
-      setCell(r0, modCol, { t: 'n', v: s.moderation_marks })
+      ws.getCell(excelRow, modCol + 1).value = s.moderation_marks
     }
-    setCell(r0, diffCol, {
-      t: 's',
-      f: `IF(${modColL}${excelRow}>0,${seeColL}${excelRow}-${modColL}${excelRow},"")`,
-    })
-    setCell(r0, finalCol, {
-      t: 'n',
-      f: `MAX(${seeColL}${excelRow},${modColL}${excelRow})`,
-    })
+    ws.getCell(excelRow, diffCol + 1).value = {
+      formula: `IF(${modColL}${excelRow}>0,${seeColL}${excelRow}-${modColL}${excelRow},"")`,
+    }
+    ws.getCell(excelRow, finalCol + 1).value = {
+      formula: `MAX(${seeColL}${excelRow},${modColL}${excelRow})`,
+    }
   })
 
-  // Evaluator Name footer row
-  const evalRow0 = 9 + activeScripts.length + 2
-  const evalExcelRow = evalRow0 + 1
-  setCell(evalRow0, 0, { t: 's', v: 'Evaluator Name:' })
-  setCell(evalRow0, 2, { t: 's', v: evaluatorName || '' })
-  merges.push(
-    { s: { r: evalRow0, c: 0 }, e: { r: evalRow0, c: 1 } },
-    { s: { r: evalRow0, c: 2 }, e: { r: evalRow0, c: Math.min(5, lastColIdx) } }
-  )
+  const evalExcelRow = 10 + activeScripts.length + 2
+  ws.getCell(evalExcelRow, 1).value = 'Evaluator Name:'
+  ws.getCell(evalExcelRow, 3).value = evaluatorName || ''
+  ws.mergeCells(evalExcelRow, 1, evalExcelRow, 2)
+  ws.mergeCells(evalExcelRow, 3, evalExcelRow, Math.min(6, lastColIdx + 1))
 
-  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: evalRow0, c: lastColIdx } })
-  ws['!merges'] = merges
-  ws['!cols'] = Array.from({ length: lastColIdx + 1 }, (_, idx) => {
-    if (idx === 0) return { wch: 7 }
-    if (idx === 1) return { wch: 24 }
-    if (idx >= totalSeeCol) return { wch: 16 }
-    return { wch: 7 }
+  ws.columns = Array.from({ length: lastColIdx + 1 }, (_, idx) => {
+    if (idx === 0) return { width: 7 }
+    if (idx === 1) return { width: 24 }
+    if (idx >= totalSeeCol) return { width: 16 }
+    return { width: 7 }
   })
 
-  // ------------------------------------------------------------------
-  // Sheet 2: Print (Exact match to BNDL-47039_EC_1BCEDEC203.xlsx Print sheet)
-  // ------------------------------------------------------------------
-  const wsPrint: XLSX.WorkSheet = {}
-  const setP = (r0: number, c0: number, cell: XLSX.CellObject) => {
-    wsPrint[XLSX.utils.encode_cell({ r: r0, c: c0 })] = cell
-  }
+  const wsPrint = wb.addWorksheet('Print')
+  wsPrint.getCell(1, 1).value = institutionName
+  wsPrint.getCell(2, 1).value = cycleName
+  wsPrint.getCell(3, 1).value = `Course Code: ${courseCode} | Course Title: ${courseTitle} | Bundle: ${bundleCode}`
+  wsPrint.mergeCells(1, 1, 1, 4)
+  wsPrint.mergeCells(2, 1, 2, 4)
+  wsPrint.mergeCells(3, 1, 3, 4)
+  wsPrint.getCell(1, 1).font = { bold: true, size: 13 }
 
-  setP(0, 0, { t: 's', v: institutionName })
-  setP(1, 0, { t: 's', v: cycleName })
-  setP(2, 0, { t: 's', v: `Course Code: ${courseCode} | Course Title: ${courseTitle} | Bundle: ${bundleCode}` })
-  setP(4, 0, { t: 's', v: 'Sl. No.' })
-  setP(4, 1, { t: 's', v: 'Answer Booklet Code' })
-  setP(4, 2, { t: 's', v: `SEE Marks in Figures (${pattern.max_raw_marks})` })
-  setP(4, 3, { t: 's', v: 'SEE Marks in Words' })
+  wsPrint.getCell(5, 1).value = 'Sl. No.'
+  wsPrint.getCell(5, 2).value = 'Answer Booklet Code'
+  wsPrint.getCell(5, 3).value = `SEE Marks in Figures (${pattern.max_raw_marks})`
+  wsPrint.getCell(5, 4).value = 'SEE Marks in Words'
+  wsPrint.getRow(5).font = { bold: true, size: 10 }
 
   activeScripts.forEach((s, idx) => {
-    const pRow0 = 5 + idx
-    const pExcelRow = pRow0 + 1
+    const pExcelRow = 6 + idx
     const srcExcelRow = 10 + idx
-    setP(pRow0, 0, { t: 'n', v: idx + 1 })
-    setP(pRow0, 1, { t: 's', v: s.dummy_code })
-    setP(pRow0, 2, { t: 'n', f: `'Marks Entry'!${finalColL}${srcExcelRow}` })
-    setP(pRow0, 3, { t: 's', f: buildMarksInWordsFormula(`C${pExcelRow}`) })
+    wsPrint.getCell(pExcelRow, 1).value = idx + 1
+    wsPrint.getCell(pExcelRow, 2).value = s.dummy_code
+    wsPrint.getCell(pExcelRow, 3).value = { formula: `'Marks Entry'!${finalColL}${srcExcelRow}` }
+    wsPrint.getCell(pExcelRow, 4).value = { formula: buildMarksInWordsFormula(`C${pExcelRow}`) }
   })
 
-  const pFoot0 = 5 + activeScripts.length + 2
-  setP(pFoot0, 1, { t: 's', v: 'Evaluator Name:' })
-  setP(pFoot0, 2, { t: 's', f: `IF('Marks Entry'!C${evalExcelRow}="","",'Marks Entry'!C${evalExcelRow})` })
-  setP(pFoot0, 3, { t: 's', v: 'Signature with Date: _________________________' })
+  const pFootRow = 6 + activeScripts.length + 2
+  wsPrint.getCell(pFootRow, 2).value = 'Evaluator Name:'
+  wsPrint.getCell(pFootRow, 3).value = {
+    formula: `IF('Marks Entry'!C${evalExcelRow}="","",'Marks Entry'!C${evalExcelRow})`,
+  }
+  wsPrint.getCell(pFootRow, 4).value = 'Signature with Date: _________________________'
 
-  wsPrint['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: pFoot0, c: 3 } })
-  wsPrint['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 3 } },
-  ]
-  wsPrint['!cols'] = [{ wch: 8 }, { wch: 26 }, { wch: 24 }, { wch: 36 }]
+  wsPrint.columns = [{ width: 8 }, { width: 26 }, { width: 24 }, { width: 36 }]
 
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, 'Marks Entry')
-  XLSX.utils.book_append_sheet(wb, wsPrint, 'Print')
-  XLSX.writeFile(wb, `${bundleCode}_Evaluation_Sheet.xlsx`)
+  const rawBuf = await wb.xlsx.writeBuffer()
+  const arrayBuf = rawBuf instanceof ArrayBuffer ? rawBuf : (rawBuf as Uint8Array).slice().buffer
+  triggerXlsxDownload(arrayBuf, `${bundleCode}_Evaluation_Sheet.xlsx`)
 }
 
 export interface ParsedWorkbookRow {
@@ -283,17 +303,54 @@ export interface ParsedEvaluationWorkbook {
   rows: ParsedWorkbookRow[]
 }
 
+async function readFileToMatrix(file: File): Promise<Array<Array<string | number | null>>> {
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('File exceeds the 10 MB safety limit for evaluation sheets.')
+  }
+  const lowerName = file.name.toLowerCase()
+  if (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx')) {
+    throw new Error('Legacy .xls format is disabled for security. Please save the workbook as .xlsx or .csv.')
+  }
+
+  if (lowerName.endsWith('.csv') || file.type === 'text/csv') {
+    const text = await file.text()
+    const parsed = Papa.parse<string[]>(text, { skipEmptyLines: false })
+    return (parsed.data ?? []).map((row) =>
+      row.map((cell) => {
+        const trimmed = String(cell ?? '').trim()
+        if (trimmed === '') return null
+        const n = Number(trimmed)
+        return Number.isFinite(n) && /^-?\d+(\.\d+)?$/.test(trimmed) ? n : trimmed
+      })
+    )
+  }
+
+  const buf = await file.arrayBuffer()
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buf)
+  const ws = wb.getWorksheet('Marks Entry') ?? wb.worksheets[0]
+  if (!ws) throw new Error('Uploaded workbook has no readable worksheet.')
+
+  const matrix: Array<Array<string | number | null>> = []
+  const rowCount = ws.rowCount
+  const colCount = ws.columnCount
+  for (let r = 1; r <= rowCount; r++) {
+    const row = ws.getRow(r)
+    const arr: Array<string | number | null> = []
+    for (let c = 1; c <= colCount; c++) {
+      arr.push(extractExcelJsCellPrimitive(row.getCell(c).value))
+    }
+    matrix.push(arr)
+  }
+  return matrix
+}
+
 export async function parseEvaluationWorkbookFile(
   file: File,
   pattern: EvaluationPatternConfig
 ): Promise<ParsedEvaluationWorkbook> {
-  const buf = await file.arrayBuffer()
-  const wb = XLSX.read(buf, { type: 'array' })
-  const sheetName = wb.SheetNames.includes('Marks Entry') ? 'Marks Entry' : wb.SheetNames[0]
-  const ws = wb.Sheets[sheetName]
-  const matrix = XLSX.utils.sheet_to_json<Array<string | number | null>>(ws, { header: 1, defval: null })
+  const matrix = await readFileToMatrix(file)
 
-  // Locate header row containing "Coding No." or "Dummy_Code"
   let headerRowIdx = -1
   let dummyColIdx = -1
   for (let r = 0; r < Math.min(20, matrix.length); r++) {
@@ -315,10 +372,11 @@ export async function parseEvaluationWorkbookFile(
 
   const headerRow = matrix[headerRowIdx] ?? []
   const subHeaderRow = matrix[headerRowIdx + 1] ?? []
-  const hasSubHeader = subHeaderRow.some((v) => ['a', 'b', 'c', 'd', 'total'].includes(String(v ?? '').trim().toLowerCase()))
+  const hasSubHeader = subHeaderRow.some((v) =>
+    ['a', 'b', 'c', 'd', 'total'].includes(String(v ?? '').trim().toLowerCase())
+  )
   const dataStartRow = hasSubHeader ? headerRowIdx + 2 : headerRowIdx + 1
 
-  // Map each question subpart column + Total SEE + Moderation columns
   const subpartColMap: Array<{ colIdx: number; q: number; sub: string }> = []
   let totalSeeCol = -1
   let modCol = -1
@@ -344,7 +402,7 @@ export async function parseEvaluationWorkbookFile(
       activeQ = null
     }
 
-    if (activeQ !== null && hasSubHeader && ['a', 'b', 'c', 'd', 'total'].includes(sub)) {
+    if (activeQ !== null && hasSubHeader && ['a', 'b', 'c', 'd', 'total'].includes(sub) && !RESERVED_KEYS.has(sub)) {
       subpartColMap.push({ colIdx: c, q: activeQ, sub })
     }
   }
@@ -369,18 +427,21 @@ export async function parseEvaluationWorkbookFile(
     const dummyCode = String(row[dummyColIdx] ?? '').trim().toUpperCase()
     if (!dummyCode || dummyCode.startsWith('EVALUATOR')) continue
 
-    const questionMarks: QuestionMarksMap = {}
+    const questionMarks: QuestionMarksMap = Object.create(null)
     for (const m of subpartColMap) {
       const rawVal = row[m.colIdx]
       if (rawVal !== null && rawVal !== '' && !Number.isNaN(Number(rawVal))) {
         const qKey = String(m.q)
-        if (!questionMarks[qKey]) questionMarks[qKey] = {}
+        if (!questionMarks[qKey]) questionMarks[qKey] = Object.create(null)
         questionMarks[qKey][m.sub] = Number(rawVal)
       }
     }
 
     const directRaw =
-      totalSeeCol !== -1 && row[totalSeeCol] !== null && row[totalSeeCol] !== '' && !Number.isNaN(Number(row[totalSeeCol]))
+      totalSeeCol !== -1 &&
+      row[totalSeeCol] !== null &&
+      row[totalSeeCol] !== '' &&
+      !Number.isNaN(Number(row[totalSeeCol]))
         ? Number(row[totalSeeCol])
         : null
     const modMarks =

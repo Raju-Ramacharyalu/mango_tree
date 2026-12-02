@@ -9,6 +9,19 @@ import type {
 export const KATEX_PRINT_HEAD_HTML =
   '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />'
 
+const PBKDF2_V2_ITERATIONS = 100_000
+const LEGACY_V1_SALT_PREFIX = 'AMC_IA_VAULT_'
+
+interface VersionedIaEnvelope extends IaEncryptedEnvelope {
+  alg?: 'AES-256-GCM' | 'AES-256-CBC'
+  tag?: string
+  pin_tag?: string
+  kdf_salt?: string
+  kdf_iters?: number
+  kdf_hash?: 'sha256'
+  aad?: string
+}
+
 export function generateCoeRsaKeypair(): Promise<{
   publicKeyPem: string
   privateKeyPem: string
@@ -43,28 +56,33 @@ export function encryptIaEnvelope(
   payloadObj: IaVaultPayload,
   pin: string,
   facultyCode: string,
-  coePublicKeyPem: string | null
+  coePublicKeyPem: string | null,
+  institutionScope = ''
 ): string {
   const jsonUtf8 = forge.util.encodeUtf8(JSON.stringify(payloadObj))
   const paperKey = forge.random.getBytesSync(32)
-  const iv = forge.random.getBytesSync(16)
-
-  const cipher = forge.cipher.createCipher('AES-CBC', paperKey)
-  cipher.start({ iv })
-  cipher.update(forge.util.createBuffer(jsonUtf8))
-  cipher.finish()
-  const cipherB64 = forge.util.encode64(cipher.output.getBytes())
-
+  const iv = forge.random.getBytesSync(12)
   const cleanFac = facultyCode.trim().toUpperCase()
-  const salt = forge.util.encodeUtf8(`AMC_IA_VAULT_${cleanFac}`)
-  const pinDerivedKey = forge.pkcs5.pbkdf2(pin.trim(), salt, 1000, 32)
-  const pinIv = forge.random.getBytesSync(16)
+  const aad = `MT_IA_V2|${institutionScope.trim()}|${cleanFac}|${payloadObj.qpPattern ?? ''}`
 
-  const pinCipher = forge.cipher.createCipher('AES-CBC', pinDerivedKey)
-  pinCipher.start({ iv: pinIv })
+  const cipher = forge.cipher.createCipher('AES-GCM', paperKey)
+  cipher.start({ iv, additionalData: aad, tagLength: 128 })
+  cipher.update(forge.util.createBuffer(jsonUtf8))
+  if (!cipher.finish()) throw new Error('Unable to encrypt IA question paper payload.')
+  const cipherB64 = forge.util.encode64(cipher.output.getBytes())
+  const tagB64 = forge.util.encode64(cipher.mode.tag.getBytes())
+
+  const randomSalt = forge.random.getBytesSync(16)
+  const pinDerivedKey = forge.pkcs5.pbkdf2(pin.trim(), randomSalt, PBKDF2_V2_ITERATIONS, 32, 'sha256')
+  const pinIv = forge.random.getBytesSync(12)
+  const pinAad = `MT_PIN_V2|${cleanFac}`
+
+  const pinCipher = forge.cipher.createCipher('AES-GCM', pinDerivedKey)
+  pinCipher.start({ iv: pinIv, additionalData: pinAad, tagLength: 128 })
   pinCipher.update(forge.util.createBuffer(paperKey))
-  pinCipher.finish()
+  if (!pinCipher.finish()) throw new Error('Unable to lock IA paper key with faculty PIN.')
   const facultyLockB64 = forge.util.encode64(pinCipher.output.getBytes())
+  const pinTagB64 = forge.util.encode64(pinCipher.mode.tag.getBytes())
 
   let coeLockB64: string | null = null
   if (coePublicKeyPem) {
@@ -73,17 +91,53 @@ export function encryptIaEnvelope(
     coeLockB64 = forge.util.encode64(rsaEnc)
   }
 
-  const envelope: IaEncryptedEnvelope = {
-    v: 1,
+  const envelope: VersionedIaEnvelope = {
+    v: 2,
+    alg: 'AES-256-GCM',
     encrypted: true,
     qp_pattern: payloadObj.qpPattern,
     iv: forge.util.encode64(iv),
     cipher: cipherB64,
+    tag: tagB64,
+    aad,
     pin_iv: forge.util.encode64(pinIv),
+    pin_tag: pinTagB64,
+    kdf_salt: forge.util.encode64(randomSalt),
+    kdf_iters: PBKDF2_V2_ITERATIONS,
+    kdf_hash: 'sha256',
     faculty_lock: facultyLockB64,
     coe_lock: coeLockB64,
   }
   return JSON.stringify(envelope)
+}
+
+function decryptIaPayloadBytes(env: VersionedIaEnvelope, paperKey: string): IaVaultPayload {
+  const iv = forge.util.decode64(env.iv)
+  const encCipher = forge.util.decode64(env.cipher)
+
+  if (env.v >= 2 && env.alg === 'AES-256-GCM') {
+    if (!env.tag) throw new Error('Missing GCM authentication tag: envelope integrity cannot be verified.')
+    const decipher = forge.cipher.createDecipher('AES-GCM', paperKey)
+    decipher.start({
+      iv,
+      additionalData: env.aad ?? '',
+      tagLength: 128,
+      tag: forge.util.createBuffer(forge.util.decode64(env.tag)),
+    })
+    decipher.update(forge.util.createBuffer(encCipher))
+    if (!decipher.finish()) {
+      throw new Error('Authentication failed: question paper envelope was tampered with or key is invalid.')
+    }
+    return JSON.parse(forge.util.decodeUtf8(decipher.output.getBytes())) as IaVaultPayload
+  }
+
+  const decipher = forge.cipher.createDecipher('AES-CBC', paperKey)
+  decipher.start({ iv })
+  decipher.update(forge.util.createBuffer(encCipher))
+  if (!decipher.finish()) {
+    throw new Error('Vault cipher corrupted or invalid decryption key.')
+  }
+  return JSON.parse(forge.util.decodeUtf8(decipher.output.getBytes())) as IaVaultPayload
 }
 
 export function decryptIaEnvelopeWithPin(
@@ -91,40 +145,53 @@ export function decryptIaEnvelopeWithPin(
   pin: string,
   facultyCode: string
 ): IaVaultPayload {
+  const env = envelope as VersionedIaEnvelope
   const cleanFac = facultyCode.trim().toUpperCase()
-  const salt = forge.util.encodeUtf8(`AMC_IA_VAULT_${cleanFac}`)
-  const pinDerivedKey = forge.pkcs5.pbkdf2(pin.trim(), salt, 1000, 32)
-  const pinIv = forge.util.decode64(envelope.pin_iv)
-  const encPaperKey = forge.util.decode64(envelope.faculty_lock)
+  const pinIv = forge.util.decode64(env.pin_iv)
+  const encPaperKey = forge.util.decode64(env.faculty_lock)
 
-  const pinDecipher = forge.cipher.createDecipher('AES-CBC', pinDerivedKey)
-  pinDecipher.start({ iv: pinIv })
-  pinDecipher.update(forge.util.createBuffer(encPaperKey))
-  if (!pinDecipher.finish()) {
-    throw new Error('Invalid 4-Digit PIN: unable to unlock encrypted question paper.')
+  let paperKey: string
+  if (env.v >= 2 && env.alg === 'AES-256-GCM' && env.kdf_salt && env.pin_tag) {
+    const salt = forge.util.decode64(env.kdf_salt)
+    const iters = env.kdf_iters ?? PBKDF2_V2_ITERATIONS
+    const pinDerivedKey = forge.pkcs5.pbkdf2(pin.trim(), salt, iters, 32, env.kdf_hash ?? 'sha256')
+    const pinDecipher = forge.cipher.createDecipher('AES-GCM', pinDerivedKey)
+    pinDecipher.start({
+      iv: pinIv,
+      additionalData: `MT_PIN_V2|${cleanFac}`,
+      tagLength: 128,
+      tag: forge.util.createBuffer(forge.util.decode64(env.pin_tag)),
+    })
+    pinDecipher.update(forge.util.createBuffer(encPaperKey))
+    if (!pinDecipher.finish()) {
+      throw new Error('Invalid 4-Digit PIN: unable to unlock encrypted question paper.')
+    }
+    paperKey = pinDecipher.output.getBytes()
+  } else {
+    const salt = forge.util.encodeUtf8(`${LEGACY_V1_SALT_PREFIX}${cleanFac}`)
+    const pinDerivedKey = forge.pkcs5.pbkdf2(pin.trim(), salt, 1000, 32)
+    const pinDecipher = forge.cipher.createDecipher('AES-CBC', pinDerivedKey)
+    pinDecipher.start({ iv: pinIv })
+    pinDecipher.update(forge.util.createBuffer(encPaperKey))
+    if (!pinDecipher.finish()) {
+      throw new Error('Invalid 4-Digit PIN: unable to unlock encrypted question paper.')
+    }
+    paperKey = pinDecipher.output.getBytes()
   }
-  const paperKey = pinDecipher.output.getBytes()
 
-  const iv = forge.util.decode64(envelope.iv)
-  const encCipher = forge.util.decode64(envelope.cipher)
-  const decipher = forge.cipher.createDecipher('AES-CBC', paperKey)
-  decipher.start({ iv })
-  decipher.update(forge.util.createBuffer(encCipher))
-  if (!decipher.finish()) {
-    throw new Error('Vault cipher corrupted or invalid PIN.')
-  }
-  return JSON.parse(forge.util.decodeUtf8(decipher.output.getBytes())) as IaVaultPayload
+  return decryptIaPayloadBytes(env, paperKey)
 }
 
 export function decryptIaEnvelopeWithCoePem(
   envelope: IaEncryptedEnvelope,
   privateKeyPem: string
 ): IaVaultPayload {
-  if (!envelope.coe_lock) {
+  const env = envelope as VersionedIaEnvelope
+  if (!env.coe_lock) {
     throw new Error('Missing coe_lock: this paper was saved before a tenant COE Public Key was published.')
   }
   const privKey = forge.pki.privateKeyFromPem(privateKeyPem.trim())
-  const encPaperKey = forge.util.decode64(envelope.coe_lock)
+  const encPaperKey = forge.util.decode64(env.coe_lock)
   let paperKey: string
   try {
     paperKey = privKey.decrypt(encPaperKey, 'RSA-OAEP')
@@ -132,15 +199,7 @@ export function decryptIaEnvelopeWithCoePem(
     paperKey = privKey.decrypt(encPaperKey, 'RSAES-PKCS1-V1_5')
   }
 
-  const iv = forge.util.decode64(envelope.iv)
-  const encCipher = forge.util.decode64(envelope.cipher)
-  const decipher = forge.cipher.createDecipher('AES-CBC', paperKey)
-  decipher.start({ iv })
-  decipher.update(forge.util.createBuffer(encCipher))
-  if (!decipher.finish()) {
-    throw new Error('Decryption failed: loaded .pem private key does not match this institution vault.')
-  }
-  return JSON.parse(forge.util.decodeUtf8(decipher.output.getBytes())) as IaVaultPayload
+  return decryptIaPayloadBytes(env, paperKey)
 }
 
 export function encryptSeeEnvelope(
@@ -148,15 +207,16 @@ export function encryptSeeEnvelope(
   coePublicKeyPem: string
 ): { encryptedAesKey: string; encryptedPayload: string } {
   const aesKey = forge.random.getBytesSync(32)
-  const iv = forge.random.getBytesSync(16)
-  const cipher = forge.cipher.createCipher('AES-CBC', aesKey)
-  cipher.start({ iv })
+  const iv = forge.random.getBytesSync(12)
+  const cipher = forge.cipher.createCipher('AES-GCM', aesKey)
+  cipher.start({ iv, additionalData: 'MT_SEE_V2', tagLength: 128 })
   cipher.update(forge.util.createBuffer(forge.util.encodeUtf8(JSON.stringify(payload))))
   if (!cipher.finish()) throw new Error('Unable to encrypt SEE payload.')
 
+  const tagB64 = forge.util.encode64(cipher.mode.tag.getBytes())
   const rsaPublicKey = forge.pki.publicKeyFromPem(coePublicKeyPem.trim())
-  const keyAndIv = `${forge.util.encode64(aesKey)}::${forge.util.encode64(iv)}`
-  const encryptedAesKey = forge.util.encode64(rsaPublicKey.encrypt(keyAndIv, 'RSA-OAEP'))
+  const envelopeHeader = `v2::${forge.util.encode64(aesKey)}::${forge.util.encode64(iv)}::${tagB64}`
+  const encryptedAesKey = forge.util.encode64(rsaPublicKey.encrypt(envelopeHeader, 'RSA-OAEP'))
   const encryptedPayload = forge.util.encode64(cipher.output.getBytes())
   return { encryptedAesKey, encryptedPayload }
 }
@@ -168,15 +228,32 @@ export function decryptSeeEnvelopeWithCoePem(
 ): SeeDecryptedPayload {
   const privKey = forge.pki.privateKeyFromPem(privateKeyPem.trim())
   const rawEncKey = forge.util.decode64(encryptedAesKey)
-  let keyAndIv: string
+  let header: string
   try {
-    keyAndIv = privKey.decrypt(rawEncKey, 'RSA-OAEP')
+    header = privKey.decrypt(rawEncKey, 'RSA-OAEP')
   } catch {
-    keyAndIv = privKey.decrypt(rawEncKey, 'RSAES-PKCS1-V1_5')
+    header = privKey.decrypt(rawEncKey, 'RSAES-PKCS1-V1_5')
   }
-  const [aesKey64, iv64] = keyAndIv.split('::')
-  if (!aesKey64 || !iv64) throw new Error('Invalid AES envelope header.')
 
+  if (header.startsWith('v2::')) {
+    const [, aesKey64, iv64, tag64] = header.split('::')
+    if (!aesKey64 || !iv64 || !tag64) throw new Error('Invalid v2 AEAD envelope header.')
+    const decipher = forge.cipher.createDecipher('AES-GCM', forge.util.decode64(aesKey64))
+    decipher.start({
+      iv: forge.util.decode64(iv64),
+      additionalData: 'MT_SEE_V2',
+      tagLength: 128,
+      tag: forge.util.createBuffer(forge.util.decode64(tag64)),
+    })
+    decipher.update(forge.util.createBuffer(forge.util.decode64(encryptedPayload)))
+    if (!decipher.finish()) {
+      throw new Error('Authentication failed: SEE paper was tampered with or .pem key does not match.')
+    }
+    return JSON.parse(forge.util.decodeUtf8(decipher.output.getBytes())) as SeeDecryptedPayload
+  }
+
+  const [aesKey64, iv64] = header.split('::')
+  if (!aesKey64 || !iv64) throw new Error('Invalid AES envelope header.')
   const decipher = forge.cipher.createDecipher('AES-CBC', forge.util.decode64(aesKey64))
   decipher.start({ iv: forge.util.decode64(iv64) })
   decipher.update(forge.util.createBuffer(forge.util.decode64(encryptedPayload)))
