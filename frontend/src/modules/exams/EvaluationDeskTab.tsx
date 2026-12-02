@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ShieldCheck,
@@ -12,6 +12,14 @@ import {
   Lock,
   SlidersHorizontal,
   X,
+  LayoutGrid,
+  Table2,
+  Maximize2,
+  Minimize2,
+  ChevronLeft,
+  ChevronRight,
+  Keyboard,
+  RotateCcw,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -88,6 +96,9 @@ interface LocalScriptDraft {
   dirty: boolean
 }
 
+const NO_SPINNER_CLS =
+  '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+
 export function EvaluationDeskTab({
   institutionId,
   institutionName,
@@ -97,12 +108,20 @@ export function EvaluationDeskTab({
   const queryClient = useQueryClient()
   const { session } = useAppStore()
   const xlsxInputRef = useRef<HTMLInputElement | null>(null)
+  const focusWorkspaceRef = useRef<HTMLDivElement | null>(null)
+  const gridTableRef = useRef<HTMLTableElement | null>(null)
 
   const [selectedBundleId, setSelectedBundleId] = useState('')
   const [evaluatorNameInput, setEvaluatorNameInput] = useState('')
   const [drafts, setDrafts] = useState<Record<string, LocalScriptDraft>>({})
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  // Smooth UX & Keyboard-First State
+  const [viewMode, setViewMode] = useState<'FOCUS' | 'GRID'>('FOCUS')
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [activeScriptId, setActiveScriptId] = useState<string>('')
+  const [showShortcuts, setShowShortcuts] = useState(true)
 
   // Custom pattern builder modal state
   const [showCustomModal, setShowCustomModal] = useState(false)
@@ -170,6 +189,10 @@ export function EvaluationDeskTab({
     return bundles[0] ?? null
   }, [bundles, selectedBundleId])
 
+  useEffect(() => {
+    setEvaluatorNameInput(activeBundle?.evaluator_name ?? '')
+  }, [activeBundle?.id, activeBundle?.evaluator_name])
+
   const activePattern = useMemo(
     () =>
       resolvePattern(
@@ -197,16 +220,55 @@ export function EvaluationDeskTab({
     activeBundle && (activeBundle.status === 'DECODED' || activeBundle.status === 'LOCKED')
   )
 
-  const getDraft = (s: BlindScriptRow): LocalScriptDraft => {
-    return (
-      drafts[s.id] ?? {
-        questionMarks: s.question_marks_json ?? {},
-        directRaw: s.see_marks_raw,
-        moderation: s.moderation_marks,
-        dirty: false,
+  const mpcScripts = useMemo(() => scripts.filter((s) => s.is_malpractice), [scripts])
+  const gradableScripts = useMemo(
+    () => scripts.filter((s) => !s.is_malpractice && !s.is_absent),
+    [scripts]
+  )
+
+  // Keep activeScriptId pointed at a valid script in the current bundle
+  const activeScriptIndex = useMemo(() => {
+    if (gradableScripts.length === 0) return -1
+    const idx = gradableScripts.findIndex((s) => s.id === activeScriptId)
+    return idx >= 0 ? idx : 0
+  }, [gradableScripts, activeScriptId])
+
+  const activeScript = activeScriptIndex >= 0 ? gradableScripts[activeScriptIndex] : null
+
+  useEffect(() => {
+    if (gradableScripts.length > 0 && !gradableScripts.some((s) => s.id === activeScriptId)) {
+      const firstPending = gradableScripts.find(
+        (s) => s.final_see_marks === null && s.see_marks_raw === null
+      )
+      setActiveScriptId((firstPending ?? gradableScripts[0]).id)
+    }
+  }, [gradableScripts, activeScriptId])
+
+  const focusFirstMarkInput = useCallback(() => {
+    requestAnimationFrame(() => {
+      const root = focusWorkspaceRef.current
+      if (!root) return
+      const first = root.querySelector<HTMLInputElement>('input[data-eval-input="true"]:not(:disabled)')
+      if (first) {
+        first.focus()
+        first.select()
       }
-    )
-  }
+    })
+  }, [])
+
+  const getDraft = useCallback(
+    (s: BlindScriptRow): LocalScriptDraft => {
+      return (
+        drafts[s.id] ?? {
+          questionMarks: s.question_marks_json ?? {},
+          directRaw: s.see_marks_raw,
+          moderation: s.moderation_marks,
+          dirty: false,
+        }
+      )
+    },
+    [drafts]
+  )
 
   const updateSubpart = (s: BlindScriptRow, qNum: number, subpart: string, rawText: string) => {
     const val = rawText.trim() === '' ? null : Number(rawText)
@@ -233,30 +295,47 @@ export function EvaluationDeskTab({
     }))
   }
 
+  const clearScriptDraft = (s: BlindScriptRow) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [s.id]: { questionMarks: {}, directRaw: null, moderation: null, dirty: true },
+    }))
+    focusFirstMarkInput()
+  }
+
   const saveScriptMutation = useMutation({
-    mutationFn: async (s: BlindScriptRow) => {
-      const d = getDraft(s)
+    mutationFn: async ({ script, advanceAfter }: { script: BlindScriptRow; advanceAfter?: boolean }) => {
+      const d = getDraft(script)
       const computed = computeScriptEvaluation(activePattern, d.questionMarks, d.directRaw, d.moderation)
       if (computed.exceededQuestions.length > 0) {
         throw new Error(
-          `${s.dummy_code}: Question(s) Q${computed.exceededQuestions.join(', Q')} exceed per-question max marks.`
+          `${script.dummy_code}: Question(s) Q${computed.exceededQuestions.join(', Q')} exceed per-question max marks.`
         )
       }
       const { error } = await supabase.rpc('save_blind_script_evaluation', {
         p_institution_id: institutionId,
-        p_script_id: s.id,
+        p_script_id: script.id,
         p_question_marks_json: d.questionMarks,
         p_see_marks_raw: computed.totalSeeMarks,
         p_moderation_marks: d.moderation,
         p_final_see_marks: computed.finalSeeMarks,
         p_see_marks_scaled: computed.scaledMarks,
-        p_evaluator_remarks: s.evaluator_remarks,
+        p_evaluator_remarks: script.evaluator_remarks,
       })
       if (error) throw error
-      return s.id
+      return {
+        scriptId: script.id,
+        dummyCode: script.dummy_code,
+        finalMarks: computed.finalSeeMarks,
+        scaledMarks: computed.scaledMarks,
+        advanceAfter: Boolean(advanceAfter),
+      }
     },
-    onSuccess: (scriptId) => {
+    onSuccess: ({ scriptId, dummyCode, finalMarks, scaledMarks, advanceAfter }) => {
       setErrorMsg(null)
+      setNotice(
+        `Saved ${dummyCode}${finalMarks !== null ? ` · Final ${finalMarks}/${activePattern.max_raw_marks} (Scaled ${scaledMarks}/${activePattern.scale_to_marks})` : ''}.`
+      )
       setDrafts((prev) => {
         const next = { ...prev }
         delete next[scriptId]
@@ -264,6 +343,14 @@ export function EvaluationDeskTab({
       })
       queryClient.invalidateQueries({ queryKey: ['blind_eval_scripts', institutionId, activeBundle?.id] })
       queryClient.invalidateQueries({ queryKey: ['blind_eval_bundles', institutionId, cycle?.id] })
+
+      if (advanceAfter && viewMode === 'FOCUS') {
+        const curIdx = gradableScripts.findIndex((x) => x.id === scriptId)
+        if (curIdx >= 0 && curIdx + 1 < gradableScripts.length) {
+          setActiveScriptId(gradableScripts[curIdx + 1].id)
+          focusFirstMarkInput()
+        }
+      }
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Save failed'),
   })
@@ -400,6 +487,175 @@ export function EvaluationDeskTab({
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to save custom pattern'),
   })
 
+  const selectScriptByIndex = useCallback(
+    (nextIdx: number) => {
+      if (nextIdx < 0 || nextIdx >= gradableScripts.length) return
+      setActiveScriptId(gradableScripts[nextIdx].id)
+      if (viewMode === 'FOCUS') focusFirstMarkInput()
+    },
+    [gradableScripts, viewMode, focusFirstMarkInput]
+  )
+
+  const handleSaveAndAdvance = useCallback(() => {
+    if (!activeScript || isBundleLocked || saveScriptMutation.isPending) return
+    const d = getDraft(activeScript)
+    if (d.dirty) {
+      saveScriptMutation.mutate({ script: activeScript, advanceAfter: true })
+    } else if (activeScriptIndex + 1 < gradableScripts.length) {
+      selectScriptByIndex(activeScriptIndex + 1)
+    }
+  }, [
+    activeScript,
+    isBundleLocked,
+    saveScriptMutation,
+    getDraft,
+    activeScriptIndex,
+    gradableScripts.length,
+    selectScriptByIndex,
+  ])
+
+  // Global keyboard shortcuts for zero-mouse lab workflow
+  useEffect(() => {
+    if (!activeBundle || showCustomModal) return
+    const onGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
+      // Alt+F -> Toggle Fullscreen / Lab Zen Mode
+      if (e.altKey && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault()
+        setIsFullscreen((v) => !v)
+        return
+      }
+      // Escape -> Exit Fullscreen
+      if (e.key === 'Escape' && isFullscreen) {
+        e.preventDefault()
+        setIsFullscreen(false)
+        return
+      }
+      // Ctrl+Enter / Cmd+Enter / Ctrl+S / Cmd+S -> Save & Next (Focus) or Save All (Grid)
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
+        e.preventDefault()
+        if (isBundleLocked) return
+        if (viewMode === 'FOCUS') {
+          handleSaveAndAdvance()
+        } else {
+          const hasDirty = Object.values(drafts).some((d) => d.dirty)
+          if (hasDirty && !saveAllDirtyMutation.isPending) saveAllDirtyMutation.mutate()
+        }
+        return
+      }
+      // Alt+ArrowDown / Alt+ArrowUp -> Switch Script in Focus Mode
+      if (viewMode === 'FOCUS' && e.altKey && e.key === 'ArrowDown') {
+        e.preventDefault()
+        selectScriptByIndex(activeScriptIndex + 1)
+        return
+      }
+      if (viewMode === 'FOCUS' && e.altKey && e.key === 'ArrowUp') {
+        e.preventDefault()
+        selectScriptByIndex(activeScriptIndex - 1)
+      }
+    }
+    window.addEventListener('keydown', onGlobalKeyDown)
+    return () => window.removeEventListener('keydown', onGlobalKeyDown)
+  }, [
+    activeBundle,
+    showCustomModal,
+    isFullscreen,
+    isBundleLocked,
+    viewMode,
+    drafts,
+    activeScriptIndex,
+    handleSaveAndAdvance,
+    selectScriptByIndex,
+    saveAllDirtyMutation,
+  ])
+
+  const handleFocusInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Prevent ArrowUp / ArrowDown from silently incrementing or decrementing marks
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
+      e.preventDefault()
+      return
+    }
+
+    const root = focusWorkspaceRef.current
+    if (!root) return
+
+    // PageDown / Alt+ArrowRight -> Jump to next Module (or Question group)
+    if (e.key === 'PageDown' || (e.altKey && e.key === 'ArrowRight')) {
+      e.preventDefault()
+      const curGroup = Number(e.currentTarget.dataset.evalGroup ?? -1)
+      const allInputs = Array.from(
+        root.querySelectorAll<HTMLInputElement>('input[data-eval-input="true"]:not(:disabled)')
+      )
+      const nextTarget = allInputs.find((inp) => Number(inp.dataset.evalGroup ?? -1) > curGroup)
+      if (nextTarget) {
+        nextTarget.focus()
+        nextTarget.select()
+      }
+      return
+    }
+
+    // PageUp / Alt+ArrowLeft -> Jump to previous Module (or Question group)
+    if (e.key === 'PageUp' || (e.altKey && e.key === 'ArrowLeft')) {
+      e.preventDefault()
+      const curGroup = Number(e.currentTarget.dataset.evalGroup ?? -1)
+      const allInputs = Array.from(
+        root.querySelectorAll<HTMLInputElement>('input[data-eval-input="true"]:not(:disabled)')
+      )
+      const prevGroups = allInputs.filter((inp) => Number(inp.dataset.evalGroup ?? -1) < curGroup)
+      if (prevGroups.length > 0) {
+        const targetGroup = Number(prevGroups[prevGroups.length - 1].dataset.evalGroup ?? -1)
+        const firstInGroup = prevGroups.find((inp) => Number(inp.dataset.evalGroup ?? -1) === targetGroup)
+        if (firstInGroup) {
+          firstInGroup.focus()
+          firstInGroup.select()
+        }
+      }
+      return
+    }
+
+    // Enter / Shift+Enter -> Move smoothly across mark cells (last cell triggers Save & Next)
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault()
+      const allInputs = Array.from(
+        root.querySelectorAll<HTMLInputElement>('input[data-eval-input="true"]:not(:disabled)')
+      )
+      const curIdx = allInputs.indexOf(e.currentTarget)
+      if (curIdx === -1) return
+      if (e.shiftKey) {
+        if (curIdx > 0) {
+          allInputs[curIdx - 1].focus()
+          allInputs[curIdx - 1].select()
+        }
+      } else if (curIdx + 1 < allInputs.length) {
+        allInputs[curIdx + 1].focus()
+        allInputs[curIdx + 1].select()
+      } else {
+        handleSaveAndAdvance()
+      }
+    }
+  }
+
+  const handleGridInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
+      e.preventDefault()
+      return
+    }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault()
+      const root = gridTableRef.current
+      if (!root) return
+      const allInputs = Array.from(
+        root.querySelectorAll<HTMLInputElement>('input[data-grid-input="true"]:not(:disabled)')
+      )
+      const curIdx = allInputs.indexOf(e.currentTarget)
+      if (curIdx === -1) return
+      const nextIdx = e.shiftKey ? curIdx - 1 : curIdx + 1
+      if (nextIdx >= 0 && nextIdx < allInputs.length) {
+        allInputs[nextIdx].focus()
+        allInputs[nextIdx].select()
+      }
+    }
+  }
+
   const handleImportXlsx = async (file: File) => {
     if (!activeBundle || isBundleLocked) return
     setErrorMsg(null)
@@ -457,9 +713,8 @@ export function EvaluationDeskTab({
     const sigs = await signPrivateAssets([branding.coe_signature_path])
     const coeSigUrl = branding.coe_signature_path ? sigs.get(branding.coe_signature_path) : null
     const evalName = evaluatorNameInput.trim() || activeBundle.evaluator_name || '________________________'
-    const gradable = scripts.filter((s) => !s.is_absent && !s.is_malpractice)
 
-    const rowsHtml = gradable
+    const rowsHtml = gradableScripts
       .map((s, idx) => {
         const d = getDraft(s)
         const c = computeScriptEvaluation(activePattern, d.questionMarks, d.directRaw, d.moderation)
@@ -506,10 +761,23 @@ export function EvaluationDeskTab({
   }
 
   const dirtyCount = Object.values(drafts).filter((d) => d.dirty).length
-  const mpcScripts = scripts.filter((s) => s.is_malpractice)
-  const gradableScripts = scripts.filter((s) => !s.is_malpractice && !s.is_absent)
   const isDirectOmr = activePattern.rule_type === 'DIRECT_OMR' || activePattern.total_questions === 0
   const subparts = activePattern.subparts.length > 0 ? activePattern.subparts : ['total']
+
+  const completedCount = useMemo(
+    () =>
+      gradableScripts.filter((s) => s.final_see_marks !== null || s.see_marks_raw !== null).length,
+    [gradableScripts]
+  )
+
+  const orPairs = useMemo<Array<[number, number]>>(() => {
+    if (activePattern.rule_type !== 'PAIRED_OR') return []
+    if (activePattern.or_pairs.length > 0) return activePattern.or_pairs
+    return Array.from({ length: Math.floor(activePattern.total_questions / 2) }, (_, idx) => [
+      idx * 2 + 1,
+      idx * 2 + 2,
+    ])
+  }, [activePattern])
 
   if (!cycle) {
     return (
@@ -519,8 +787,25 @@ export function EvaluationDeskTab({
     )
   }
 
+  const activeDraft = activeScript ? getDraft(activeScript) : null
+  const activeComputed =
+    activeScript && activeDraft
+      ? computeScriptEvaluation(
+          activePattern,
+          activeDraft.questionMarks,
+          activeDraft.directRaw,
+          activeDraft.moderation
+        )
+      : null
+
   return (
-    <div className="space-y-4">
+    <div
+      className={cn(
+        'space-y-4',
+        isFullscreen && 'fixed inset-0 z-40 bg-slate-50 overflow-y-auto p-4 md:p-6'
+      )}
+    >
+      {/* Top Header + Mode Switcher + Fullscreen Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
@@ -533,29 +818,79 @@ export function EvaluationDeskTab({
           </p>
         </div>
 
-        {dirtyCount > 0 && !isBundleLocked && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('FOCUS')
+                focusFirstMarkInput()
+              }}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-semibold transition',
+                viewMode === 'FOCUS' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Focus Card
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('GRID')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-semibold transition',
+                viewMode === 'GRID' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Full Grid
+            </button>
+          </div>
+
           <button
             type="button"
-            disabled={saveAllDirtyMutation.isPending}
-            onClick={() => saveAllDirtyMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+            onClick={() => setIsFullscreen((v) => !v)}
+            title="Toggle Lab Fullscreen Mode (Alt+F)"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
-            <Save className="h-3.5 w-3.5" />
-            {saveAllDirtyMutation.isPending ? 'Saving...' : `Save All Changes (${dirtyCount})`}
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
           </button>
-        )}
+
+          {dirtyCount > 0 && !isBundleLocked && (
+            <button
+              type="button"
+              disabled={saveAllDirtyMutation.isPending}
+              onClick={() => saveAllDirtyMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saveAllDirtyMutation.isPending ? 'Saving...' : `Save All (${dirtyCount})`}
+            </button>
+          )}
+        </div>
       </div>
 
       {notice && (
-        <div className="flex items-center gap-2 rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          {notice}
+        <div className="flex items-center justify-between gap-2 rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            {notice}
+          </span>
+          <button type="button" onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
       {errorMsg && (
-        <div className="flex items-center gap-2 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-          {errorMsg}
+        <div className="flex items-center justify-between gap-2 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+            {errorMsg}
+          </span>
+          <button type="button" onClick={() => setErrorMsg(null)} className="text-red-500 hover:text-red-700">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -563,13 +898,13 @@ export function EvaluationDeskTab({
         <div className="py-10 text-center text-xs text-slate-500">Loading blind evaluation bundles...</div>
       ) : bundles.length === 0 ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-800">
-          No bundles available for <strong>{cycle.code}</strong> yet. Lock Form A in <strong>A/B Forms &amp; QPDS</strong>{' '}
-          and generate bundles in <strong>Bundles &amp; Decoding</strong> first.
+          No bundles available for <strong>{cycle.code}</strong> yet. Lock Form A in{' '}
+          <strong>A/B Forms &amp; QPDS</strong> and generate bundles in <strong>Bundles &amp; Decoding</strong> first.
         </div>
       ) : activeBundle ? (
         <>
           {/* Controls Bar: Bundle, QP Pattern Dropdown, Evaluator Name, Excel & Print */}
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+          <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
               <div className="md:col-span-4">
                 <label className="block font-semibold text-slate-700 mb-1">Active Bundle (Blind)</label>
@@ -580,6 +915,7 @@ export function EvaluationDeskTab({
                     setSelectedBundleId(e.target.value)
                     setEvaluatorNameInput(next?.evaluator_name ?? '')
                     setDrafts({})
+                    setActiveScriptId('')
                   }}
                   className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 font-mono font-medium"
                 >
@@ -631,7 +967,7 @@ export function EvaluationDeskTab({
                     type="text"
                     disabled={isBundleLocked}
                     placeholder="Evaluator Name"
-                    value={evaluatorNameInput || activeBundle.evaluator_name || ''}
+                    value={evaluatorNameInput}
                     onChange={(e) => setEvaluatorNameInput(e.target.value)}
                     className="flex-1 rounded-md border border-slate-300 px-2 py-1.5 disabled:bg-slate-100"
                   />
@@ -640,7 +976,7 @@ export function EvaluationDeskTab({
                     disabled={isBundleLocked}
                     onClick={() =>
                       updateBundlePatternMutation.mutate({
-                        evaluatorName: evaluatorNameInput.trim() || activeBundle.evaluator_name || '',
+                        evaluatorName: evaluatorNameInput.trim(),
                       })
                     }
                     className="rounded-md bg-slate-900 px-2.5 py-1.5 font-medium text-white hover:bg-slate-800 disabled:opacity-40"
@@ -666,6 +1002,14 @@ export function EvaluationDeskTab({
                     {mpcScripts.length} MPC Script(s) Isolated
                   </span>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowShortcuts((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  <Keyboard className="h-3 w-3 text-indigo-600" />
+                  {showShortcuts ? 'Hide Shortcuts' : 'Shortcuts'}
+                </button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -686,7 +1030,7 @@ export function EvaluationDeskTab({
                   className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-900 hover:bg-emerald-100"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Export .xlsx (Marks Entry + Print)
+                  Export .xlsx
                 </button>
 
                 <input
@@ -716,186 +1060,666 @@ export function EvaluationDeskTab({
                   className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  Print Statement (Figures &amp; Words)
+                  Print Statement
                 </button>
               </div>
             </div>
+
+            {showShortcuts && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600">
+                <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                  <Keyboard className="h-3.5 w-3.5 text-indigo-600" /> Keyboard Flow:
+                </span>
+                <span>
+                  <kbd className="rounded bg-white border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">Enter</kbd>{' '}
+                  Next Box (<kbd className="rounded bg-white border border-slate-300 px-1 py-0.5 font-mono text-[10px]">Shift+Enter</kbd> Prev)
+                </span>
+                {viewMode === 'FOCUS' && !isDirectOmr && (
+                  <span>
+                    <kbd className="rounded bg-white border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">PgDn</kbd> /{' '}
+                    <kbd className="rounded bg-white border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">Alt+→</kbd> Skip to Next Module
+                  </span>
+                )}
+                <span>
+                  <kbd className="rounded bg-white border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">Ctrl+Enter</kbd> Save &amp; Next Script
+                </span>
+                {viewMode === 'FOCUS' && (
+                  <span>
+                    <kbd className="rounded bg-white border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">Alt+↑/↓</kbd> Prev / Next Script
+                  </span>
+                )}
+                <span>
+                  <kbd className="rounded bg-white border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">Alt+F</kbd> Fullscreen
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* Blind Question-Wise Marks Grid */}
-          <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[11px] border-collapse">
-                <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
-                  <tr>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 text-center w-10">
-                      Sl.
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2.5 py-2 border-r border-slate-200 min-w-[140px]">
-                      Coding / Dummy ID
-                    </th>
-                    {!isDirectOmr &&
-                      Array.from({ length: activePattern.total_questions }, (_, idx) => {
-                        const qNum = idx + 1
-                        const isMand = activePattern.mandatory_questions.includes(qNum)
-                        const qMax = getQuestionMax(activePattern, qNum)
-                        return (
-                          <th
-                            key={qNum}
-                            colSpan={subparts.length + 1}
-                            className={cn(
-                              'px-1.5 py-1 border-r border-slate-200 text-center font-bold',
-                              isMand ? 'bg-amber-50 text-amber-900' : idx % 2 === 0 ? 'bg-slate-50' : 'bg-indigo-50/40'
-                            )}
-                          >
-                            Q.{qNum} {isMand ? '(MAND)' : ''} <span className="font-normal text-[10px]">/{qMax}</span>
-                          </th>
-                        )
-                      })}
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 text-center min-w-[74px]">
-                      Total SEE ({activePattern.max_raw_marks})
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 text-center min-w-[74px]">
-                      Moderation
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 text-center min-w-[54px]">
-                      Diff
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 text-center min-w-[74px]">
-                      Final ({activePattern.max_raw_marks})
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 text-center min-w-[66px]">
-                      Scaled ({activePattern.scale_to_marks})
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 border-r border-slate-200 min-w-[110px]">
-                      In Words
-                    </th>
-                    <th rowSpan={isDirectOmr ? 1 : 2} className="px-2 py-2 text-center w-16">
-                      Save
-                    </th>
-                  </tr>
-                  {!isDirectOmr && (
-                    <tr className="bg-slate-50/70 border-t border-slate-200">
-                      {Array.from({ length: activePattern.total_questions }, (_, idx) => {
-                        const qNum = idx + 1
-                        return (
-                          <FragmentSubHeaders key={qNum} subparts={subparts} />
-                        )
-                      })}
-                    </tr>
-                  )}
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {loadingScripts ? (
-                    <tr>
-                      <td colSpan={40} className="px-4 py-8 text-center text-slate-500">
-                        Loading blind scripts...
-                      </td>
-                    </tr>
-                  ) : (
-                    gradableScripts.map((s, idx) => {
+          {/* ================================================================
+              VIEW MODE 1: FOCUS CARD (ZERO HORIZONTAL SCROLL · KEYBOARD-FIRST)
+              ================================================================ */}
+          {viewMode === 'FOCUS' ? (
+            loadingScripts ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+                Loading blind scripts...
+              </div>
+            ) : !activeScript || !activeDraft || !activeComputed ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+                No gradable scripts found in this bundle.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* LEFT PANE: SCRIPT QUEUE & PROGRESS */}
+                <div className="lg:col-span-3 rounded-lg border border-slate-200 bg-white overflow-hidden">
+                  <div className="p-3 bg-slate-50 border-b border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-800">Script Queue</span>
+                      <span className="font-mono font-bold text-indigo-700">
+                        {completedCount} / {gradableScripts.length}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all"
+                        style={{
+                          width: `${gradableScripts.length > 0 ? Math.round((completedCount / gradableScripts.length) * 100) : 0}%`,
+                        }}
+                      />
+                    </div>
+                    {completedCount < gradableScripts.length && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextPending = gradableScripts.findIndex(
+                            (s) => s.final_see_marks === null && s.see_marks_raw === null && !drafts[s.id]?.dirty
+                          )
+                          if (nextPending >= 0) selectScriptByIndex(nextPending)
+                        }}
+                        className="w-full rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                      >
+                        Jump to First Pending Script
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-[600px] overflow-y-auto divide-y divide-slate-100">
+                    {gradableScripts.map((s, idx) => {
                       const d = getDraft(s)
-                      const computed = computeScriptEvaluation(
-                        activePattern,
-                        d.questionMarks,
-                        d.directRaw,
-                        d.moderation
-                      )
+                      const c = computeScriptEvaluation(activePattern, d.questionMarks, d.directRaw, d.moderation)
+                      const isActive = s.id === activeScript.id
+                      const hasSaved = s.final_see_marks !== null || s.see_marks_raw !== null
+                      const hasErr = c.exceededQuestions.length > 0
                       return (
-                        <tr key={s.id} className={cn('hover:bg-slate-50', d.dirty && 'bg-amber-50/30')}>
-                          <td className="px-2 py-1.5 border-r border-slate-100 text-center text-slate-500">
-                            {idx + 1}
-                          </td>
-                          <td className="px-2.5 py-1.5 border-r border-slate-100 font-mono font-bold text-slate-900">
-                            {s.dummy_code}
-                          </td>
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => selectScriptByIndex(idx)}
+                          className={cn(
+                            'w-full px-3 py-2.5 text-left transition flex items-center justify-between gap-2',
+                            isActive
+                              ? 'bg-indigo-50 border-l-4 border-l-indigo-600'
+                              : 'hover:bg-slate-50 border-l-4 border-l-transparent'
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-mono font-bold text-slate-900 truncate">
+                              <span className="text-slate-400 mr-1.5">#{idx + 1}</span>
+                              {s.dummy_code}
+                            </p>
+                            <p className="text-[10px] text-slate-500 mt-0.5">
+                              {hasErr
+                                ? `Exceeds Q${c.exceededQuestions.join(', Q')}`
+                                : d.dirty
+                                  ? 'Unsaved edits'
+                                  : hasSaved
+                                    ? 'Saved'
+                                    : 'Pending'}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            {c.finalSeeMarks !== null ? (
+                              <span
+                                className={cn(
+                                  'inline-block rounded-md px-2 py-0.5 font-mono text-[11px] font-bold',
+                                  hasErr
+                                    ? 'bg-red-100 text-red-700'
+                                    : d.dirty
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                )}
+                              >
+                                {c.finalSeeMarks} → {c.scaledMarks}
+                              </span>
+                            ) : (
+                              <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                                —
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
 
-                          {!isDirectOmr &&
-                            Array.from({ length: activePattern.total_questions }, (_, qIdx) => {
-                              const qNum = qIdx + 1
-                              const qTot = computed.questionTotals[qNum] ?? 0
-                              const isCounted = computed.countedQuestions.has(qNum)
-                              const isExceeded = computed.exceededQuestions.includes(qNum)
-                              return (
-                                <QuestionCells
-                                  key={qNum}
-                                  qNum={qNum}
+                {/* RIGHT PANE: ACTIVE SCRIPT FOCUS CARD */}
+                <div
+                  ref={focusWorkspaceRef}
+                  className="lg:col-span-9 rounded-lg border border-slate-200 bg-white overflow-hidden shadow-xs"
+                >
+                  {/* Active Script Card Header */}
+                  <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-bold">
+                        Script {activeScriptIndex + 1} / {gradableScripts.length}
+                      </span>
+                      <div>
+                        <p className="font-mono text-base font-extrabold tracking-wide text-amber-300">
+                          {activeScript.dummy_code}
+                        </p>
+                        <p className="text-[11px] text-slate-300">{activePattern.name}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {!isBundleLocked && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Clear entered marks for ${activeScript.dummy_code}?`)) {
+                              clearScriptDraft(activeScript)
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={activeScriptIndex <= 0}
+                        onClick={() => selectScriptByIndex(activeScriptIndex - 1)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-35"
+                      >
+                        <ChevronLeft className="h-4 w-4" /> Prev
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activeScriptIndex >= gradableScripts.length - 1}
+                        onClick={() => selectScriptByIndex(activeScriptIndex + 1)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-35"
+                      >
+                        Next <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Question Entry Body */}
+                  <div className="p-4 space-y-3">
+                    {isDirectOmr ? (
+                      <div className="max-w-md mx-auto py-8 space-y-4 text-center">
+                        <label className="block text-sm font-bold text-slate-800">
+                          Enter Direct SEE / OMR Marks (0 – {activePattern.max_raw_marks})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={activePattern.max_raw_marks}
+                          step="0.5"
+                          disabled={isBundleLocked}
+                          data-eval-input="true"
+                          data-eval-group={0}
+                          value={activeDraft.directRaw ?? ''}
+                          placeholder={`0 – ${activePattern.max_raw_marks}`}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onKeyDown={handleFocusInputKeyDown}
+                          onChange={(e) => updateDirectOrMod(activeScript, 'directRaw', e.target.value)}
+                          className={cn(
+                            'w-48 h-14 mx-auto rounded-lg border-2 border-indigo-300 bg-white px-4 text-center font-mono text-2xl font-extrabold text-slate-900 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100',
+                            NO_SPINNER_CLS
+                          )}
+                        />
+                        <p className="text-xs text-slate-500">
+                          Press <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono">Enter</kbd>{' '}
+                          to move to Moderation, or <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono">Ctrl+Enter</kbd> to Save &amp; Next.
+                        </p>
+                      </div>
+                    ) : activePattern.rule_type === 'PAIRED_OR' ? (
+                      <div className="space-y-2.5">
+                        {orPairs.map(([qA, qB], modIdx) => (
+                          <div
+                            key={`${qA}-${qB}`}
+                            className="rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+                          >
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-xs font-extrabold uppercase tracking-wide text-indigo-900">
+                                Module {modIdx + 1} · Q.{qA} OR Q.{qB}
+                              </span>
+                              <span className="text-[11px] font-mono font-semibold text-slate-500">
+                                Best of pair counts: <strong className="text-emerald-700">{Math.max(activeComputed.questionTotals[qA] ?? 0, activeComputed.questionTotals[qB] ?? 0)}</strong> / {Math.max(getQuestionMax(activePattern, qA), getQuestionMax(activePattern, qB))}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-11 gap-2.5 items-center">
+                              <div className="md:col-span-5">
+                                <FocusQuestionBox
+                                  qNum={qA}
+                                  groupIdx={modIdx}
                                   subparts={subparts}
-                                  qValues={d.questionMarks[String(qNum)] ?? {}}
-                                  qTotal={qTot}
-                                  isCounted={isCounted}
-                                  isExceeded={isExceeded}
+                                  qMax={getQuestionMax(activePattern, qA)}
+                                  qValues={activeDraft.questionMarks[String(qA)] ?? {}}
+                                  qTotal={activeComputed.questionTotals[qA] ?? 0}
+                                  isCounted={activeComputed.countedQuestions.has(qA)}
+                                  isExceeded={activeComputed.exceededQuestions.includes(qA)}
+                                  isMandatory={false}
                                   disabled={isBundleLocked}
-                                  onChange={(sp, val) => updateSubpart(s, qNum, sp, val)}
+                                  onKeyDown={handleFocusInputKeyDown}
+                                  onChange={(sp, val) => updateSubpart(activeScript, qA, sp, val)}
                                 />
-                              )
-                            })}
+                              </div>
 
-                          <td className="px-1.5 py-1.5 border-r border-slate-100 text-center font-mono font-bold">
-                            {isDirectOmr ? (
+                              <div className="md:col-span-1 flex items-center justify-center">
+                                <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">
+                                  OR
+                                </span>
+                              </div>
+
+                              <div className="md:col-span-5">
+                                <FocusQuestionBox
+                                  qNum={qB}
+                                  groupIdx={modIdx}
+                                  subparts={subparts}
+                                  qMax={getQuestionMax(activePattern, qB)}
+                                  qValues={activeDraft.questionMarks[String(qB)] ?? {}}
+                                  qTotal={activeComputed.questionTotals[qB] ?? 0}
+                                  isCounted={activeComputed.countedQuestions.has(qB)}
+                                  isExceeded={activeComputed.exceededQuestions.includes(qB)}
+                                  isMandatory={false}
+                                  disabled={isBundleLocked}
+                                  onKeyDown={handleFocusInputKeyDown}
+                                  onChange={(sp, val) => updateSubpart(activeScript, qB, sp, val)}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      /* BEST_N_PLUS_MANDATORY or SUM_ALL */
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {Array.from({ length: activePattern.total_questions }, (_, idx) => {
+                          const qNum = idx + 1
+                          const isMand = activePattern.mandatory_questions.includes(qNum)
+                          return (
+                            <FocusQuestionBox
+                              key={qNum}
+                              qNum={qNum}
+                              groupIdx={idx}
+                              subparts={subparts}
+                              qMax={getQuestionMax(activePattern, qNum)}
+                              qValues={activeDraft.questionMarks[String(qNum)] ?? {}}
+                              qTotal={activeComputed.questionTotals[qNum] ?? 0}
+                              isCounted={activeComputed.countedQuestions.has(qNum)}
+                              isExceeded={activeComputed.exceededQuestions.includes(qNum)}
+                              isMandatory={isMand}
+                              disabled={isBundleLocked}
+                              onKeyDown={handleFocusInputKeyDown}
+                              onChange={(sp, val) => updateSubpart(activeScript, qNum, sp, val)}
+                            />
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Pinned Bottom Summary, Moderation & Save Bar */}
+                  <div className="sticky bottom-0 px-4 py-3 bg-slate-100 border-t-2 border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <div className="rounded-md bg-white border border-slate-200 px-3 py-1.5">
+                        <p className="text-[10px] font-semibold uppercase text-slate-500">
+                          Total SEE (/{activePattern.max_raw_marks})
+                        </p>
+                        <p className="font-mono text-base font-extrabold text-slate-900">
+                          {activeComputed.totalSeeMarks ?? '—'}
+                        </p>
+                      </div>
+
+                      <div className="rounded-md bg-white border border-slate-200 px-2.5 py-1">
+                        <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                          Moderation
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={activePattern.max_raw_marks}
+                          step="0.5"
+                          disabled={isBundleLocked}
+                          data-eval-input="true"
+                          data-eval-group={99}
+                          value={activeDraft.moderation ?? ''}
+                          placeholder="—"
+                          onFocus={(e) => e.currentTarget.select()}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onKeyDown={handleFocusInputKeyDown}
+                          onChange={(e) => updateDirectOrMod(activeScript, 'moderation', e.target.value)}
+                          className={cn(
+                            'w-20 rounded border border-slate-300 px-2 py-0.5 text-center font-mono text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100',
+                            NO_SPINNER_CLS
+                          )}
+                        />
+                      </div>
+
+                      {activeComputed.marksDifference !== null && (
+                        <div className="rounded-md bg-white border border-slate-200 px-2.5 py-1.5">
+                          <p className="text-[10px] font-semibold uppercase text-slate-500">Diff</p>
+                          <p className="font-mono text-sm font-bold text-slate-700">
+                            {activeComputed.marksDifference}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="rounded-md bg-indigo-50 border border-indigo-200 px-3 py-1.5">
+                        <p className="text-[10px] font-semibold uppercase text-indigo-700">
+                          Final (/{activePattern.max_raw_marks})
+                        </p>
+                        <p className="font-mono text-base font-extrabold text-indigo-900">
+                          {activeComputed.finalSeeMarks ?? '—'}
+                        </p>
+                      </div>
+
+                      <div className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-1.5">
+                        <p className="text-[10px] font-semibold uppercase text-emerald-700">
+                          Scaled (/{activePattern.scale_to_marks})
+                        </p>
+                        <p className="font-mono text-base font-extrabold text-emerald-800">
+                          {activeComputed.scaledMarks ?? '—'}
+                        </p>
+                      </div>
+
+                      {activeComputed.finalSeeMarks !== null && (
+                        <div className="hidden xl:block">
+                          <p className="text-[10px] font-semibold uppercase text-slate-500">In Words</p>
+                          <p className="text-xs font-bold text-slate-800">
+                            {marksToDigitWords(activeComputed.finalSeeMarks)}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          isBundleLocked ||
+                          !activeDraft.dirty ||
+                          activeComputed.exceededQuestions.length > 0 ||
+                          saveScriptMutation.isPending
+                        }
+                        onClick={() => saveScriptMutation.mutate({ script: activeScript, advanceAfter: false })}
+                        className="rounded-md border border-indigo-300 bg-white px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-50 disabled:opacity-35"
+                      >
+                        Save Only
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          isBundleLocked ||
+                          activeComputed.exceededQuestions.length > 0 ||
+                          saveScriptMutation.isPending ||
+                          (!activeDraft.dirty && activeScriptIndex >= gradableScripts.length - 1)
+                        }
+                        onClick={handleSaveAndAdvance}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-35"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {saveScriptMutation.isPending
+                          ? 'Saving...'
+                          : activeScriptIndex + 1 < gradableScripts.length
+                            ? activeDraft.dirty
+                              ? 'Save & Next Script (Ctrl+Enter)'
+                              : 'Next Script →'
+                            : 'Save Final Script (Ctrl+Enter)'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
+          ) : (
+            /* ================================================================
+               VIEW MODE 2: FULL GRID WITH STICKY LEFT & RIGHT COLUMNS
+               ================================================================ */
+            <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <div className="overflow-x-auto">
+                <table ref={gridTableRef} className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
+                    <tr>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="sticky left-0 z-20 bg-slate-100 px-2 py-2 border-r border-slate-200 text-center w-10"
+                      >
+                        Sl.
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="sticky left-10 z-20 bg-slate-100 px-2.5 py-2 border-r border-slate-300 min-w-[165px]"
+                      >
+                        Coding / Dummy ID
+                      </th>
+                      {!isDirectOmr &&
+                        Array.from({ length: activePattern.total_questions }, (_, idx) => {
+                          const qNum = idx + 1
+                          const isMand = activePattern.mandatory_questions.includes(qNum)
+                          const qMax = getQuestionMax(activePattern, qNum)
+                          return (
+                            <th
+                              key={qNum}
+                              colSpan={subparts.length + 1}
+                              className={cn(
+                                'px-1.5 py-1.5 border-r border-slate-200 text-center font-bold whitespace-nowrap',
+                                isMand
+                                  ? 'bg-amber-50 text-amber-900'
+                                  : Math.floor(idx / 2) % 2 === 0
+                                    ? 'bg-slate-50'
+                                    : 'bg-indigo-50/40'
+                              )}
+                            >
+                              Q.{qNum} {isMand ? '(MAND)' : ''}{' '}
+                              <span className="font-normal text-[10px]">/{qMax}</span>
+                            </th>
+                          )
+                        })}
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="px-2 py-2 border-r border-slate-200 text-center min-w-[76px]"
+                      >
+                        SEE ({activePattern.max_raw_marks})
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="px-2 py-2 border-r border-slate-200 text-center min-w-[74px]"
+                      >
+                        Mod.
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="px-2 py-2 border-r border-slate-200 text-center min-w-[54px]"
+                      >
+                        Diff
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="px-2 py-2 border-r border-slate-200 min-w-[110px]"
+                      >
+                        In Words
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="sticky right-[136px] z-20 bg-indigo-50 px-2 py-2 border-l border-r border-slate-300 text-center w-[72px]"
+                      >
+                        Final
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="sticky right-[64px] z-20 bg-emerald-50 px-2 py-2 border-r border-slate-200 text-center w-[72px]"
+                      >
+                        Scaled
+                      </th>
+                      <th
+                        rowSpan={isDirectOmr ? 1 : 2}
+                        className="sticky right-0 z-20 bg-slate-100 px-2 py-2 text-center w-[64px]"
+                      >
+                        Save
+                      </th>
+                    </tr>
+                    {!isDirectOmr && (
+                      <tr className="bg-slate-50/70 border-t border-slate-200">
+                        {Array.from({ length: activePattern.total_questions }, (_, idx) => (
+                          <FragmentSubHeaders key={idx + 1} subparts={subparts} />
+                        ))}
+                      </tr>
+                    )}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loadingScripts ? (
+                      <tr>
+                        <td colSpan={50} className="px-4 py-8 text-center text-slate-500">
+                          Loading blind scripts...
+                        </td>
+                      </tr>
+                    ) : (
+                      gradableScripts.map((s, idx) => {
+                        const d = getDraft(s)
+                        const computed = computeScriptEvaluation(
+                          activePattern,
+                          d.questionMarks,
+                          d.directRaw,
+                          d.moderation
+                        )
+                        const rowBg = d.dirty ? 'bg-amber-50/40' : 'bg-white'
+                        return (
+                          <tr key={s.id} className={cn('hover:bg-slate-50', rowBg)}>
+                            <td className={cn('sticky left-0 z-10 px-2 py-1.5 border-r border-slate-200 text-center text-slate-500', rowBg)}>
+                              {idx + 1}
+                            </td>
+                            <td className={cn('sticky left-10 z-10 px-2.5 py-1.5 border-r border-slate-300 font-mono font-bold text-slate-900 whitespace-nowrap', rowBg)}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveScriptId(s.id)
+                                  setViewMode('FOCUS')
+                                  focusFirstMarkInput()
+                                }}
+                                title="Open in Focus Card"
+                                className="hover:text-indigo-700 hover:underline text-left"
+                              >
+                                {s.dummy_code}
+                              </button>
+                            </td>
+
+                            {!isDirectOmr &&
+                              Array.from({ length: activePattern.total_questions }, (_, qIdx) => {
+                                const qNum = qIdx + 1
+                                const qTot = computed.questionTotals[qNum] ?? 0
+                                const isCounted = computed.countedQuestions.has(qNum)
+                                const isExceeded = computed.exceededQuestions.includes(qNum)
+                                return (
+                                  <QuestionCells
+                                    key={qNum}
+                                    qNum={qNum}
+                                    subparts={subparts}
+                                    qValues={d.questionMarks[String(qNum)] ?? {}}
+                                    qTotal={qTot}
+                                    isCounted={isCounted}
+                                    isExceeded={isExceeded}
+                                    disabled={isBundleLocked}
+                                    onKeyDown={handleGridInputKeyDown}
+                                    onChange={(sp, val) => updateSubpart(s, qNum, sp, val)}
+                                  />
+                                )
+                              })}
+
+                            <td className="px-1.5 py-1.5 border-r border-slate-100 text-center font-mono font-bold">
+                              {isDirectOmr ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={activePattern.max_raw_marks}
+                                  step="0.5"
+                                  disabled={isBundleLocked}
+                                  data-grid-input="true"
+                                  value={d.directRaw ?? ''}
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  onWheel={(e) => e.currentTarget.blur()}
+                                  onKeyDown={handleGridInputKeyDown}
+                                  onChange={(e) => updateDirectOrMod(s, 'directRaw', e.target.value)}
+                                  className={cn(
+                                    'w-16 h-8 rounded border border-slate-300 px-1.5 text-center font-mono',
+                                    NO_SPINNER_CLS
+                                  )}
+                                />
+                              ) : (
+                                <span className="text-slate-900">{computed.totalSeeMarks ?? '—'}</span>
+                              )}
+                            </td>
+
+                            <td className="px-1.5 py-1.5 border-r border-slate-100 text-center">
                               <input
                                 type="number"
                                 min={0}
                                 max={activePattern.max_raw_marks}
                                 step="0.5"
                                 disabled={isBundleLocked}
-                                value={d.directRaw ?? ''}
-                                onChange={(e) => updateDirectOrMod(s, 'directRaw', e.target.value)}
-                                className="w-16 rounded border border-slate-300 px-1.5 py-1 text-center font-mono"
+                                data-grid-input="true"
+                                value={d.moderation ?? ''}
+                                placeholder="—"
+                                onFocus={(e) => e.currentTarget.select()}
+                                onWheel={(e) => e.currentTarget.blur()}
+                                onKeyDown={handleGridInputKeyDown}
+                                onChange={(e) => updateDirectOrMod(s, 'moderation', e.target.value)}
+                                className={cn(
+                                  'w-14 h-8 rounded border border-slate-300 px-1 text-center font-mono disabled:bg-slate-100',
+                                  NO_SPINNER_CLS
+                                )}
                               />
-                            ) : (
-                              <span className="text-slate-900">{computed.totalSeeMarks ?? '—'}</span>
-                            )}
-                          </td>
+                            </td>
 
-                          <td className="px-1.5 py-1.5 border-r border-slate-100 text-center">
-                            <input
-                              type="number"
-                              min={0}
-                              max={activePattern.max_raw_marks}
-                              step="0.5"
-                              disabled={isBundleLocked}
-                              value={d.moderation ?? ''}
-                              placeholder="—"
-                              onChange={(e) => updateDirectOrMod(s, 'moderation', e.target.value)}
-                              className="w-14 rounded border border-slate-300 px-1 py-1 text-center font-mono disabled:bg-slate-100"
-                            />
-                          </td>
+                            <td className="px-1.5 py-1.5 border-r border-slate-100 text-center font-mono text-slate-600">
+                              {computed.marksDifference !== null ? computed.marksDifference : '—'}
+                            </td>
 
-                          <td className="px-1.5 py-1.5 border-r border-slate-100 text-center font-mono text-slate-600">
-                            {computed.marksDifference !== null ? computed.marksDifference : '—'}
-                          </td>
+                            <td className="px-2 py-1.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
+                              {marksToDigitWords(computed.finalSeeMarks)}
+                            </td>
 
-                          <td className="px-2 py-1.5 border-r border-slate-100 text-center font-mono font-bold text-indigo-800">
-                            {computed.finalSeeMarks ?? '—'}
-                          </td>
+                            <td className="sticky right-[136px] z-10 bg-indigo-50/90 px-2 py-1.5 border-l border-r border-slate-300 text-center font-mono font-bold text-indigo-800">
+                              {computed.finalSeeMarks ?? '—'}
+                            </td>
 
-                          <td className="px-2 py-1.5 border-r border-slate-100 text-center font-mono font-semibold text-emerald-700">
-                            {computed.scaledMarks ?? '—'}
-                          </td>
+                            <td className="sticky right-[64px] z-10 bg-emerald-50/90 px-2 py-1.5 border-r border-slate-200 text-center font-mono font-bold text-emerald-700">
+                              {computed.scaledMarks ?? '—'}
+                            </td>
 
-                          <td className="px-2 py-1.5 border-r border-slate-100 text-slate-600">
-                            {marksToDigitWords(computed.finalSeeMarks)}
-                          </td>
-
-                          <td className="px-2 py-1.5 text-center">
-                            <button
-                              type="button"
-                              disabled={isBundleLocked || !d.dirty || saveScriptMutation.isPending}
-                              onClick={() => saveScriptMutation.mutate(s)}
-                              className="rounded bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-30"
-                            >
-                              Save
-                            </button>
-                          </td>
-                        </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
+                            <td className={cn('sticky right-0 z-10 px-2 py-1.5 text-center', rowBg)}>
+                              <button
+                                type="button"
+                                disabled={isBundleLocked || !d.dirty || saveScriptMutation.isPending}
+                                onClick={() => saveScriptMutation.mutate({ script: s, advanceAfter: false })}
+                                className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-30"
+                              >
+                                Save
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Isolated Malpractice (MPC) Queue */}
           {mpcScripts.length > 0 && (
@@ -925,7 +1749,11 @@ export function EvaluationDeskTab({
           <div className="bg-white rounded-xl border border-slate-200 shadow-lg w-full max-w-lg">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">Create Configurable QP Evaluation Pattern</h3>
-              <button type="button" onClick={() => setShowCustomModal(false)} className="text-slate-400 hover:text-slate-600">
+              <button
+                type="button"
+                onClick={() => setShowCustomModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -959,7 +1787,9 @@ export function EvaluationDeskTab({
                   className="w-full rounded border border-slate-300 px-2 py-1.5"
                 >
                   <option value="PAIRED_OR">Paired Modules (OR) — e.g. Max(Q1,Q2) + Max(Q3,Q4)...</option>
-                  <option value="BEST_N_PLUS_MANDATORY">Best N Questions + Mandatory Question(s) — e.g. Q1–Q7 Best 4 + Q8 Mandatory</option>
+                  <option value="BEST_N_PLUS_MANDATORY">
+                    Best N Questions + Mandatory Question(s) — e.g. Q1–Q7 Best 4 + Q8 Mandatory
+                  </option>
                   <option value="SUM_ALL">Sum All Questions</option>
                   <option value="DIRECT_OMR">Direct Score / OMR (No Question Grid)</option>
                 </select>
@@ -1072,15 +1902,123 @@ export function EvaluationDeskTab({
   )
 }
 
+function FocusQuestionBox({
+  qNum,
+  groupIdx,
+  subparts,
+  qMax,
+  qValues,
+  qTotal,
+  isCounted,
+  isExceeded,
+  isMandatory,
+  disabled,
+  onKeyDown,
+  onChange,
+}: {
+  qNum: number
+  groupIdx: number
+  subparts: string[]
+  qMax: number
+  qValues: Record<string, number | null>
+  qTotal: number
+  isCounted: boolean
+  isExceeded: boolean
+  isMandatory: boolean
+  disabled: boolean
+  onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void
+  onChange: (sp: string, val: string) => void
+}) {
+  const hasMarks = qTotal > 0
+  return (
+    <div
+      className={cn(
+        'rounded-lg border p-2.5 transition bg-white',
+        isExceeded
+          ? 'border-red-400 bg-red-50/40 ring-1 ring-red-300'
+          : isCounted
+            ? 'border-emerald-400 bg-emerald-50/25'
+            : isMandatory
+              ? 'border-amber-300 bg-amber-50/20'
+              : 'border-slate-200'
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-extrabold text-slate-900">Q.{qNum}</span>
+          {isMandatory && (
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-900">
+              MANDATORY
+            </span>
+          )}
+          {isExceeded ? (
+            <span className="rounded bg-red-100 px-1.5 py-0.5 text-[9px] font-extrabold text-red-700">
+              EXCEEDS /{qMax}
+            </span>
+          ) : isCounted ? (
+            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800">
+              COUNTED
+            </span>
+          ) : hasMarks ? (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">
+              DROPPED
+            </span>
+          ) : null}
+        </div>
+        <span
+          className={cn(
+            'font-mono text-xs font-extrabold',
+            isExceeded ? 'text-red-700' : isCounted ? 'text-emerald-700' : 'text-slate-500'
+          )}
+        >
+          {qTotal} / {qMax}
+        </span>
+      </div>
+
+      <div
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `repeat(${subparts.length}, minmax(0, 1fr))` }}
+      >
+        {subparts.map((sp) => (
+          <label key={`${qNum}-${sp}`} className="block">
+            <span className="block text-[10px] font-bold uppercase text-slate-500 text-center mb-0.5">
+              {sp}
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={qMax}
+              step="0.5"
+              disabled={disabled}
+              data-eval-input="true"
+              data-eval-group={groupIdx}
+              value={qValues[sp] ?? ''}
+              placeholder="—"
+              onFocus={(e) => e.currentTarget.select()}
+              onWheel={(e) => e.currentTarget.blur()}
+              onKeyDown={onKeyDown}
+              onChange={(e) => onChange(sp, e.target.value)}
+              className={cn(
+                'w-full h-10 rounded-md border border-slate-300 bg-white px-2 text-center font-mono text-base font-bold text-slate-900 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none disabled:bg-slate-100',
+                NO_SPINNER_CLS
+              )}
+            />
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function FragmentSubHeaders({ subparts }: { subparts: string[] }) {
   return (
     <>
       {subparts.map((sp) => (
-        <th key={sp} className="px-1 py-1 text-center font-medium text-slate-500 border-r border-slate-100 w-10">
+        <th key={sp} className="px-1 py-1 text-center font-medium text-slate-500 border-r border-slate-100 w-12">
           {sp}
         </th>
       ))}
-      <th className="px-1 py-1 text-center font-semibold text-slate-700 border-r border-slate-200 w-11">Tot</th>
+      <th className="px-1 py-1 text-center font-semibold text-slate-700 border-r border-slate-200 w-12">Tot</th>
     </>
   )
 }
@@ -1093,6 +2031,7 @@ function QuestionCells({
   isCounted,
   isExceeded,
   disabled,
+  onKeyDown,
   onChange,
 }: {
   qNum: number
@@ -1102,26 +2041,34 @@ function QuestionCells({
   isCounted: boolean
   isExceeded: boolean
   disabled: boolean
+  onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void
   onChange: (sp: string, val: string) => void
 }) {
   return (
     <>
       {subparts.map((sp) => (
-        <td key={`${qNum}-${sp}`} className="px-0.5 py-1 border-r border-slate-100 text-center">
+        <td key={`${qNum}-${sp}`} className="px-1 py-1 border-r border-slate-100 text-center">
           <input
             type="number"
             min={0}
             step="0.5"
             disabled={disabled}
+            data-grid-input="true"
             value={qValues[sp] ?? ''}
+            onFocus={(e) => e.currentTarget.select()}
+            onWheel={(e) => e.currentTarget.blur()}
+            onKeyDown={onKeyDown}
             onChange={(e) => onChange(sp, e.target.value)}
-            className="w-9 rounded border border-slate-200 px-0.5 py-0.5 text-center font-mono text-[11px] focus:border-indigo-500 focus:outline-none disabled:bg-slate-100"
+            className={cn(
+              'w-11 h-8 rounded border border-slate-200 px-1 text-center font-mono text-xs font-semibold focus:border-indigo-500 focus:outline-none disabled:bg-slate-100',
+              NO_SPINNER_CLS
+            )}
           />
         </td>
       ))}
       <td
         className={cn(
-          'px-1 py-1 border-r border-slate-200 text-center font-mono font-bold',
+          'px-1.5 py-1 border-r border-slate-200 text-center font-mono font-bold',
           isExceeded
             ? 'bg-red-100 text-red-700'
             : isCounted
