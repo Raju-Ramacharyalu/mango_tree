@@ -1,37 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
-import {
-  BookOpen,
-  Sun,
-  Zap,
-  Printer,
-  Upload,
-  CheckCircle2,
-  AlertTriangle,
-  ShieldAlert,
-  Users,
-  CalendarClock,
-  Download,
-  Lock,
-  Unlock,
-  Plus,
-  Sparkles,
-} from 'lucide-react'
+import { AlertTriangle, BookOpen, CalendarClock, CheckCircle2, Sun, Upload, Zap } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { CourseCatalogOption, ExamCycle } from '@/types/exams'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
-import {
-  escapeHtml,
-  fetchInstitutionBranding,
-  openBrandedPrintWindow,
-  renderBrandedHeaderHtml,
-  renderWatermarkHtml,
-  signStudentPhotosWithFallback,
-} from '@/modules/exams/printBranding'
 import { printOfficialCourseRegistrationForms } from './courseRegPrint'
+import { printSpecialCycleApplicationForm } from './course-reg/specialCyclePrint'
 import { cn } from '@/utils/cn'
+import {
+  computeOdeFeeBreakdown,
+  computeSummerFeeBreakdown,
+  extractErrorMessage,
+  unwrap,
+  type AcademicRegRow,
+  type CourseRegWindowRow,
+  type FailedCourseCandidate,
+  type LatestAttemptCourseRow,
+  type NewWindowPayload,
+  type StudentRegContextResponse,
+  type TrackerCohortRow,
+} from './course-reg/types'
+import { CourseRegWindowsPanel } from './course-reg/CourseRegWindowsPanel'
+import { CourseRegTrackerPanel } from './course-reg/CourseRegTrackerPanel'
+import { SingleStudentRegPanel } from './course-reg/SingleStudentRegPanel'
+import { SpecialCycleRegPanel } from './course-reg/SpecialCycleRegPanel'
 
 interface Props {
   institutionId: string
@@ -39,151 +33,6 @@ interface Props {
   students: StudentFrontOfficeRecord[]
   canManage: boolean
   canApproveCreditOverride: boolean
-}
-
-interface CourseRegWindowRow {
-  id: string
-  institution_id: string
-  title: string
-  academic_year: string
-  term: 'ODD' | 'EVEN'
-  program_level: string
-  scheme_batch: number | null
-  target_semesters: number[]
-  status: 'OPEN' | 'CLOSED'
-  opens_at: string
-  closes_at: string | null
-  allow_student_self_reg: boolean
-  instructions: string | null
-  created_at: string
-}
-
-interface AcademicRegRow {
-  id: string
-  student_id: string
-  course_id: string
-  course_code: string
-  course_type: string
-  credits: number
-  semester_number: number
-  registration_source: string
-  submitted_by_student: boolean
-  submitted_at: string | null
-}
-
-interface LatestAttemptCourseRow {
-  course_id: string
-  course_code: string
-  course_title: string
-  credits: number
-  semester_number: number
-  cie_marks: number | null
-  see_marks: number | null
-  total_marks: number | null
-  grade_code: string | null
-  grade_point: number | null
-  result_status: string
-  attempt_number: number
-  attempt_count: number
-  is_reattempt: boolean
-  latest_cycle_code: string
-}
-
-interface FailedCourseCandidate {
-  course_id: string
-  course_code: string
-  course_title: string
-  credits: number
-  cie_marks: number
-  grade_code: string
-  summerRule: 'RULE_1' | 'RULE_2' | 'RULE_3'
-  summerRuleLabel: string
-  priorOdeAttempts: number
-  latestCycleCode: string
-}
-
-interface StudentRegContextResponse {
-  found: boolean
-  active_window: CourseRegWindowRow | null
-  curriculum: { id: string; code: string; name: string; scheme_batch: number | null } | null
-  has_submitted: boolean
-  submitted_at: string | null
-  submitted_by_student: boolean
-  requires_specialization?: boolean
-  allow_dual_specialization?: boolean
-  selected_primary_specialization_id?: string | null
-  selected_secondary_specialization_id?: string | null
-  available_specializations?: Array<{ id: string; code: string; name: string }>
-  specialization_courses?: Array<{
-    course_id: string
-    course_code: string
-    course_title: string
-    credits: number
-    course_type: string
-    is_online: boolean
-    specialization_id: string
-    specialization_code: string
-    specialization_name: string
-  }>
-  mandatory_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string; is_online: boolean }>
-  lateral_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
-  pe_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string }>
-  oe_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string; branch_code: string }>
-  submitted_courses: Array<{ course_id: string; course_code: string; course_title: string; credits: number; course_type: string; registration_source: string }>
-}
-
-function unwrap<T>(val: T | T[] | null | undefined): T | null {
-  if (!val) return null
-  return Array.isArray(val) ? (val[0] ?? null) : val
-}
-
-function extractErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message
-  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
-    const e = err as { message: string; details?: string; code?: string }
-    return [e.code ? `[${e.code}]` : '', e.message, e.details || ''].filter(Boolean).join(' ')
-  }
-  return fallback
-}
-
-function computeSummerFeeBreakdown(items: Array<{ summerRule: 'RULE_1' | 'RULE_2' | 'RULE_3' }>): {
-  baseFee: number
-  subjectFeeTotal: number
-  total: number
-  perItemFees: number[]
-} {
-  if (items.length === 0) return { baseFee: 0, subjectFeeTotal: 0, total: 0, perItemFees: [] }
-  const baseFee = 400
-  let rule2Count = 0
-  const perItemFees: number[] = []
-  for (const item of items) {
-    if (item.summerRule === 'RULE_1') perItemFees.push(5600)
-    else if (item.summerRule === 'RULE_2') {
-      rule2Count += 1
-      perItemFees.push(rule2Count === 1 ? 2000 : 1000)
-    } else perItemFees.push(600)
-  }
-  const subjectFeeTotal = perItemFees.reduce((s, f) => s + f, 0)
-  return { baseFee, subjectFeeTotal, total: baseFee + subjectFeeTotal, perItemFees }
-}
-
-function computeOdeFeeBreakdown(items: Array<{ attemptNum: number }>): {
-  att1Count: number
-  att2Count: number
-  appFee: number
-  gradeCardFee: number
-  subjectFeeTotal: number
-  total: number
-} {
-  if (items.length === 0) {
-    return { att1Count: 0, att2Count: 0, appFee: 0, gradeCardFee: 0, subjectFeeTotal: 0, total: 0 }
-  }
-  const att1Count = items.filter((i) => i.attemptNum <= 1).length
-  const att2Count = items.filter((i) => i.attemptNum > 1).length
-  const appFee = 100
-  const gradeCardFee = 600
-  const subjectFeeTotal = att1Count * 6000 + att2Count * 3000
-  return { att1Count, att2Count, appFee, gradeCardFee, subjectFeeTotal, total: appFee + gradeCardFee + subjectFeeTotal }
 }
 
 export function CourseRegistrationTab({
@@ -213,35 +62,19 @@ export function CourseRegistrationTab({
     )
 
   const [mode, setMode] = useState<'TRACKER' | 'SINGLE' | 'SUMMER' | 'ODE'>('TRACKER')
-
-  // COE Window Creator Form
-  const [showWindowForm, setShowWindowForm] = useState(false)
-  const [winTitle, setWinTitle] = useState('')
-  const [winLevel, setWinLevel] = useState<'UG' | 'PG' | 'ALL'>('UG')
-  const [winScheme, setWinScheme] = useState('')
-  const [winSems, setWinSems] = useState(activeTerm === 'ODD' ? '1, 3, 5, 7' : '2, 4, 6, 8')
-  const [winClosesAt, setWinClosesAt] = useState('')
-  const [winInstructions, setWinInstructions] = useState(
-    'Verify your auto-selected Core courses, choose your approved Professional/Open Electives if applicable, and submit to avoid Exam Application delays.'
-  )
-
-  // Compliance Tracker & Bulk Print Filters
   const [filterBranch, setFilterBranch] = useState('ALL')
   const [filterSem, setFilterSem] = useState(activeTerm === 'ODD' ? '3' : '2')
   const [filterLevel, setFilterLevel] = useState<'ALL' | 'UG' | 'PG'>('ALL')
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'SUBMITTED' | 'PENDING'>('ALL')
   const [printingBulk, setPrintingBulk] = useState(false)
 
-  // Single Student Desk Mode
   const [targetId, setTargetId] = useState('')
   const [pickedSpec1Id, setPickedSpec1Id] = useState('')
   const [pickedSpec2Id, setPickedSpec2Id] = useState('')
   const [pickedPeId, setPickedPeId] = useState('')
   const [pickedOeId, setPickedOeId] = useState('')
-  const [extraManualIds, setExtraManualIds] = useState<string[]>([])
   const [editDeskOverride, setEditDeskOverride] = useState(false)
 
-  // Summer / ODE state
   const [selectedSpecialCycleId, setSelectedSpecialCycleId] = useState<string>(cycle?.id ?? '')
   const [selectedFailedIds, setSelectedFailedIds] = useState<string[]>([])
   const [utrRef, setUtrRef] = useState('')
@@ -271,7 +104,6 @@ export function CourseRegistrationTab({
     [students]
   )
 
-  // 1. Fetch COE Course Registration Windows
   const { data: windows = [] } = useQuery<CourseRegWindowRow[]>({
     queryKey: ['course_registration_windows', institutionId],
     queryFn: async () => {
@@ -300,7 +132,6 @@ export function CourseRegistrationTab({
   const selectedProgramId = filterBranch !== 'ALL' ? (programIdByCode.get(filterBranch) ?? null) : null
   const selectedSemNum = filterSem !== 'ALL' ? Number(filterSem) : null
 
-  // 2. Fast single-call indexed RPC for Phase 1 academic_course_registrations (zero OFFSET paging or per-row RLS)
   const { data: termRegs = [], isLoading: loadingRegs, error: termRegsError } = useQuery<AcademicRegRow[]>({
     queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm, selectedProgramId ?? 'ALL', selectedSemNum ?? 'ALL'],
     enabled: Boolean(institutionId && mode === 'TRACKER' && (filterBranch === 'ALL' || selectedProgramId)),
@@ -317,7 +148,6 @@ export function CourseRegistrationTab({
     },
   })
 
-  // 3. Course catalog
   const { data: catalogCourses = [] } = useQuery<CourseCatalogOption[]>({
     queryKey: ['front_office_course_catalog', institutionId],
     queryFn: async () => {
@@ -351,7 +181,6 @@ export function CourseRegistrationTab({
     [catalogCourses]
   )
 
-  // 4. Single-Student Desk Context (same canonical RPC used by Student Portal!)
   const { data: singleCtx } = useQuery<StudentRegContextResponse>({
     queryKey: ['desk_student_reg_ctx', institutionId, activeStudent?.registration_number, activeAcademicYear, activeTerm],
     enabled: Boolean(mode === 'SINGLE' && activeStudent?.registration_number),
@@ -370,7 +199,6 @@ export function CourseRegistrationTab({
     setPickedSpec2Id(singleCtx?.selected_secondary_specialization_id ?? '')
   }, [activeStudent?.id, singleCtx?.selected_primary_specialization_id, singleCtx?.selected_secondary_specialization_id])
 
-  // 5. Exam cycles & latest attempts for Summer / ODE modes
   const { data: examCycles = [] } = useQuery<ExamCycle[]>({
     queryKey: ['exam_cycles', institutionId],
     enabled: mode === 'SUMMER' || mode === 'ODE',
@@ -472,7 +300,6 @@ export function CourseRegistrationTab({
     return out.sort((a, b) => a.course_code.localeCompare(b.course_code))
   }, [activeStudent, latestAttempts, priorOdeCounts])
 
-  // Index termRegs by student_id for Live Compliance Tracker
   const regsByStudent = useMemo(() => {
     const map = new Map<string, AcademicRegRow[]>()
     for (const r of termRegs) {
@@ -497,7 +324,7 @@ export function CourseRegistrationTab({
     return { detained, discontinued }
   }, [students, filterBranch, filterLevel, filterSem])
 
-  const trackerCohort = useMemo(() => {
+  const trackerCohort = useMemo<TrackerCohortRow[]>(() => {
     const targetSemNum = filterSem === 'ALL' ? null : Number(filterSem)
     return students
       .filter((s) => {
@@ -514,7 +341,9 @@ export function CourseRegistrationTab({
         const totalCredits = list.reduce((sum, r) => sum + Number(r.credits || 0), 0)
         return { student: s, courses: list, submitted, byStudent, totalCredits }
       })
-      .sort((a, b) => a.student.registration_number.localeCompare(b.student.registration_number, undefined, { numeric: true }))
+      .sort((a, b) =>
+        a.student.registration_number.localeCompare(b.student.registration_number, undefined, { numeric: true })
+      )
   }, [students, filterBranch, filterLevel, filterSem, regsByStudent])
 
   const visibleTrackerRows = useMemo(() => {
@@ -531,41 +360,41 @@ export function CourseRegistrationTab({
     return { total, submitted, byPortal, byDesk: submitted - byPortal, pending }
   }, [trackerCohort])
 
-  // Mutations: COE Window Create & Toggle
   const createWindowMutation = useMutation({
-    mutationFn: async () => {
-      const sems = winSems
+    mutationFn: async ({ payload, onDone }: { payload: NewWindowPayload; onDone: () => void }) => {
+      const sems = payload.semestersCsv
         .split(',')
         .map((x) => Number(x.trim()))
         .filter((n) => !Number.isNaN(n) && n >= 1 && n <= 8)
       if (sems.length === 0) throw new Error('Enter at least one valid semester number (e.g. 1, 3, 5).')
       const title =
-        winTitle.trim() ||
-        `${activeTerm} Semester ${activeAcademicYear} · ${winLevel}${winScheme ? ` (${winScheme} Scheme)` : ''} · Sem ${sems.join(', ')}`
+        payload.title.trim() ||
+        `${activeTerm} Semester ${activeAcademicYear} · ${payload.programLevel}${payload.schemeBatch ? ` (${payload.schemeBatch} Scheme)` : ''} · Sem ${sems.join(', ')}`
 
       const { error } = await supabase.from('course_registration_windows').insert({
         institution_id: institutionId,
         title,
         academic_year: activeAcademicYear,
         term: activeTerm,
-        program_level: winLevel,
-        scheme_batch: winScheme.trim() ? Number(winScheme) : null,
+        program_level: payload.programLevel,
+        scheme_batch: payload.schemeBatch.trim() ? Number(payload.schemeBatch) : null,
         target_semesters: sems,
         status: 'OPEN',
-        closes_at: winClosesAt ? new Date(`${winClosesAt}T23:59:59+05:30`).toISOString() : null,
+        closes_at: payload.closesAt ? new Date(`${payload.closesAt}T23:59:59+05:30`).toISOString() : null,
         allow_student_self_reg: true,
-        instructions: winInstructions.trim() || null,
+        instructions: payload.instructions.trim() || null,
         created_by: session?.user.id ?? null,
         updated_by: session?.user.id ?? null,
       })
       if (error) throw error
-      return title
+      return { title, onDone }
     },
-    onSuccess: (title) => {
+    onSuccess: ({ title, onDone }) => {
       setErrorMsg(null)
-      setShowWindowForm(false)
-      setWinTitle('')
-      setNotice(`Triggered Course Registration Window: "${title}". Eligible students now see a high-priority banner in Student Portal.`)
+      onDone()
+      setNotice(
+        `Triggered Course Registration Window: "${title}". Eligible students now see a high-priority banner in Student Portal.`
+      )
       queryClient.invalidateQueries({ queryKey: ['course_registration_windows', institutionId] })
     },
     onError: (err) => setErrorMsg(extractErrorMessage(err, 'Failed to open registration window')),
@@ -584,7 +413,6 @@ export function CourseRegistrationTab({
     },
   })
 
-  // Pure-Core Auto-Registration for Pending Students in Selected Branch + Sem
   const autoRegisterPureCoreMutation = useMutation({
     mutationFn: async () => {
       if (filterBranch === 'ALL' || filterSem === 'ALL') {
@@ -664,7 +492,9 @@ export function CourseRegistrationTab({
         for (const cc of assigned) {
           const catObj = catalogById.get(cc.course_id as string)
           if (!catObj) continue
-          const cCat = unwrap(cc.course_categories as { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null)
+          const cCat = unwrap(
+            cc.course_categories as { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null
+          )
           payloadMap.set(`${stu.id}::${catObj.id}`, {
             institution_id: institutionId,
             academic_year: activeAcademicYear.trim(),
@@ -711,11 +541,12 @@ export function CourseRegistrationTab({
     onError: (err) => setErrorMsg(extractErrorMessage(err, 'Auto-registration failed')),
   })
 
-  // Desk Single-Student Save (Core + Lateral + PE/OE dropdowns)
   const saveSingleDeskMutation = useMutation({
     mutationFn: async () => {
       if (!activeStudent || !activeStudent.program_id) throw new Error('Select a valid student.')
-      if (activeStudent.enrollment_status !== 'ACTIVE') throw new Error(`Phase 1 Regular registration blocked: student status is ${activeStudent.enrollment_status}.`)
+      if (activeStudent.enrollment_status !== 'ACTIVE') {
+        throw new Error(`Phase 1 Regular registration blocked: student status is ${activeStudent.enrollment_status}.`)
+      }
       if ((activeStudent.current_sem % 2 !== 0) !== (activeTerm === 'ODD')) {
         throw new Error(`Term parity mismatch: Active term is ${activeTerm}, student is in Sem ${activeStudent.current_sem}.`)
       }
@@ -726,7 +557,10 @@ export function CourseRegistrationTab({
       }
 
       const chosenSpecIds = new Set<string>(
-        [pickedSpec1Id, singleCtx?.allow_dual_specialization && pickedSpec2Id !== pickedSpec1Id ? pickedSpec2Id : ''].filter(Boolean)
+        [
+          pickedSpec1Id,
+          singleCtx?.allow_dual_specialization && pickedSpec2Id !== pickedSpec1Id ? pickedSpec2Id : '',
+        ].filter(Boolean)
       )
       const chosenSpecCourseIds = new Set<string>(
         (singleCtx?.specialization_courses ?? [])
@@ -734,7 +568,6 @@ export function CourseRegistrationTab({
           .map((sc) => sc.course_id)
       )
 
-      // Persist chosen specialization(s) onto student_enrollments so Sem 4 auto-inherits Sem 3 track
       if (requiresSpec && activeStudent.enrollment_id) {
         const { error: specErr } = await supabase
           .from('student_enrollments')
@@ -756,7 +589,6 @@ export function CourseRegistrationTab({
       for (const l of singleCtx?.lateral_courses ?? []) allIds.add(l.course_id)
       if (pickedPeId) allIds.add(pickedPeId)
       if (pickedOeId) allIds.add(pickedOeId)
-      for (const x of extraManualIds) allIds.add(x)
 
       if (allIds.size === 0) throw new Error('No courses selected to register.')
 
@@ -822,7 +654,6 @@ export function CourseRegistrationTab({
     onError: (err) => setErrorMsg(extractErrorMessage(err, 'Single student registration failed')),
   })
 
-  // Bulk CSV Upload (usn, course_code)
   const handleBulkPhase1Csv = (file: File) => {
     Papa.parse<Record<string, string>>(file, {
       header: true,
@@ -885,7 +716,7 @@ export function CourseRegistrationTab({
               '.'
           )
           queryClient.invalidateQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
-      queryClient.refetchQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
+          queryClient.refetchQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
         } catch (err) {
           setErrorMsg(extractErrorMessage(err, 'Bulk CSV import failed'))
         }
@@ -893,7 +724,6 @@ export function CourseRegistrationTab({
     })
   }
 
-  // Summer & ODE Submit
   const saveSpecialCycleMutation = useMutation({
     mutationFn: async () => {
       if (!activeSpecialCycle) throw new Error('Select a Target Exam Cycle for this Summer / ODE application.')
@@ -1012,7 +842,6 @@ export function CourseRegistrationTab({
     onError: (err) => setErrorMsg(extractErrorMessage(err, 'Failed to submit special cycle registration')),
   })
 
-  // Bulk Print Official A4 Course Registration Forms for All Submitted Students in Current Tracker Filter
   const handleBulkPrintSubmitted = async () => {
     const submittedBatch = trackerCohort.filter((r) => r.submitted)
     if (submittedBatch.length === 0) {
@@ -1031,7 +860,10 @@ export function CourseRegistrationTab({
           student: item.student,
           courses: item.courses.map((c) => ({
             course_code: c.course_code,
-            course_title: catalogById.get(c.course_id)?.title ?? catalogByCode.get(c.course_code.toUpperCase())?.title ?? c.course_code,
+            course_title:
+              catalogById.get(c.course_id)?.title ??
+              catalogByCode.get(c.course_code.toUpperCase())?.title ??
+              c.course_code,
             credits: Number(c.credits || 0),
             course_type: c.course_type,
           })),
@@ -1065,89 +897,21 @@ export function CourseRegistrationTab({
   const printSpecialCycleForm = async () => {
     if (!activeStudent) return
     const picked = failedCandidates.filter((c) => selectedFailedIds.includes(c.course_id))
-    if (picked.length === 0) return
-    const branding = await fetchInstitutionBranding(institutionId, activeMembership?.institution.name)
-    const photoMap = await signStudentPhotosWithFallback(institutionId, [
-      {
-        key: activeStudent.id,
-        photo_url: activeStudent.photo_url,
-        registration_number: activeStudent.registration_number,
-        admission_number: activeStudent.admission_number,
-      },
-    ])
-    const photoSrc = photoMap.get(activeStudent.id) ?? null
-    const feeTotal =
-      mode === 'SUMMER'
-        ? computeSummerFeeBreakdown(picked).total
-        : computeOdeFeeBreakdown(
-            picked.map((c) => ({ attemptNum: odeAttemptChoice[c.course_id] ?? (c.priorOdeAttempts >= 1 ? 2 : 1) }))
-          ).total
-
-    const rowsHtml = picked
-      .map((c, idx) => {
-        const att = odeAttemptChoice[c.course_id] ?? (c.priorOdeAttempts >= 1 ? 2 : 1)
-        const ruleText = mode === 'SUMMER' ? c.summerRuleLabel : att === 1 ? 'Attempt 1 (₹6,000)' : 'Attempt 2+ (₹3,000)'
-        return `<tr>
-          <td style="text-align:center">${idx + 1}</td>
-          <td style="font-family:monospace;font-weight:700">${escapeHtml(c.course_code)}</td>
-          <td>${escapeHtml(c.course_title)}</td>
-          <td>${escapeHtml(ruleText)}</td>
-          <td style="text-align:center">Applied</td>
-        </tr>`
-      })
-      .join('')
-
-    openBrandedPrintWindow({
-      title: `${activeStudent.registration_number}_${mode}_Application`,
-      landscape: false,
-      branding,
-      watermarkMode: 'per-page',
-      bodyHtml: `<section class="page">
-        ${renderWatermarkHtml(branding, 'per-page')}
-        <div class="doc-body" style="border:1.5px solid #1e293b;padding:14px">
-          ${renderBrandedHeaderHtml(
-            branding,
-            mode === 'SUMMER'
-              ? `SUMMER SEMESTER APPLICATION FORM — ${activeSpecialCycle?.code ?? activeAcademicYear}`
-              : `ON-DEMAND EXAMINATION (ODE) APPLICATION — ${activeSpecialCycle?.code ?? activeAcademicYear}`
-          )}
-          <table>
-            <thead><tr><th>USN</th><th>Student Name</th><th>Branch / Sem</th><th style="width:95px;text-align:center">Photo</th></tr></thead>
-            <tbody>
-              <tr>
-                <td style="font-family:monospace;font-weight:700">${escapeHtml(activeStudent.registration_number)}</td>
-                <td><strong>${escapeHtml(activeStudent.full_name)}</strong></td>
-                <td>${escapeHtml(activeStudent.program_code)} · Sem ${activeStudent.current_sem}</td>
-                <td style="text-align:center">${photoSrc ? `<img src="${escapeHtml(photoSrc)}" style="width:66px;height:82px;object-fit:cover" alt="" />` : 'Photo Pending'}</td>
-              </tr>
-            </tbody>
-          </table>
-          <table>
-            <thead><tr><th style="width:36px">Sl.</th><th style="width:100px">Course Code</th><th>Course Title</th><th>Rule / Attempt</th><th style="width:76px;text-align:center">Status</th></tr></thead>
-            <tbody>
-              ${rowsHtml}
-              <tr style="font-weight:700;background:#f8fafc"><td colspan="3" style="text-align:right">Total Payable</td><td colspan="2" style="text-align:center">₹${feeTotal.toLocaleString('en-IN')}${utrRef.trim() ? ` · UTR: ${escapeHtml(utrRef.trim().toUpperCase())}` : ''}</td></tr>
-            </tbody>
-          </table>
-          <div class="signatures" style="margin-top:34px">
-            <div class="sig-col"><div class="sig-img-wrap"></div><div class="sig-line"></div><span>Signature of Student</span></div>
-            <div class="sig-col"><div class="sig-img-wrap"></div><div class="sig-line"></div><span>Department Coordinator / HOD</span></div>
-          </div>
-        </div>
-      </section>`,
+    await printSpecialCycleApplicationForm({
+      institutionId,
+      institutionName: activeMembership?.institution.name,
+      mode: mode === 'ODE' ? 'ODE' : 'SUMMER',
+      activeAcademicYear,
+      activeSpecialCycle,
+      student: activeStudent,
+      pickedCourses: picked,
+      odeAttemptChoice,
+      utrRef,
     })
   }
 
-  const chosenFailed = failedCandidates.filter((c) => selectedFailedIds.includes(c.course_id))
-  const summerRule1Credits = chosenFailed.filter((c) => c.summerRule === 'RULE_1').reduce((s, c) => s + c.credits, 0)
-  const summerBreakdown = computeSummerFeeBreakdown(chosenFailed)
-  const odeSummary = computeOdeFeeBreakdown(
-    chosenFailed.map((c) => ({ attemptNum: odeAttemptChoice[c.course_id] ?? (c.priorOdeAttempts >= 1 ? 2 : 1) }))
-  )
-
   return (
     <div className="space-y-4">
-      {/* Top Mode Switcher + Term Selector + Bulk CSV */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap rounded-md border border-slate-300 bg-white p-0.5 text-xs">
           {(
@@ -1184,7 +948,7 @@ export function CourseRegistrationTab({
               value={activeAcademicYear}
               onChange={(e) => setActiveAcademicTerm(e.target.value, activeTerm)}
               className="w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-              placeholder="2026-27"
+              placeholder="YYYY-YY"
             />
             <select
               value={activeTerm}
@@ -1233,912 +997,141 @@ export function CourseRegistrationTab({
         </div>
       )}
 
-      {/* ===================================================================
-          MODE 1: COE REGISTRATION WINDOWS + LIVE COMPLIANCE & BULK PRINT DESK
-          =================================================================== */}
       {mode === 'TRACKER' && (
         <div className="space-y-4">
-          {/* COE Triggered Course Registration Windows Panel */}
-          <div className="rounded-lg border border-indigo-200 bg-white p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <CalendarClock className="h-4 w-4 text-indigo-600" />
-                  COE-Triggered Course Registration Windows ({windows.filter((w) => w.status === 'OPEN').length} Open)
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Opening a window pins a <strong>High-Priority Course Registration Banner</strong> inside the Student
-                  Portal for matching UG/PG, Scheme Year, and Semester students. Core courses auto-select; PE/OE appear
-                  as dropdowns.
-                </p>
-              </div>
-              {canTriggerWindows && (
-                <button
-                  type="button"
-                  onClick={() => setShowWindowForm((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Trigger Registration Window
-                </button>
-              )}
-            </div>
-
-            {showWindowForm && canTriggerWindows && (
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-3 text-xs">
-                <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5">
-                  <div className="md:col-span-2">
-                    <label className="block font-semibold text-slate-700 mb-1">Window Title (Optional)</label>
-                    <input
-                      placeholder={`e.g. ${activeTerm} ${activeAcademicYear} UG Sem 3 Reg`}
-                      value={winTitle}
-                      onChange={(e) => setWinTitle(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Program Level</label>
-                    <select
-                      value={winLevel}
-                      onChange={(e) => setWinLevel(e.target.value as 'UG' | 'PG' | 'ALL')}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                    >
-                      <option value="UG">UG</option>
-                      <option value="PG">PG</option>
-                      <option value="ALL">UG &amp; PG (ALL)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Scheme Year</label>
-                    <input
-                      type="number"
-                      placeholder="All (or 25 / 26)"
-                      value={winScheme}
-                      onChange={(e) => setWinScheme(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Target Semesters *</label>
-                    <input
-                      value={winSems}
-                      onChange={(e) => setWinSems(e.target.value)}
-                      placeholder="1, 3, 5, 7"
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Closes On</label>
-                    <input
-                      type="date"
-                      value={winClosesAt}
-                      onChange={(e) => setWinClosesAt(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <input
-                    value={winInstructions}
-                    onChange={(e) => setWinInstructions(e.target.value)}
-                    placeholder="Instructions shown to students..."
-                    className="flex-1 min-w-[260px] rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                  />
-                  <button
-                    type="button"
-                    disabled={createWindowMutation.isPending}
-                    onClick={() => createWindowMutation.mutate()}
-                    className="rounded-md bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
-                  >
-                    {createWindowMutation.isPending ? 'Opening...' : 'Open Window Now'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {windows.length === 0 ? (
-              <p className="text-xs text-slate-500 bg-slate-50 rounded-md px-3 py-2">
-                No Course Registration Windows triggered yet. COE / Admin can click <strong>Trigger Registration Window</strong> above to broadcast to Student Portals.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {windows.slice(0, 6).map((w) => (
-                  <div
-                    key={w.id}
-                    className={cn(
-                      'rounded-lg border p-3 flex items-center justify-between gap-3 text-xs',
-                      w.status === 'OPEN' ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/70'
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className={cn(
-                            'rounded-full px-2 py-0.5 text-[10px] font-bold',
-                            w.status === 'OPEN' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                          )}
-                        >
-                          {w.status}
-                        </span>
-                        <span className="font-bold text-slate-900 truncate">{w.title}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-1">
-                        AY {w.academic_year} ({w.term}) · {w.program_level} ·{' '}
-                        {w.scheme_batch ? `${w.scheme_batch} Scheme` : 'All Schemes'} · Sem{' '}
-                        {w.target_semesters.join(', ')}
-                        {w.closes_at ? ` · Closes ${w.closes_at.slice(0, 10)}` : ''}
-                      </p>
-                    </div>
-                    {canTriggerWindows && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          toggleWindowStatusMutation.mutate({
-                            id: w.id,
-                            nextStatus: w.status === 'OPEN' ? 'CLOSED' : 'OPEN',
-                          })
-                        }
-                        className={cn(
-                          'shrink-0 inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold',
-                          w.status === 'OPEN'
-                            ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                            : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                        )}
-                      >
-                        {w.status === 'OPEN' ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-                        {w.status === 'OPEN' ? 'Close' : 'Reopen'}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Live Compliance Tracker + Bulk Print / Pure-Core Auto-Registration */}
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-slate-500">Cohort Active</p>
-                <p className="text-xl font-extrabold text-slate-900">{trackerStats.total}</p>
-              </div>
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-emerald-700">Total Submitted</p>
-                <p className="text-xl font-extrabold text-emerald-900">{trackerStats.submitted}</p>
-              </div>
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-indigo-700">Via Student Portal</p>
-                <p className="text-xl font-extrabold text-indigo-900">{trackerStats.byPortal}</p>
-              </div>
-              <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-sky-700">Via Front Office</p>
-                <p className="text-xl font-extrabold text-sky-900">{trackerStats.byDesk}</p>
-              </div>
-              <div className="rounded-lg border border-red-200 bg-red-50/70 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-red-700">Pending / Delayed</p>
-                <p className="text-xl font-extrabold text-red-700">{trackerStats.pending}</p>
-              </div>
-            </div>
-            {(excludedNonActiveCounts.detained > 0 || excludedNonActiveCounts.discontinued > 0) && (
-              <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-900">
-                <strong>Excluded from Regular Phase 1 Cohort:</strong> {excludedNonActiveCounts.detained} Detained (NFT —
-                eligible for Arrear/Summer/ODE only) · {excludedNonActiveCounts.discontinued} Discontinued / Graduated.
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={filterLevel}
-                  onChange={(e) => setFilterLevel(e.target.value as 'ALL' | 'UG' | 'PG')}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                >
-                  <option value="ALL">All Levels (UG &amp; PG)</option>
-                  <option value="UG">UG Only</option>
-                  <option value="PG">PG Only</option>
-                </select>
-                <select
-                  value={filterBranch}
-                  onChange={(e) => setFilterBranch(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
-                >
-                  <option value="ALL">All Branches ({branches.length})</option>
-                  {branches.map((b) => (
-                    <option key={b} value={b}>{b}</option>
-                  ))}
-                </select>
-                <select
-                  value={filterSem}
-                  onChange={(e) => setFilterSem(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
-                >
-                  <option value="ALL">All Semesters</option>
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
-                    <option key={s} value={String(s)}>Semester {s}</option>
-                  ))}
-                </select>
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value as 'ALL' | 'SUBMITTED' | 'PENDING')}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                >
-                  <option value="ALL">All Statuses</option>
-                  <option value="SUBMITTED">Submitted ({trackerStats.submitted})</option>
-                  <option value="PENDING">Pending / Delayed ({trackerStats.pending})</option>
-                </select>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {canManage && trackerStats.pending > 0 && (
-                  <button
-                    type="button"
-                    disabled={autoRegisterPureCoreMutation.isPending}
-                    onClick={() => autoRegisterPureCoreMutation.mutate()}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    {autoRegisterPureCoreMutation.isPending
-                      ? 'Auto-Registering...'
-                      : `Auto-Register Pending Core (${trackerStats.pending})`}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={trackerStats.submitted === 0 || printingBulk}
-                  onClick={handleBulkPrintSubmitted}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  {printingBulk
-                    ? 'Preparing PDFs...'
-                    : `Bulk Print Official Copies (${trackerStats.submitted})`}
-                </button>
-                <button
-                  type="button"
-                  disabled={trackerStats.pending === 0}
-                  onClick={handleExportPendingCsv}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Pending USNs CSV ({trackerStats.pending})
-                </button>
-              </div>
-            </div>
-
-            {/* Cohort Status Table */}
-            <div className="overflow-x-auto max-h-96 border border-slate-200 rounded-md">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
-                  <tr>
-                    <th className="px-3 py-2">USN &amp; Student</th>
-                    <th className="px-3 py-2">Branch / Sem / Scheme</th>
-                    <th className="px-3 py-2">Status &amp; Source</th>
-                    <th className="px-3 py-2 text-center">Subjects / Credits</th>
-                    <th className="px-3 py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {loadingRegs ? (
-                    <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">Loading registrations...</td></tr>
-                  ) : visibleTrackerRows.length === 0 ? (
-                    <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No students match the selected filter.</td></tr>
-                  ) : (
-                    visibleTrackerRows.slice(0, 250).map((row) => (
-                      <tr key={row.student.id} className={cn('hover:bg-slate-50', !row.submitted && 'bg-red-50/20')}>
-                        <td className="px-3 py-2">
-                          <span className="font-mono font-bold text-slate-900">{row.student.registration_number}</span>
-                          <p className="text-slate-600">{row.student.full_name}</p>
-                        </td>
-                        <td className="px-3 py-2 text-slate-600">
-                          <span className="font-semibold text-slate-800">{row.student.program_code}</span> · Sem{' '}
-                          {row.student.current_sem}
-                          {row.student.scheme_batch != null && (
-                            <span className="ml-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
-                              {row.student.scheme_batch}S
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {row.submitted ? (
-                            <span
-                              className={cn(
-                                'rounded-full px-2 py-0.5 text-[10px] font-bold',
-                                row.byStudent ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
-                              )}
-                            >
-                              {row.byStudent ? 'Student Portal Submitted' : 'Front Office Registered'}
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-red-100 text-red-700 px-2 py-0.5 text-[10px] font-bold">
-                              PENDING
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-center font-mono">
-                          {row.submitted ? `${row.courses.length} subj · ${row.totalCredits} Cr` : '—'}
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {row.submitted && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  printOfficialCourseRegistrationForms({
-                                    institutionId,
-                                    institutionName: activeMembership?.institution.name,
-                                    academicYear: activeAcademicYear,
-                                    term: activeTerm,
-                                    items: [
-                                      {
-                                        student: row.student,
-                                        courses: row.courses.map((c) => ({
-                                          course_code: c.course_code,
-                                          course_title: catalogById.get(c.course_id)?.title ?? c.course_code,
-                                          credits: Number(c.credits || 0),
-                                          course_type: c.course_type,
-                                        })),
-                                      },
-                                    ],
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                              >
-                                <Printer className="h-3 w-3" /> Print Copy
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTargetId(row.student.registration_number)
-                                setEditDeskOverride(!row.submitted)
-                                setPickedPeId('')
-                                setPickedOeId('')
-                                setExtraManualIds([])
-                                setMode('SINGLE')
-                              }}
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              {row.submitted ? 'Inspect / Edit' : 'Register'}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-              {visibleTrackerRows.length > 250 && (
-                <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 text-center">
-                  Showing first 250 of {visibleTrackerRows.length} students. Narrow by Branch/Semester or use Bulk Print / CSV above.
-                </div>
-              )}
-            </div>
-          </div>
+          <CourseRegWindowsPanel
+            windows={windows}
+            activeAcademicYear={activeAcademicYear}
+            activeTerm={activeTerm}
+            canTriggerWindows={canTriggerWindows}
+            isCreating={createWindowMutation.isPending}
+            onCreateWindow={(payload, onDone) => createWindowMutation.mutate({ payload, onDone })}
+            onToggleWindow={(id, nextStatus) => toggleWindowStatusMutation.mutate({ id, nextStatus })}
+          />
+          <CourseRegTrackerPanel
+            trackerStats={trackerStats}
+            excludedNonActiveCounts={excludedNonActiveCounts}
+            branches={branches}
+            filterLevel={filterLevel}
+            filterBranch={filterBranch}
+            filterSem={filterSem}
+            filterStatus={filterStatus}
+            onFilterLevelChange={setFilterLevel}
+            onFilterBranchChange={setFilterBranch}
+            onFilterSemChange={setFilterSem}
+            onFilterStatusChange={setFilterStatus}
+            canManage={canManage}
+            isAutoRegistering={autoRegisterPureCoreMutation.isPending}
+            onAutoRegisterCore={() => autoRegisterPureCoreMutation.mutate()}
+            printingBulk={printingBulk}
+            onBulkPrint={handleBulkPrintSubmitted}
+            onExportPendingCsv={handleExportPendingCsv}
+            loadingRegs={loadingRegs}
+            visibleTrackerRows={visibleTrackerRows}
+            onPrintSingleRow={(row) =>
+              printOfficialCourseRegistrationForms({
+                institutionId,
+                institutionName: activeMembership?.institution.name,
+                academicYear: activeAcademicYear,
+                term: activeTerm,
+                items: [
+                  {
+                    student: row.student,
+                    courses: row.courses.map((c) => ({
+                      course_code: c.course_code,
+                      course_title: catalogById.get(c.course_id)?.title ?? c.course_code,
+                      credits: Number(c.credits || 0),
+                      course_type: c.course_type,
+                    })),
+                  },
+                ],
+              })
+            }
+            onOpenSingleStudent={(row) => {
+              setTargetId(row.student.registration_number)
+              setEditDeskOverride(!row.submitted)
+              setPickedPeId('')
+              setPickedOeId('')
+              setMode('SINGLE')
+            }}
+          />
         </div>
       )}
 
-      {/* ===================================================================
-          MODE 2: SINGLE STUDENT DESK (Fetch Submitted Copy OR Core+PE/OE Register)
-          =================================================================== */}
       {mode === 'SINGLE' && (
-        <div className="space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Enter Student USN or Admission Number
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. 1AM25CS001"
-              value={targetId}
-              onChange={(e) => {
-                setTargetId(e.target.value.toUpperCase())
-                setEditDeskOverride(false)
-                setPickedPeId('')
-                setPickedOeId('')
-                setExtraManualIds([])
-              }}
-              className="w-full max-w-md rounded-md border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-            />
-
-            {activeStudent && (
-              <div className="rounded-md bg-indigo-50 border border-indigo-200 px-3 py-2 text-xs text-indigo-900 flex flex-wrap items-center gap-3">
-                <strong>{activeStudent.full_name}</strong>
-                <span className="font-mono">{activeStudent.registration_number}</span>
-                <span>{activeStudent.program_code} ({activeStudent.program_level})</span>
-                <span>Sem {activeStudent.current_sem}</span>
-                {activeStudent.scheme_batch != null && (
-                  <span className="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                    {activeStudent.scheme_batch} Scheme
-                  </span>
-                )}
-                <span>Category: {activeStudent.student_category}</span>
-                <span
-                  className={cn(
-                    'rounded-full px-2 py-0.5 text-[10px] font-bold',
-                    activeStudent.enrollment_status === 'ACTIVE'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : activeStudent.enrollment_status === 'DETAINED'
-                        ? 'bg-amber-100 text-amber-900'
-                        : 'bg-red-100 text-red-800'
-                  )}
-                >
-                  Status: {activeStudent.enrollment_status}
-                </span>
-                {activeStudent.specialization_code !== 'GENERAL' && (
-                  <span>Track: {activeStudent.specialization_code}</span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {activeStudent && activeStudent.enrollment_status !== 'ACTIVE' && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-2.5">
-              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">
-                  Phase 1 Regular Course Registration Blocked — Student Status: {activeStudent.enrollment_status}
-                </p>
-                <p className="mt-1">
-                  {activeStudent.enrollment_status === 'DETAINED'
-                    ? 'DETAINED (NFT) students cannot register for regular semester classes. Switch to the Summer Rules 1–3 or On-Demand (ODE) tab to register backlogs, or reactivate the student under Student Status & Roster.'
-                    : `${activeStudent.enrollment_status} students are blocked from all course and exam registrations.`}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {activeStudent && activeStudent.enrollment_status === 'ACTIVE' && singleCtx?.found && (
-            singleCtx.has_submitted && !editDeskOverride ? (
-              <div className="rounded-lg border border-emerald-200 bg-white p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-bold text-emerald-800 flex items-center gap-1.5">
-                      <CheckCircle2 className="h-4 w-4" />
-                      Already Registered for {activeAcademicYear} {activeTerm} (Sem {activeStudent.current_sem})
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Source: {singleCtx.submitted_by_student ? 'Submitted by Student via Student Portal' : 'Front Office Desk'}
-                      {singleCtx.submitted_at ? ` · ${new Date(singleCtx.submitted_at).toLocaleString('en-IN')}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        printOfficialCourseRegistrationForms({
-                          institutionId,
-                          institutionName: activeMembership?.institution.name,
-                          academicYear: activeAcademicYear,
-                          term: activeTerm,
-                          items: [{ student: activeStudent, courses: singleCtx.submitted_courses }],
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      <Printer className="h-3.5 w-3.5" /> Re-Download Official A4 PDF
-                    </button>
-                    {canManage && (
-                      <button
-                        type="button"
-                        onClick={() => setEditDeskOverride(true)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        Modify / Override
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-md text-xs">
-                  {singleCtx.submitted_courses.map((c) => (
-                    <div key={c.course_id} className="px-3 py-2 flex items-center justify-between">
-                      <div>
-                        <span className="font-mono font-bold text-slate-900">{c.course_code}</span>
-                        <span className="ml-2 text-slate-700">{c.course_title}</span>
-                        <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {c.course_type}
-                        </span>
-                      </div>
-                      <span className="font-mono text-slate-600">{c.credits} Cr</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      1. Auto-Selected Mandatory Courses ({singleCtx.curriculum?.code ?? 'Curriculum'})
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Core, Lab, Project, OMR, Online &amp; Non-Credit courses are auto-assigned by Scheme &amp; Semester.
-                    </p>
-                  </div>
-                  {canManage && (
-                    <button
-                      type="button"
-                      disabled={saveSingleDeskMutation.isPending}
-                      onClick={() => saveSingleDeskMutation.mutate()}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      {saveSingleDeskMutation.isPending ? 'Saving...' : 'Submit Registration & Enable PDF'}
-                    </button>
-                  )}
-                </div>
-
-                {(singleCtx.available_specializations ?? []).length > 0 && (
-                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-indigo-950">
-                        PG Specialization Track ({activeStudent.program_code} Sem {activeStudent.current_sem})
-                      </p>
-                      <span className="text-[11px] text-indigo-700">
-                        Saved to student enrollment &amp; automatically inherited in Semester 4
-                      </span>
-                    </div>
-                    <div className={cn('grid grid-cols-1 gap-3', singleCtx.allow_dual_specialization && 'md:grid-cols-2')}>
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          {singleCtx.allow_dual_specialization ? 'Primary Specialization *' : 'Specialization Track *'}
-                        </label>
-                        <select
-                          value={pickedSpec1Id}
-                          onChange={(e) => setPickedSpec1Id(e.target.value)}
-                          className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold text-slate-900"
-                        >
-                          <option value="">-- Choose Specialization Track --</option>
-                          {(singleCtx.available_specializations ?? []).map((sp) => (
-                            <option key={sp.id} value={sp.id}>
-                              {sp.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      {singleCtx.allow_dual_specialization && (
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Secondary Specialization (Optional — Dual Spec)
-                          </label>
-                          <select
-                            value={pickedSpec2Id}
-                            onChange={(e) => setPickedSpec2Id(e.target.value)}
-                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold text-slate-900"
-                          >
-                            <option value="">-- Single Specialization Only --</option>
-                            {(singleCtx.available_specializations ?? [])
-                              .filter((sp) => sp.id !== pickedSpec1Id)
-                              .map((sp) => (
-                                <option key={sp.id} value={sp.id}>
-                                  {sp.name}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {pickedSpec1Id ? (
-                      <div className="divide-y divide-indigo-100 border border-indigo-200 rounded-md bg-white">
-                        {(singleCtx.specialization_courses ?? [])
-                          .filter(
-                            (sc) =>
-                              sc.specialization_id === pickedSpec1Id ||
-                              (singleCtx.allow_dual_specialization &&
-                                pickedSpec2Id &&
-                                sc.specialization_id === pickedSpec2Id)
-                          )
-                          .map((sc) => (
-                            <div key={sc.course_id} className="px-3 py-2 flex items-center justify-between">
-                              <div>
-                                <span className="font-mono font-bold text-indigo-950">{sc.course_code}</span>
-                                <span className="ml-2 text-slate-700">{sc.course_title}</span>
-                                <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
-                                  {sc.specialization_name}
-                                </span>
-                              </div>
-                              <span className="font-mono text-slate-600">{sc.credits} Cr</span>
-                            </div>
-                          ))}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-amber-800 font-medium">
-                        Select a specialization above to preview and lock the student&apos;s track subjects.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {singleCtx.mandatory_courses.length === 0 && (singleCtx.available_specializations ?? []).length === 0 ? (
-                  <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded p-2.5">
-                    No curriculum courses mapped yet for {activeStudent.program_code} Sem {activeStudent.current_sem} ({activeStudent.scheme_batch ?? ''} Scheme). Map courses in <strong>Academics → Curricula</strong> first.
-                  </p>
-                ) : singleCtx.mandatory_courses.length === 0 ? null : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
-                    {singleCtx.mandatory_courses.map((c) => (
-                      <div key={c.course_id} className="px-3 py-2 flex items-center justify-between bg-emerald-50/30">
-                        <div>
-                          <span className="font-mono font-bold text-slate-900">{c.course_code}</span>
-                          <span className="ml-2 text-slate-700">{c.course_title}</span>
-                          <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                            Auto · {c.course_type}
-                          </span>
-                        </div>
-                        <span className="font-mono text-slate-600">{c.credits} Cr</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {singleCtx.lateral_courses.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h4 className="font-bold text-indigo-900">Additional Lateral Entry Subjects (Auto-Assigned)</h4>
-                    <div className="divide-y divide-slate-100 border border-indigo-200 rounded-md">
-                      {singleCtx.lateral_courses.map((c) => (
-                        <div key={c.course_id} className="px-3 py-2 flex items-center justify-between bg-indigo-50/40">
-                          <span>
-                            <strong className="font-mono">{c.course_code}</strong> — {c.course_title}
-                          </span>
-                          <span className="font-mono text-slate-600">{c.credits} Cr</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {(singleCtx.pe_courses.length > 0 || singleCtx.oe_courses.length > 0) && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                    {singleCtx.pe_courses.length > 0 && (
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">2A. Professional Elective (PE)</label>
-                        <select
-                          value={pickedPeId}
-                          onChange={(e) => setPickedPeId(e.target.value)}
-                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                        >
-                          <option value="">-- Select Approved PE --</option>
-                          {singleCtx.pe_courses.map((p) => (
-                            <option key={p.course_id} value={p.course_id}>
-                              {p.course_code} — {p.course_title} ({p.credits} Cr)
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                    {singleCtx.oe_courses.length > 0 && (
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">2B. Open Elective (OE)</label>
-                        <select
-                          value={pickedOeId}
-                          onChange={(e) => setPickedOeId(e.target.value)}
-                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                        >
-                          <option value="">-- Select Approved OE --</option>
-                          {singleCtx.oe_courses.map((o) => (
-                            <option key={o.course_id} value={o.course_id}>
-                              {o.course_code} [{o.branch_code}] — {o.course_title} ({o.credits} Cr)
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          )}
-        </div>
+        <SingleStudentRegPanel
+          targetId={targetId}
+          onTargetIdChange={(val) => {
+            setTargetId(val)
+            setEditDeskOverride(false)
+            setPickedPeId('')
+            setPickedOeId('')
+          }}
+          activeStudent={activeStudent}
+          singleCtx={singleCtx}
+          activeAcademicYear={activeAcademicYear}
+          activeTerm={activeTerm}
+          canManage={canManage}
+          editDeskOverride={editDeskOverride}
+          onSetEditDeskOverride={setEditDeskOverride}
+          pickedSpec1Id={pickedSpec1Id}
+          pickedSpec2Id={pickedSpec2Id}
+          pickedPeId={pickedPeId}
+          pickedOeId={pickedOeId}
+          onPickedSpec1Change={setPickedSpec1Id}
+          onPickedSpec2Change={setPickedSpec2Id}
+          onPickedPeChange={setPickedPeId}
+          onPickedOeChange={setPickedOeId}
+          isSaving={saveSingleDeskMutation.isPending}
+          onSave={() => saveSingleDeskMutation.mutate()}
+          onPrintSubmitted={() => {
+            if (!activeStudent || !singleCtx) return
+            printOfficialCourseRegistrationForms({
+              institutionId,
+              institutionName: activeMembership?.institution.name,
+              academicYear: activeAcademicYear,
+              term: activeTerm,
+              items: [{ student: activeStudent, courses: singleCtx.submitted_courses }],
+            })
+          }}
+        />
       )}
 
-      {/* ===================================================================
-          MODES 3 & 4: SUMMER RULES 1-3 & ON-DEMAND (ODE)
-          =================================================================== */}
       {(mode === 'SUMMER' || mode === 'ODE') && (
-        <div className="space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div className="flex-1 min-w-[220px]">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Enter Student USN for {mode} Registration
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 1AM25EC008"
-                  value={targetId}
-                  onChange={(e) => {
-                    setTargetId(e.target.value.toUpperCase())
-                    setSelectedFailedIds([])
-                  }}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-                />
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <label className="font-semibold text-slate-600">Target {mode} Cycle:</label>
-                <select
-                  value={activeSpecialCycle?.id ?? ''}
-                  onChange={(e) => setSelectedSpecialCycleId(e.target.value)}
-                  className="rounded-md border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 font-semibold text-indigo-950 max-w-xs"
-                >
-                  <option value="">Select cycle...</option>
-                  {examCycles.map((ec) => (
-                    <option key={ec.id} value={ec.id}>
-                      {ec.code} ({ec.cycle_type} · {ec.program_level ?? 'ALL'}) — {ec.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {activeStudent && !['ACTIVE', 'DETAINED'].includes(activeStudent.enrollment_status) ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-800 flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-              <span>
-                <strong>Registration Blocked:</strong> {activeStudent.full_name} ({activeStudent.registration_number}) is
-                marked <strong>{activeStudent.enrollment_status}</strong> and cannot apply for {mode} examinations.
-              </span>
-            </div>
-          ) : activeStudent && (
-            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
-              {activeStudent.enrollment_status === 'DETAINED' && (
-                <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
-                  <strong>DETAINED (NFT) Student:</strong> Eligible to register backlogs under {mode} to qualify for
-                  vertical progression / re-admission.
-                </div>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {activeStudent.full_name} ({activeStudent.registration_number}) — Eligible Unpassed Courses (Latest Attempts)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    {mode === 'SUMMER'
-                      ? 'Base ₹400 · Rule 1 (CIE Fail) ₹5,600 · Rule 2 (AB) ₹2,000 / ₹1,000 · Rule 3 (SEE Fail) ₹600'
-                      : 'Attempt 1: ₹6,000/subj · Attempt 2+: ₹3,000/subj · + ₹100 App Fee + ₹600 Grade Card Fee'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={chosenFailed.length === 0}
-                  onClick={printSpecialCycleForm}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                >
-                  <Printer className="h-3.5 w-3.5" /> Print Form
-                </button>
-              </div>
-
-              {failedCandidates.length === 0 ? (
-                <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md p-3">
-                  Zero active backlogs based on canonical latest attempts for <strong>{activeStudent.registration_number}</strong>.
-                </p>
-              ) : (
-                <>
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
-                    {failedCandidates.map((c) => {
-                      const defaultAttempt = c.priorOdeAttempts >= 1 ? 2 : 1
-                      const pickedAttempt = odeAttemptChoice[c.course_id] ?? defaultAttempt
-                      return (
-                        <div key={c.course_id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-xs">
-                          <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-[220px]">
-                            <input
-                              type="checkbox"
-                              checked={selectedFailedIds.includes(c.course_id)}
-                              onChange={() =>
-                                setSelectedFailedIds((prev) =>
-                                  prev.includes(c.course_id) ? prev.filter((x) => x !== c.course_id) : [...prev, c.course_id]
-                                )
-                              }
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-mono font-semibold text-slate-900">{c.course_code}</span>
-                            <span className="text-slate-700">{c.course_title}</span>
-                            <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
-                              {c.grade_code} · CIE {c.cie_marks} · {c.credits} Cr
-                            </span>
-                          </label>
-                          {mode === 'SUMMER' ? (
-                            <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-900">
-                              {c.summerRuleLabel}
-                            </span>
-                          ) : (
-                            <select
-                              value={pickedAttempt}
-                              onChange={(e) =>
-                                setOdeAttemptChoice((prev) => ({ ...prev, [c.course_id]: Number(e.target.value) }))
-                              }
-                              className="rounded border border-slate-300 px-2 py-1 text-xs"
-                            >
-                              <option value={1}>Attempt 1 (₹6,000)</option>
-                              <option value={2}>Attempt 2+ (₹3,000)</option>
-                            </select>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-
-                  {mode === 'SUMMER' && (
-                    <div className="rounded-md bg-slate-50 border border-slate-200 p-3 space-y-2 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          Rule 1 Credits: <strong>{summerRule1Credits} / {allowCreditOverride && canApproveCreditOverride ? 15 : 14}</strong>
-                        </span>
-                        <span className="text-sm font-bold text-indigo-700">
-                          Total Payable: ₹{summerBreakdown.total.toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                      {canApproveCreditOverride && (
-                        <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-slate-200">
-                          <label className="inline-flex items-center gap-1.5 font-medium text-amber-900">
-                            <input
-                              type="checkbox"
-                              checked={allowCreditOverride}
-                              onChange={(e) => setAllowCreditOverride(e.target.checked)}
-                              className="rounded border-amber-400 text-amber-600"
-                            />
-                            <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
-                            Principal / HOD Override: Allow 15 Credits
-                          </label>
-                          {allowCreditOverride && (
-                            <input
-                              type="text"
-                              placeholder="Approval note..."
-                              value={overrideReason}
-                              onChange={(e) => setOverrideReason(e.target.value)}
-                              className="flex-1 min-w-[180px] rounded border border-amber-300 bg-white px-2 py-1 text-xs"
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {mode === 'ODE' && (
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                      <div className="rounded bg-slate-50 border border-slate-200 p-2.5">
-                        <p className="text-slate-500">Attempt 1 ({odeSummary.att1Count} × ₹6,000)</p>
-                        <p className="text-base font-bold text-slate-900">₹{(odeSummary.att1Count * 6000).toLocaleString('en-IN')}</p>
-                      </div>
-                      <div className="rounded bg-slate-50 border border-slate-200 p-2.5">
-                        <p className="text-slate-500">Attempt 2+ ({odeSummary.att2Count} × ₹3,000)</p>
-                        <p className="text-base font-bold text-slate-900">₹{(odeSummary.att2Count * 3000).toLocaleString('en-IN')}</p>
-                      </div>
-                      <div className="rounded bg-slate-50 border border-slate-200 p-2.5">
-                        <p className="text-slate-500">App (₹100) + Grade Card (₹600)</p>
-                        <p className="text-base font-bold text-slate-900">₹{chosenFailed.length > 0 ? '700' : '0'}</p>
-                      </div>
-                      <div className="rounded bg-indigo-50 border border-indigo-200 p-2.5">
-                        <p className="text-indigo-700 font-medium">Total ODE Payable</p>
-                        <p className="text-base font-bold text-indigo-900">₹{odeSummary.total.toLocaleString('en-IN')}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <input
-                      type="text"
-                      placeholder="Optional UTR / Payment Reference"
-                      value={utrRef}
-                      onChange={(e) => setUtrRef(e.target.value.toUpperCase())}
-                      className="flex-1 min-w-[220px] rounded-md border border-slate-300 px-3 py-1.5 text-xs font-mono uppercase"
-                    />
-                    {canManage && (
-                      <button
-                        type="button"
-                        disabled={saveSpecialCycleMutation.isPending || chosenFailed.length === 0 || !activeSpecialCycle}
-                        onClick={() => saveSpecialCycleMutation.mutate()}
-                        className="rounded-md bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
-                      >
-                        {saveSpecialCycleMutation.isPending ? 'Submitting...' : `Submit ${mode} Application to COE`}
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        <SpecialCycleRegPanel
+          mode={mode}
+          targetId={targetId}
+          onTargetIdChange={(val) => {
+            setTargetId(val)
+            setSelectedFailedIds([])
+          }}
+          examCycles={examCycles}
+          activeSpecialCycle={activeSpecialCycle}
+          onSelectSpecialCycle={setSelectedSpecialCycleId}
+          activeStudent={activeStudent}
+          failedCandidates={failedCandidates}
+          selectedFailedIds={selectedFailedIds}
+          onToggleFailedCourse={(courseId) =>
+            setSelectedFailedIds((prev) =>
+              prev.includes(courseId) ? prev.filter((x) => x !== courseId) : [...prev, courseId]
+            )
+          }
+          odeAttemptChoice={odeAttemptChoice}
+          onChangeOdeAttempt={(courseId, attempt) =>
+            setOdeAttemptChoice((prev) => ({ ...prev, [courseId]: attempt }))
+          }
+          canApproveCreditOverride={canApproveCreditOverride}
+          allowCreditOverride={allowCreditOverride}
+          onAllowCreditOverrideChange={setAllowCreditOverride}
+          overrideReason={overrideReason}
+          onOverrideReasonChange={setOverrideReason}
+          utrRef={utrRef}
+          onUtrRefChange={setUtrRef}
+          canManage={canManage}
+          isSubmitting={saveSpecialCycleMutation.isPending}
+          onSubmit={() => saveSpecialCycleMutation.mutate()}
+          onPrintForm={printSpecialCycleForm}
+        />
       )}
     </div>
   )
