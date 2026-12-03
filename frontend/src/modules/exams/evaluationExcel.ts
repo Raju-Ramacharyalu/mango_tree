@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs'
+import type ExcelJS from 'exceljs'
 import Papa from 'papaparse'
 import {
   computeScriptEvaluation,
@@ -94,6 +94,8 @@ export async function exportBundleEvaluationWorkbook(params: ExcelExportParams):
   const activeScripts = scripts.filter((s) => !s.is_absent && !s.is_malpractice)
   const isDirectOmr = pattern.rule_type === 'DIRECT_OMR' || pattern.total_questions === 0
   const subparts = pattern.subparts.length > 0 ? pattern.subparts : ['total']
+
+  const { default: ExcelJS } = await import('exceljs')
 
   const wb = new ExcelJS.Workbook()
   wb.created = new Date()
@@ -326,6 +328,7 @@ async function readFileToMatrix(file: File): Promise<Array<Array<string | number
   }
 
   const buf = await file.arrayBuffer()
+  const { default: ExcelJS } = await import('exceljs')
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(buf)
   const ws = wb.getWorksheet('Marks Entry') ?? wb.worksheets[0]

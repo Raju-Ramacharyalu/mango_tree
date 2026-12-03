@@ -1,5 +1,4 @@
-import ExcelJS from 'exceljs'
-import JSZip from 'jszip'
+import type ExcelJS from 'exceljs'
 import type { ExamCourseResultItem, ExamCycle, ExamSemesterResultItem } from '@/types/exams'
 import {
   fetchInstitutionAcademicPolicy,
@@ -740,6 +739,7 @@ export async function exportA3MasterLedgerWorkbook(params: {
     throw new Error('No course-level marks loaded yet for this filter. Wait for the Marks Ledger to finish loading and retry.')
   }
 
+  const { default: ExcelJS } = await import('exceljs')
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Mango Tree ERP'
   wb.created = new Date()
@@ -902,6 +902,7 @@ export async function exportSplitA3LedgersZip(params: {
   if (buckets.length === 0) {
     throw new Error('No course-level marks loaded yet for this filter. Wait for the Marks Ledger to finish loading and retry.')
   }
+  const [{ default: ExcelJS }, { default: JSZip }] = await Promise.all([import('exceljs'), import('jszip')])
   const zip = new JSZip()
 
   for (const b of buckets) {
@@ -927,6 +928,7 @@ export async function exportRankListWorkbook(params: {
   branchLabel: string
 }): Promise<void> {
   const { institutionName, cycle, rows, branchLabel } = params
+  const { default: ExcelJS } = await import('exceljs')
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Mango Tree ERP'
   const ws = wb.addWorksheet('Merit Rank List', {

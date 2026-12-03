@@ -1,25 +1,32 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Calendar, Receipt, Users, CheckCircle2, ClipboardList, Ticket } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess, type ExamTabId } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
-import { ExamCyclesTab } from './ExamCyclesTab'
-import { FeeRulesTab } from './FeeRulesTab'
-import { RegistrationsTab } from './RegistrationsTab'
-import { TimetableTab } from './TimetableTab'
-import { AppearingListsTab } from './AppearingListsTab'
-import { HallTicketsTab } from './HallTicketsTab'
-import { RoomAllotmentsTab } from './RoomAllotmentsTab'
-import { LabExamsTab } from './LabExamsTab'
-import { ExamDayFormsTab } from './ExamDayFormsTab'
-import { BundlesDecodingTab } from './BundlesDecodingTab'
-import { EvaluationDeskTab } from './EvaluationDeskTab'
-import { ResultsProcessingTab } from './ResultsProcessingTab'
-import { RevaluationEngineTab } from '@/modules/analytics/RevaluationEngineTab'
-import { SemesterPromotionTab } from '@/modules/academics/SemesterPromotionTab'
 import { cn } from '@/utils/cn'
+
+const ExamCyclesTab = lazy(() => import('./ExamCyclesTab').then((m) => ({ default: m.ExamCyclesTab })))
+const FeeRulesTab = lazy(() => import('./FeeRulesTab').then((m) => ({ default: m.FeeRulesTab })))
+const RegistrationsTab = lazy(() => import('./RegistrationsTab').then((m) => ({ default: m.RegistrationsTab })))
+const TimetableTab = lazy(() => import('./TimetableTab').then((m) => ({ default: m.TimetableTab })))
+const AppearingListsTab = lazy(() => import('./AppearingListsTab').then((m) => ({ default: m.AppearingListsTab })))
+const HallTicketsTab = lazy(() => import('./HallTicketsTab').then((m) => ({ default: m.HallTicketsTab })))
+const RoomAllotmentsTab = lazy(() => import('./RoomAllotmentsTab').then((m) => ({ default: m.RoomAllotmentsTab })))
+const LabExamsTab = lazy(() => import('./LabExamsTab').then((m) => ({ default: m.LabExamsTab })))
+const ExamDayFormsTab = lazy(() => import('./ExamDayFormsTab').then((m) => ({ default: m.ExamDayFormsTab })))
+const BundlesDecodingTab = lazy(() => import('./BundlesDecodingTab').then((m) => ({ default: m.BundlesDecodingTab })))
+const EvaluationDeskTab = lazy(() => import('./EvaluationDeskTab').then((m) => ({ default: m.EvaluationDeskTab })))
+const ResultsProcessingTab = lazy(() =>
+  import('./ResultsProcessingTab').then((m) => ({ default: m.ResultsProcessingTab }))
+)
+const RevaluationEngineTab = lazy(() =>
+  import('@/modules/analytics/RevaluationEngineTab').then((m) => ({ default: m.RevaluationEngineTab }))
+)
+const SemesterPromotionTab = lazy(() =>
+  import('@/modules/academics/SemesterPromotionTab').then((m) => ({ default: m.SemesterPromotionTab }))
+)
 
 const EXAM_TAB_DEFS: Array<{ id: ExamTabId; label: string }> = [
   { id: 'cycles', label: 'Exam Cycles' },
@@ -37,6 +44,14 @@ const EXAM_TAB_DEFS: Array<{ id: ExamTabId; label: string }> = [
   { id: 'revaluation', label: 'Revaluation Engine' },
   { id: 'promotion', label: 'Semester Promotion' },
 ]
+
+function TabLoadingFallback() {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+      Loading examination module...
+    </div>
+  )
+}
 
 export function ExamsPage() {
   const [activeTab, setActiveTab] = useState<ExamTabId>('cycles')
@@ -258,117 +273,119 @@ export function ExamsPage() {
         ))}
       </div>
 
-      {activeTab === 'cycles' && (
-        <ExamCyclesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageCycles} />
-      )}
-      {activeTab === 'fees' && (
-        <FeeRulesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageCycles} />
-      )}
-      {activeTab === 'registrations' && (
-        <RegistrationsTab
-          institutionId={activeInstitutionId}
-          cycle={activeCycle}
-          canManage={canManageRegistrations}
-          canDelete={canManageCycles}
-        />
-      )}
-      {activeTab === 'timetable' && (
-        <TimetableTab
-          institutionId={activeInstitutionId}
-          cycle={activeCycle}
-          canManage={canManageRegistrations}
-          canDelete={canManageCycles}
-        />
-      )}
-      {activeTab === 'appearing' && (
-        <AppearingListsTab
-          institutionId={activeInstitutionId}
-          institutionName={activeMembership?.institution.name ?? 'Institution'}
-          cycle={activeCycle}
-        />
-      )}
-      {activeTab === 'hall-tickets' && (
-        <HallTicketsTab
-          institutionId={activeInstitutionId}
-          cycle={activeCycle}
-          canIssue={canManageCycles}
-          canPrint={canManageRegistrations}
-        />
-      )}
-      {activeTab === 'allotments' && (
-        <RoomAllotmentsTab
-          institutionId={activeInstitutionId}
-          cycle={activeCycle}
-          canManage={canManageRegistrations}
-          canDelete={canManageCycles}
-        />
-      )}
-      {activeTab === 'lab-exams' && (
-        <LabExamsTab
-          institutionId={activeInstitutionId}
-          institutionName={activeMembership?.institution.name ?? 'Institution'}
-          cycle={activeCycle}
-          canManage={canManageRegistrations}
-          canSyncResults={canPublishResults || canManageRegistrations}
-        />
-      )}
-      {activeTab === 'forms-qpds' && (
-        <ExamDayFormsTab
-          institutionId={activeInstitutionId}
-          institutionName={activeMembership?.institution.name ?? 'Institution'}
-          cycle={activeCycle}
-          canManage={canManageRegistrations}
-        />
-      )}
-      {activeTab === 'bundles' && (
-        <BundlesDecodingTab
-          institutionId={activeInstitutionId}
-          institutionName={activeMembership?.institution.name ?? 'Institution'}
-          cycle={activeCycle}
-          canDecode={canDecodeBundles}
-        />
-      )}
-      {activeTab === 'eval-desk' && (
-        <EvaluationDeskTab
-          institutionId={activeInstitutionId}
-          institutionName={activeMembership?.institution.name ?? 'Institution'}
-          cycle={activeCycle}
-          canConfigurePatterns={canDecodeBundles}
-        />
-      )}
-      {activeTab === 'results' && (
-        <ResultsProcessingTab
-          institutionId={activeInstitutionId}
-          institutionName={activeMembership?.institution.name ?? 'Institution'}
-          cycle={activeCycle}
-          canEnterCie={canManageRegistrations}
-          canPublish={canPublishResults}
-        />
-      )}
-      {activeTab === 'revaluation' && (
-        <div className="space-y-3">
-          {activeCycle && (activeCycle.status === 'ARCHIVED' || activeCycle.status === 'COMPLETED') && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-              <strong>Archived Cycle (Read-Only):</strong> Revaluation updates are locked for{' '}
-              <strong>{activeCycle.code}</strong>. Reopen the cycle in <strong>Exam Cycles</strong> to process new revaluation entries.
-            </div>
-          )}
-          <RevaluationEngineTab
+      <Suspense fallback={<TabLoadingFallback />}>
+        {activeTab === 'cycles' && (
+          <ExamCyclesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageCycles} />
+        )}
+        {activeTab === 'fees' && (
+          <FeeRulesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageCycles} />
+        )}
+        {activeTab === 'registrations' && (
+          <RegistrationsTab
             institutionId={activeInstitutionId}
             cycle={activeCycle}
-            canProcess={
-              canPublishResults &&
-              !(activeCycle && (activeCycle.status === 'ARCHIVED' || activeCycle.status === 'COMPLETED'))
-            }
+            canManage={canManageRegistrations}
+            canDelete={canManageCycles}
           />
-        </div>
-      )}
-      {activeTab === 'promotion' && (
-        <SemesterPromotionTab
-          institutionId={activeInstitutionId}
-          canManage={canPublishResults}
-        />
-      )}
+        )}
+        {activeTab === 'timetable' && (
+          <TimetableTab
+            institutionId={activeInstitutionId}
+            cycle={activeCycle}
+            canManage={canManageRegistrations}
+            canDelete={canManageCycles}
+          />
+        )}
+        {activeTab === 'appearing' && (
+          <AppearingListsTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+          />
+        )}
+        {activeTab === 'hall-tickets' && (
+          <HallTicketsTab
+            institutionId={activeInstitutionId}
+            cycle={activeCycle}
+            canIssue={canManageCycles}
+            canPrint={canManageRegistrations}
+          />
+        )}
+        {activeTab === 'allotments' && (
+          <RoomAllotmentsTab
+            institutionId={activeInstitutionId}
+            cycle={activeCycle}
+            canManage={canManageRegistrations}
+            canDelete={canManageCycles}
+          />
+        )}
+        {activeTab === 'lab-exams' && (
+          <LabExamsTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canManage={canManageRegistrations}
+            canSyncResults={canPublishResults || canManageRegistrations}
+          />
+        )}
+        {activeTab === 'forms-qpds' && (
+          <ExamDayFormsTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canManage={canManageRegistrations}
+          />
+        )}
+        {activeTab === 'bundles' && (
+          <BundlesDecodingTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canDecode={canDecodeBundles}
+          />
+        )}
+        {activeTab === 'eval-desk' && (
+          <EvaluationDeskTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canConfigurePatterns={canDecodeBundles}
+          />
+        )}
+        {activeTab === 'results' && (
+          <ResultsProcessingTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canEnterCie={canManageRegistrations}
+            canPublish={canPublishResults}
+          />
+        )}
+        {activeTab === 'revaluation' && (
+          <div className="space-y-3">
+            {activeCycle && (activeCycle.status === 'ARCHIVED' || activeCycle.status === 'COMPLETED') && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+                <strong>Archived Cycle (Read-Only):</strong> Revaluation updates are locked for{' '}
+                <strong>{activeCycle.code}</strong>. Reopen the cycle in <strong>Exam Cycles</strong> to process new revaluation entries.
+              </div>
+            )}
+            <RevaluationEngineTab
+              institutionId={activeInstitutionId}
+              cycle={activeCycle}
+              canProcess={
+                canPublishResults &&
+                !(activeCycle && (activeCycle.status === 'ARCHIVED' || activeCycle.status === 'COMPLETED'))
+              }
+            />
+          </div>
+        )}
+        {activeTab === 'promotion' && (
+          <SemesterPromotionTab
+            institutionId={activeInstitutionId}
+            canManage={canPublishResults}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }
