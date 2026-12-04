@@ -16,7 +16,7 @@ import {
 import { supabase } from '@/services/supabase'
 import { cn } from '@/utils/cn'
 import type { AdmissionDocumentsChecklist } from './types'
-import { DOCUMENT_ITEMS, getQuotasForInstitution } from './helpers'
+import { DOCUMENT_ITEMS } from './helpers'
 import {
   COUNSELLING_ROUND_OPTIONS,
   KIOSK_LANE_META,
@@ -24,6 +24,11 @@ import {
   type KioskTokenStatus,
   type KioskVisitLane,
 } from './kioskHelpers'
+import {
+  ENTRY_QUALIFICATION_OPTIONS,
+  getNormalizedQuotaOptions,
+  normalizeAdmittingPrograms,
+} from './programDisplay'
 import { renderQrSvgString } from './qrSvg'
 
 interface PublicKioskContext {
@@ -76,6 +81,7 @@ export function AdmissionsKioskPage() {
   const [counsellingRound, setCounsellingRound] = useState<KioskCounsellingRound>(
     roundParam && COUNSELLING_ROUND_OPTIONS.some((r) => r.id === roundParam) ? roundParam : 'ROUND_1'
   )
+  const [entryLevel, setEntryLevel] = useState<'UG_PUC' | 'UG_DIPLOMA' | 'PG_DEGREE'>('UG_PUC')
   const [targetInstitutionId, setTargetInstitutionId] = useState('')
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')
@@ -83,7 +89,6 @@ export function AdmissionsKioskPage() {
   const [parentPhone, setParentPhone] = useState('')
   const [city, setCity] = useState('Bengaluru')
   const [admissionQuota, setAdmissionQuota] = useState('CET')
-  const [qualifyingExam] = useState('12th / II PUC')
   const [qualifyingPct, setQualifyingPct] = useState('')
   const [entranceRank, setEntranceRank] = useState('')
   const [preferredBranches, setPreferredBranches] = useState<string[]>([])
@@ -134,20 +139,41 @@ export function AdmissionsKioskPage() {
     [ctx, targetInstitutionId]
   )
 
-  const instPrograms = useMemo(
-    () => (ctx?.programs ?? []).filter((p) => p.institution_id === selectedInst?.id),
+  const entryMeta = useMemo(
+    () => ENTRY_QUALIFICATION_OPTIONS.find((e) => e.id === entryLevel) ?? ENTRY_QUALIFICATION_OPTIONS[0],
+    [entryLevel]
+  )
+
+  const allNormalizedPrograms = useMemo(
+    () =>
+      normalizeAdmittingPrograms(
+        (ctx?.programs ?? []).filter((p) => p.institution_id === selectedInst?.id)
+      ),
     [ctx, selectedInst?.id]
   )
 
-  const quotaOptions = useMemo(() => getQuotasForInstitution(selectedInst), [selectedInst])
+  const visiblePrograms = useMemo(() => {
+    const byLevel = allNormalizedPrograms.filter((p) => p.level === entryMeta.targetLevel)
+    return byLevel.length > 0 ? byLevel : allNormalizedPrograms
+  }, [allNormalizedPrograms, entryMeta.targetLevel])
+
+  const quotaOptions = useMemo(
+    () => getNormalizedQuotaOptions(selectedInst, entryLevel),
+    [selectedInst, entryLevel]
+  )
 
   useEffect(() => {
-    if (lane === 'AMBER_MANAGEMENT' && quotaOptions.includes('MANAGEMENT')) {
+    if (lane === 'AMBER_MANAGEMENT' && quotaOptions.some((q) => q.value === 'MANAGEMENT')) {
       setAdmissionQuota('MANAGEMENT')
-    } else if (!quotaOptions.includes(admissionQuota)) {
-      setAdmissionQuota(quotaOptions[0] ?? 'MANAGEMENT')
+    } else if (!quotaOptions.some((q) => q.value === admissionQuota)) {
+      setAdmissionQuota(quotaOptions[0]?.value ?? 'MANAGEMENT')
     }
   }, [lane, quotaOptions, admissionQuota])
+
+  useEffect(() => {
+    const validCodes = new Set(visiblePrograms.map((p) => p.code))
+    setPreferredBranches((prev) => prev.filter((c) => validCodes.has(c)))
+  }, [visiblePrograms])
 
   const { data: liveStatus, refetch: refetchStatus } = useQuery({
     queryKey: ['public_kiosk_token_status', tokenPass?.application_id, tokenPass?.queue_token],
@@ -179,7 +205,7 @@ export function AdmissionsKioskPage() {
       if (!fullName.trim()) throw new Error('Please enter your full name.')
       if (digits.length < 10) throw new Error('Please enter a valid 10-digit mobile number.')
 
-      const primaryProg = instPrograms.find((p) => p.code === preferredBranches[0]) ?? null
+      const primaryProg = visiblePrograms.find((p) => p.code === preferredBranches[0]) ?? null
 
       const { data, error } = await supabase.rpc('submit_kiosk_enquiry_atomic', {
         p_target_institution_id: selectedInst.id,
@@ -195,7 +221,7 @@ export function AdmissionsKioskPage() {
         p_target_program_code: primaryProg?.code ?? preferredBranches[0] ?? null,
         p_preferred_branches: preferredBranches,
         p_admission_quota: admissionQuota,
-        p_qualifying_exam: qualifyingExam.trim() || null,
+        p_qualifying_exam: entryMeta.qualifyingExam,
         p_qualifying_percentage: qualifyingPct ? Number(qualifyingPct) : null,
         p_entrance_rank: entranceRank.trim() || null,
         p_documents_checklist: docsChecklist,
@@ -273,7 +299,7 @@ export function AdmissionsKioskPage() {
           </h1>
           <p className="text-xs text-indigo-200">
             {ctx && ctx.institutions.length > 1
-              ? ctx.institutions.map((i) => i.code).join(' · ') + ' — Instant Digital Queue Token'
+              ? ctx.institutions.map((i) => i.short_name || i.name).join(' · ')
               : selectedInst?.university_affiliation ?? 'Register in 60 seconds · No Queue Waiting'}
           </p>
         </div>
@@ -383,8 +409,10 @@ export function AdmissionsKioskPage() {
                           : 'border-slate-200 bg-white text-slate-700'
                       )}
                     >
-                      <p className="font-bold text-xs">{inst.short_name || inst.code}</p>
-                      <p className="text-[10px] opacity-75 truncate">{inst.name}</p>
+                      <p className="font-bold text-xs">{inst.name}</p>
+                      <p className="text-[10px] opacity-75 truncate">
+                        {inst.university_affiliation || inst.institution_type}
+                      </p>
                     </button>
                   ))}
                 </div>
@@ -426,6 +454,21 @@ export function AdmissionsKioskPage() {
                 />
               </div>
 
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Applying For (Entry Level)</label>
+                <select
+                  value={entryLevel}
+                  onChange={(e) => setEntryLevel(e.target.value as 'UG_PUC' | 'UG_DIPLOMA' | 'PG_DEGREE')}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-medium"
+                >
+                  {ENTRY_QUALIFICATION_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Counselling Round</label>
                 <select
@@ -449,15 +492,17 @@ export function AdmissionsKioskPage() {
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
                 >
                   {quotaOptions.map((q) => (
-                    <option key={q} value={q}>
-                      {q}
+                    <option key={q.value} value={q.value}>
+                      {q.label}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">12th / PUC / Diploma %</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {entryLevel === 'PG_DEGREE' ? 'Degree % / CGPA' : entryLevel === 'UG_DIPLOMA' ? 'Diploma %' : '12th / II PUC %'}
+                </label>
                 <input
                   type="number"
                   step="0.1"
@@ -471,7 +516,9 @@ export function AdmissionsKioskPage() {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">KCET / COMEDK / PGCET Rank</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {entryLevel === 'PG_DEGREE' ? 'PGCET / KMAT / MAT Rank' : entryLevel === 'UG_DIPLOMA' ? 'DCET Rank' : 'KCET / COMEDK Rank'}
+                </label>
                 <input
                   value={entranceRank}
                   onChange={(e) => setEntranceRank(e.target.value)}
@@ -501,29 +548,44 @@ export function AdmissionsKioskPage() {
               </div>
             </div>
 
-            {instPrograms.length > 0 && (
-              <div className="space-y-1.5">
-                <label className="block font-bold text-slate-800 flex items-center gap-1">
-                  <GraduationCap className="h-4 w-4 text-indigo-600" />
-                  Preferred Branches / Programs (Tap up to 3)
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {instPrograms.map((p) => {
-                    const active = preferredBranches.includes(p.code)
+            {visiblePrograms.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block font-bold text-slate-800 flex items-center gap-1">
+                    <GraduationCap className="h-4 w-4 text-indigo-600" />
+                    Preferred Courses / Branches (Select up to 3)
+                  </label>
+                  <span className="text-[10px] font-semibold text-indigo-700">
+                    {preferredBranches.length}/3 selected
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-0.5">
+                  {visiblePrograms.map((p) => {
+                    const rankIdx = preferredBranches.indexOf(p.code)
+                    const active = rankIdx !== -1
                     return (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => toggleBranch(p.code)}
                         className={cn(
-                          'rounded-full px-3 py-1.5 text-[11px] font-bold border transition',
+                          'w-full rounded-lg px-3 py-2 text-left border transition flex items-center justify-between gap-2',
                           active
-                            ? 'bg-indigo-600 text-white border-indigo-600'
-                            : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                            : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
                         )}
                       >
-                        {p.code}
-                        {active ? ` #${preferredBranches.indexOf(p.code) + 1}` : ''}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold leading-snug">{p.displayName}</p>
+                        </div>
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-[10px] font-extrabold shrink-0',
+                            active ? 'bg-white text-indigo-700' : 'bg-white border border-slate-300 text-slate-600'
+                          )}
+                        >
+                          {active ? `Choice #${rankIdx + 1}` : p.shortTag}
+                        </span>
                       </button>
                     )
                   })}

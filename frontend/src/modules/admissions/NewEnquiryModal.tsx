@@ -7,6 +7,7 @@ import type {
   AdmissionsGroupScope,
 } from './types'
 import { getQuotasForInstitution, SOURCE_CHANNELS } from './helpers'
+import { getQuotaLabel, normalizeAdmittingPrograms } from './programDisplay'
 
 export interface CreateApplicationFormPayload {
   targetInstitutionId: string
@@ -95,7 +96,7 @@ export function NewEnquiryModal({
   )
 
   const instPrograms = useMemo(
-    () => scope.programs.filter((p) => p.institution_id === targetInstitutionId),
+    () => normalizeAdmittingPrograms(scope.programs.filter((p) => p.institution_id === targetInstitutionId)),
     [scope.programs, targetInstitutionId]
   )
 
@@ -220,7 +221,7 @@ export function NewEnquiryModal({
                 <option value="">Undecided / General</option>
                 {instPrograms.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.code} — {p.name} ({p.program_level})
+                    {p.displayName} ({p.shortTag} · {p.level})
                   </option>
                 ))}
               </select>
@@ -234,7 +235,7 @@ export function NewEnquiryModal({
               >
                 {quotaOptions.map((q) => (
                   <option key={q} value={q}>
-                    {q}
+                    {getQuotaLabel(q)}
                   </option>
                 ))}
               </select>
