@@ -23,6 +23,7 @@ import {
   Briefcase,
   Smartphone,
   UserCheck,
+  UserPlus,
   TrendingUp,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
@@ -73,8 +74,11 @@ const NAV_GROUPS: NavGroupDef[] = [
   },
   {
     id: 'front-office',
-    title: 'Front Office & Fee Desk',
-    items: [{ to: '/front-office', label: 'Front Office Desk', icon: Store }],
+    title: 'Admissions & Front Office',
+    items: [
+      { to: '/admissions', label: 'Group Admissions', icon: UserPlus },
+      { to: '/front-office', label: 'Front Office Desk', icon: Store },
+    ],
   },
   {
     id: 'portals',

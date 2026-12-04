@@ -22,6 +22,9 @@ const UsersPage = lazy(() =>
 const AcademicsPage = lazy(() =>
   import('@/modules/academics/AcademicsPage').then((m) => ({ default: m.AcademicsPage }))
 )
+const AdmissionsPage = lazy(() =>
+  import('@/modules/admissions/AdmissionsPage').then((m) => ({ default: m.AdmissionsPage }))
+)
 const FrontOfficePage = lazy(() =>
   import('@/modules/front-office/FrontOfficePage').then((m) => ({ default: m.FrontOfficePage }))
 )
@@ -238,6 +241,14 @@ function AppRoutes() {
           element={
             <TierRouteGuard path="/student-portal">
               <StudentPortalPage />
+            </TierRouteGuard>
+          }
+        />
+        <Route
+          path="/admissions"
+          element={
+            <TierRouteGuard path="/admissions">
+              <AdmissionsPage />
             </TierRouteGuard>
           }
         />

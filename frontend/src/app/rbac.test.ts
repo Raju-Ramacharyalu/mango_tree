@@ -167,5 +167,27 @@ describe('resolveUserAccess role-based views & isolation', () => {
     expect(stu.defaultHomePath).toBe('/student-portal')
     expect(stu.canAccessRoute('/')).toBe(false)
     expect(stu.canAccessRoute('/student-portal')).toBe(true)
+
+    const counselor = resolveUserAccess({
+      platformRoles: [],
+      activeMembership: makeMembership(['ADMISSIONS_COUNSELOR'], null),
+      context: 'INSTITUTION',
+      previewTier: 'ALL',
+    })
+    expect(counselor.defaultHomePath).toBe('/admissions')
+    expect(counselor.canAccessRoute('/admissions')).toBe(true)
+    expect(counselor.admissionsCapabilities.canCreateEnquiry).toBe(true)
+    expect(counselor.admissionsCapabilities.canApproveSeat).toBe(false)
+    expect(counselor.admissionsCapabilities.canAdmitStudent).toBe(false)
+
+    const admHead = resolveUserAccess({
+      platformRoles: [],
+      activeMembership: makeMembership(['ADMISSIONS_HEAD'], null),
+      context: 'INSTITUTION',
+      previewTier: 'ALL',
+    })
+    expect(admHead.canAccessRoute('/admissions')).toBe(true)
+    expect(admHead.admissionsCapabilities.canApproveSeat).toBe(true)
+    expect(admHead.admissionsCapabilities.canAdmitStudent).toBe(true)
   })
 })

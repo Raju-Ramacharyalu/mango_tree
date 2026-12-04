@@ -156,6 +156,12 @@ export interface ResolvedWorkspaceAccess {
     canCreateIndents: boolean
     canApproveOrIssueIndents: boolean
   }
+  admissionsCapabilities: {
+    canCreateEnquiry: boolean
+    canCollectFee: boolean
+    canApproveSeat: boolean
+    canAdmitStudent: boolean
+  }
 }
 
 function getTierForRole(role: RoleDescriptor): WorkspaceTier {
@@ -307,6 +313,11 @@ export function resolveUserAccess(params: {
   let canCreateIndents = false
   let canApproveOrIssueIndents = false
 
+  let canCreateEnquiry = false
+  let canCollectAdmissionFee = false
+  let canApproveSeat = false
+  let canAdmitStudent = false
+
   let defaultHomePath = '/'
 
   if (context === 'PLATFORM') {
@@ -326,6 +337,7 @@ export function resolveUserAccess(params: {
       '/exams',
       '/qp-vault',
       '/operations',
+      '/admissions',
       '/front-office',
       '/faculty-portal',
       '/student-portal',
@@ -357,9 +369,13 @@ export function resolveUserAccess(params: {
     canManageExamDuties = true
     canCreateIndents = true
     canApproveOrIssueIndents = true
+    canCreateEnquiry = true
+    canCollectAdmissionFee = true
+    canApproveSeat = true
+    canAdmitStudent = true
   } else if (isPreviewMode) {
     if (effectiveTier === 'MANAGEMENT') {
-      for (const r of ['/', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
+      for (const r of ['/', '/admissions', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
         routes.add(r)
       }
       ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -367,7 +383,7 @@ export function resolveUserAccess(params: {
       operationsTabs.add('mis')
       ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
     } else if (effectiveTier === 'LEAD_TEAM') {
-      for (const r of ['/', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
+      for (const r of ['/', '/admissions', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
         routes.add(r)
       }
       ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -380,7 +396,7 @@ export function resolveUserAccess(params: {
       canNominateDuties = true
       canCreateIndents = true
     } else {
-      for (const r of ['/', '/faculty-portal', '/front-office', '/operations', '/student-portal', '/exams']) {
+      for (const r of ['/', '/admissions', '/faculty-portal', '/front-office', '/operations', '/student-portal', '/exams']) {
         routes.add(r)
       }
       ;(['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'eval-desk'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -396,7 +412,7 @@ export function resolveUserAccess(params: {
     }
   } else {
     if (isManagementOnly) {
-      for (const r of ['/', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/front-office', '/audit-logs']) {
+      for (const r of ['/', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/admissions', '/front-office', '/audit-logs']) {
         routes.add(r)
       }
       ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -416,6 +432,7 @@ export function resolveUserAccess(params: {
         '/exams',
         '/qp-vault',
         '/operations',
+        '/admissions',
         '/front-office',
         '/faculty-portal',
         '/student-portal',
@@ -436,6 +453,8 @@ export function resolveUserAccess(params: {
       canApproveCreditOverride = true
       canManageExamDuties = true
       canApproveOrIssueIndents = true
+      canApproveSeat = true
+      canAdmitStudent = true
     }
 
     if (isCoe) {
@@ -511,7 +530,7 @@ export function resolveUserAccess(params: {
     }
 
     if (isFinanceController) {
-      for (const r of ['/', '/front-office', '/exams', '/analytics', '/operations', '/audit-logs']) {
+      for (const r of ['/', '/admissions', '/front-office', '/exams', '/analytics', '/operations', '/audit-logs']) {
         routes.add(r)
       }
       ;(['payments-hub', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
@@ -521,11 +540,14 @@ export function resolveUserAccess(params: {
       canManagePayments = true
       canReconcilePayments = true
       canApproveOrIssueIndents = true
+      canCollectAdmissionFee = true
     }
 
     if (isFinanceClerk) {
+      routes.add('/admissions')
       routes.add('/front-office')
       routes.add('/exams')
+      canCollectAdmissionFee = true
       frontOfficeTabs.add('payments-hub')
       ;(['fees', 'registrations'] as ExamTabId[]).forEach((t) => examTabs.add(t))
       canManagePayments = true
@@ -534,15 +556,22 @@ export function resolveUserAccess(params: {
     }
 
     if (isFrontOffice) {
+      routes.add('/admissions')
       routes.add('/front-office')
       routes.add('/student-portal')
       ;(['registrations', 'status-roster', 'identity-desk'] as FrontOfficeTabId[]).forEach((t) =>
         frontOfficeTabs.add(t)
       )
+      canCreateEnquiry = true
+      canCollectAdmissionFee = true
+      if (hasRole('FRONT_OFFICE', 'ADMISSIONS_HEAD')) {
+        canAdmitStudent = true
+      }
       if (isAdmissionsHead) {
         routes.add('/')
         frontOfficeTabs.add('payments-hub')
         canApproveCreditOverride = true
+        canApproveSeat = true
       }
       canManageFoRegistrations = true
       canManageStudentStatus = true
@@ -622,6 +651,8 @@ export function resolveUserAccess(params: {
       defaultHomePath = '/'
     } else if (isExamStaff) {
       defaultHomePath = '/exams'
+    } else if (hasRole('ADMISSIONS_COUNSELOR', 'ADMISSIONS_HEAD')) {
+      defaultHomePath = '/admissions'
     } else if (isFrontOffice || isFinanceClerk) {
       defaultHomePath = '/front-office'
     } else if (isOperationsStaff) {
@@ -674,6 +705,12 @@ export function resolveUserAccess(params: {
       canManageExamDuties,
       canCreateIndents,
       canApproveOrIssueIndents,
+    },
+    admissionsCapabilities: {
+      canCreateEnquiry,
+      canCollectFee: canCollectAdmissionFee,
+      canApproveSeat,
+      canAdmitStudent,
     },
   }
 }
