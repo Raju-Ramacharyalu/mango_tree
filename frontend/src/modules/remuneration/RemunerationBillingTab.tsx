@@ -15,7 +15,7 @@ import type { ExamCycle } from '@/types/exams'
 import { cn } from '@/utils/cn'
 import type { RemunerationBillRow, RemunerationCategory, RemunerationRateRow } from './types'
 import { BILL_STATUS_META, buildNeftPayoutCsv, summarizeRemunerationBills } from './helpers'
-import { RateCardModal } from './RateCardModal'
+import { RateCardModal, type CreateRatePayload, type RateDraftUpdate } from './RateCardModal'
 import { BillDetailDrawer } from './BillDetailDrawer'
 
 interface Props {
@@ -109,21 +109,96 @@ export function RemunerationBillingTab({
     onError: (err) => setErrorMsg(extractErr(err, 'Failed to generate remuneration bills')),
   })
 
-  const updateRateMutation = useMutation({
-    mutationFn: async ({ id, defaultRate, taDaAllowance }: { id: string; defaultRate: number; taDaAllowance: number }) => {
+  const saveRatesBulkMutation = useMutation({
+    mutationFn: async (updates: RateDraftUpdate[]) => {
+      for (const u of updates) {
+        const { error } = await supabase
+          .from('exam_remuneration_rates')
+          .update({
+            label: u.label,
+            unit_label: u.unit_label,
+            program_level: u.program_level,
+            cycle_type: u.cycle_type,
+            default_rate: u.default_rate,
+            min_amount: u.min_amount,
+            max_amount: u.max_amount,
+            ta_da_allowance: u.ta_da_allowance,
+            allowance_basis: u.allowance_basis,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', u.id)
+          .eq('institution_id', institutionId)
+        if (error) throw error
+      }
+      return updates.length
+    },
+    onSuccess: (count) => {
+      setErrorMsg(null)
+      setNotice(`Saved ${count} updated rate head${count === 1 ? '' : 's'}.`)
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_rates', institutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to save rate changes')),
+  })
+
+  const createRateMutation = useMutation({
+    mutationFn: async (payload: CreateRatePayload) => {
+      const { error } = await supabase.from('exam_remuneration_rates').insert({
+        institution_id: institutionId,
+        duty_category: payload.duty_category,
+        rate_code: payload.rate_code,
+        label: payload.label,
+        unit_label: payload.unit_label,
+        program_level: payload.program_level,
+        cycle_type: payload.cycle_type,
+        default_rate: payload.default_rate,
+        min_amount: payload.min_amount,
+        max_amount: payload.max_amount,
+        ta_da_allowance: payload.ta_da_allowance,
+        allowance_basis: payload.allowance_basis,
+        is_system: false,
+        is_active: true,
+      })
+      if (error) throw error
+    },
+    onSuccess: () => {
+      setErrorMsg(null)
+      setNotice('Added custom remuneration rate head.')
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_rates', institutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to create custom rate head')),
+  })
+
+  const toggleRateActiveMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
       const { error } = await supabase
         .from('exam_remuneration_rates')
-        .update({ default_rate: defaultRate, ta_da_allowance: taDaAllowance })
+        .update({ is_active: isActive, updated_at: new Date().toISOString() })
         .eq('id', id)
         .eq('institution_id', institutionId)
       if (error) throw error
     },
     onSuccess: () => {
-      setErrorMsg(null)
-      setNotice('Updated rate card.')
       queryClient.invalidateQueries({ queryKey: ['exam_remuneration_rates', institutionId] })
     },
-    onError: (err) => setErrorMsg(extractErr(err, 'Failed to update rate')),
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to update rate status')),
+  })
+
+  const deleteRateMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase
+        .from('exam_remuneration_rates')
+        .delete()
+        .eq('id', id)
+        .eq('institution_id', institutionId)
+        .eq('is_system', false)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      setErrorMsg(null)
+      setNotice('Deleted custom rate head.')
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_rates', institutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to delete custom rate head')),
   })
 
   const updateBankMutation = useMutation({
@@ -168,9 +243,13 @@ export function RemunerationBillingTab({
     mutationFn: async (args: {
       billId: string
       dutyCategory: RemunerationCategory
+      rateCode: string
       description: string
+      dutyDate: string
       quantity: number
       unitRate: number
+      minAmount: number
+      maxAmount: number | null
       allowanceAmount: number
     }) => {
       const { error } = await supabase.rpc('add_manual_remuneration_line_atomic', {
@@ -180,12 +259,16 @@ export function RemunerationBillingTab({
         p_quantity: args.quantity,
         p_unit_rate: args.unitRate,
         p_allowance_amount: args.allowanceAmount,
+        p_rate_code: args.rateCode || 'MISC_EXAM_DUTY',
+        p_duty_date: args.dutyDate || null,
+        p_min_amount: args.minAmount || 0,
+        p_max_amount: args.maxAmount,
       })
       if (error) throw error
     },
     onSuccess: (_res, vars) => {
       setErrorMsg(null)
-      setNotice('Added manual honorarium line item.')
+      setNotice('Added honorarium line item to bill.')
       queryClient.invalidateQueries({ queryKey: ['exam_remuneration_bills', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['remuneration_bill_items', vars.billId] })
     },
@@ -234,6 +317,7 @@ export function RemunerationBillingTab({
 
   const stats = useMemo(() => summarizeRemunerationBills(filteredBills), [filteredBills])
   const selectedBill = bills.find((b) => b.id === selectedBillId) ?? null
+  const activeRatesCount = rates.filter((r) => r.is_active).length
 
   const exportNeftCsv = () => {
     const csv = buildNeftPayoutCsv(filteredBills, cycle?.code ?? 'CYCLE')
@@ -264,7 +348,7 @@ export function RemunerationBillingTab({
           </h2>
           <p className="text-xs text-slate-500">
             Auto-computes invigilation, script valuation, lab internal/external examiner, and BOE QP setter bills with
-            COE → Finance approval &amp; NEFT export.
+            minimum guarantees, per-day TA/DA deduplication, COE → Finance approval &amp; NEFT export.
           </p>
         </div>
 
@@ -274,7 +358,7 @@ export function RemunerationBillingTab({
             onClick={() => setShowRatesModal(true)}
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Settings className="h-3.5 w-3.5" /> Rate Card ({rates.length})
+            <Settings className="h-3.5 w-3.5" /> Rate Card ({activeRatesCount}/{rates.length})
           </button>
           {filteredBills.length > 0 && (
             <button
@@ -458,10 +542,16 @@ export function RemunerationBillingTab({
         <RateCardModal
           rates={rates}
           canEdit={canConfigureRates}
-          isSaving={updateRateMutation.isPending}
-          onSaveRate={(id, defaultRate, taDaAllowance) =>
-            updateRateMutation.mutate({ id, defaultRate, taDaAllowance })
+          isSaving={
+            saveRatesBulkMutation.isPending ||
+            createRateMutation.isPending ||
+            toggleRateActiveMutation.isPending ||
+            deleteRateMutation.isPending
           }
+          onSaveBulk={(updates) => saveRatesBulkMutation.mutate(updates)}
+          onCreateRate={(payload) => createRateMutation.mutate(payload)}
+          onToggleActive={(id, isActive) => toggleRateActiveMutation.mutate({ id, isActive })}
+          onDeleteRate={(id) => deleteRateMutation.mutate(id)}
           onClose={() => setShowRatesModal(false)}
         />
       )}
@@ -472,6 +562,7 @@ export function RemunerationBillingTab({
           institutionName={institutionName}
           cycleCode={cycle.code}
           bill={selectedBill}
+          rates={rates}
           canEditDraft={canGenerateBills}
           canVerifyCoe={canVerifyCoe}
           canApproveFinance={canApproveFinance}

@@ -1,5 +1,9 @@
 export type RemunerationCategory = 'INVIGILATION' | 'EVALUATION' | 'LAB_EXAM' | 'QP_SETTING' | 'OTHER'
 
+export type RemunerationProgramLevel = 'ALL' | 'UG' | 'PG'
+export type RemunerationCycleType = 'ALL' | 'REGULAR' | 'SUPPLEMENTARY' | 'SUMMER' | 'ODE'
+export type AllowanceBasis = 'PER_LINE' | 'PER_DAY' | 'PER_VISIT'
+
 export type RemunerationBillStatus =
   | 'DRAFT'
   | 'COE_VERIFIED'
@@ -17,8 +21,14 @@ export interface RemunerationRateRow {
   rate_code: string
   label: string
   unit_label: string
+  program_level: RemunerationProgramLevel
+  cycle_type: RemunerationCycleType
   default_rate: number
+  min_amount: number
+  max_amount: number | null
   ta_da_allowance: number
+  allowance_basis: AllowanceBasis
+  is_system: boolean
   is_active: boolean
 }
 
@@ -63,6 +73,7 @@ export interface RemunerationBillItemRow {
   duty_category: RemunerationCategory
   rate_code: string
   description: string
+  duty_date: string | null
   quantity: number
   unit_rate: number
   allowance_amount: number

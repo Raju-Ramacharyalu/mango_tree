@@ -1,4 +1,4 @@
-import type { RemunerationBillRow, RemunerationBillStatus } from './types'
+import type { RemunerationBillRow, RemunerationBillStatus, RemunerationCategory } from './types'
 
 export const BILL_STATUS_META: Record<RemunerationBillStatus, { label: string; cls: string }> = {
   DRAFT: { label: 'Draft (COE)', cls: 'bg-slate-100 text-slate-700' },
@@ -7,6 +7,64 @@ export const BILL_STATUS_META: Record<RemunerationBillStatus, { label: string; c
   PAID: { label: 'Paid', cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200' },
   ON_HOLD: { label: 'On Hold', cls: 'bg-orange-50 text-orange-800' },
   CANCELLED: { label: 'Cancelled', cls: 'bg-red-50 text-red-700' },
+}
+
+export function computeDutyLineTotal(params: {
+  quantity: number
+  unitRate: number
+  minAmount?: number | null
+  maxAmount?: number | null
+  allowanceAmount?: number | null
+}): {
+  baseAmount: number
+  effectivePay: number
+  allowance: number
+  lineTotal: number
+  minApplied: boolean
+  maxApplied: boolean
+} {
+  const qty = Math.max(0, Number(params.quantity) || 0)
+  const rate = Math.max(0, Number(params.unitRate) || 0)
+  const floor = Math.max(0, Number(params.minAmount) || 0)
+  const cap =
+    params.maxAmount !== null && params.maxAmount !== undefined && String(params.maxAmount) !== ''
+      ? Math.max(0, Number(params.maxAmount))
+      : null
+  const allowance = Math.max(0, Number(params.allowanceAmount) || 0)
+
+  const baseAmount = Number((qty * rate).toFixed(2))
+  let effectivePay = baseAmount
+  let minApplied = false
+  let maxApplied = false
+
+  if (floor > 0 && effectivePay < floor) {
+    effectivePay = floor
+    minApplied = true
+  }
+  if (cap !== null && cap > 0 && effectivePay > cap) {
+    effectivePay = cap
+    maxApplied = true
+  }
+
+  return {
+    baseAmount,
+    effectivePay: Number(effectivePay.toFixed(2)),
+    allowance: Number(allowance.toFixed(2)),
+    lineTotal: Number((effectivePay + allowance).toFixed(2)),
+    minApplied,
+    maxApplied,
+  }
+}
+
+export function buildCustomRateCode(category: RemunerationCategory, label: string): string {
+  const catPrefix = category.replace(/[^A-Z]/g, '').slice(0, 6) || 'CUSTOM'
+  const slug = label
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 20)
+  return `CUST_${catPrefix}_${slug || 'HEAD'}`
 }
 
 export function computeNetPayable(gross: number, allowance: number, deduction: number): number {

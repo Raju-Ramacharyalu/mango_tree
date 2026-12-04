@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { RemunerationBillRow } from './types'
-import { buildNeftPayoutCsv, computeNetPayable, summarizeRemunerationBills } from './helpers'
+import {
+  buildCustomRateCode,
+  buildNeftPayoutCsv,
+  computeDutyLineTotal,
+  computeNetPayable,
+  summarizeRemunerationBills,
+} from './helpers'
 
 function makeBill(overrides: Partial<RemunerationBillRow>): RemunerationBillRow {
   return {
@@ -39,6 +45,45 @@ function makeBill(overrides: Partial<RemunerationBillRow>): RemunerationBillRow 
 }
 
 describe('remuneration billing helpers', () => {
+  it('computes duty line totals with minimum guarantee floor, max cap, and TA/DA', () => {
+    const smallBatch = computeDutyLineTotal({
+      quantity: 5,
+      unitRate: 30,
+      minAmount: 500,
+      maxAmount: null,
+      allowanceAmount: 500,
+    })
+    expect(smallBatch).toEqual({
+      baseAmount: 150,
+      effectivePay: 500,
+      allowance: 500,
+      lineTotal: 1000,
+      minApplied: true,
+      maxApplied: false,
+    })
+
+    const cappedBatch = computeDutyLineTotal({
+      quantity: 80,
+      unitRate: 30,
+      minAmount: 500,
+      maxAmount: 1800,
+      allowanceAmount: 0,
+    })
+    expect(cappedBatch).toEqual({
+      baseAmount: 2400,
+      effectivePay: 1800,
+      allowance: 0,
+      lineTotal: 1800,
+      minApplied: false,
+      maxApplied: true,
+    })
+  })
+
+  it('generates clean uppercase custom rate codes', () => {
+    expect(buildCustomRateCode('OTHER', 'Flying Squad Visit')).toBe('CUST_OTHER_FLYING_SQUAD_VISIT')
+    expect(buildCustomRateCode('QP_SETTING', 'BOE Chair / Proofing')).toBe('CUST_QPSETT_BOE_CHAIR_PROOFING')
+  })
+
   it('computes net payable with floor at zero', () => {
     expect(computeNetPayable(1800, 500, 200)).toBe(2100)
     expect(computeNetPayable(500, 0, 900)).toBe(0)

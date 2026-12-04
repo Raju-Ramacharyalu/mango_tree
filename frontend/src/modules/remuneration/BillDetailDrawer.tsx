@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, CreditCard, Plus, Printer, RotateCcw, Save, ShieldCheck, X } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { cn } from '@/utils/cn'
-import type { RemunerationBillItemRow, RemunerationBillRow, RemunerationCategory } from './types'
-import { BILL_STATUS_META } from './helpers'
+import type { RemunerationBillItemRow, RemunerationBillRow, RemunerationCategory, RemunerationRateRow } from './types'
+import { BILL_STATUS_META, computeDutyLineTotal } from './helpers'
 import { printRemunerationVoucherPdf } from './remunerationPrint'
 
 interface Props {
@@ -12,6 +12,7 @@ interface Props {
   institutionName: string
   cycleCode: string
   bill: RemunerationBillRow
+  rates: RemunerationRateRow[]
   canEditDraft: boolean
   canVerifyCoe: boolean
   canApproveFinance: boolean
@@ -28,9 +29,13 @@ interface Props {
   }) => void
   onAddManualLine: (line: {
     dutyCategory: RemunerationCategory
+    rateCode: string
     description: string
+    dutyDate: string
     quantity: number
     unitRate: number
+    minAmount: number
+    maxAmount: number | null
     allowanceAmount: number
   }) => void
   onTransitionStatus: (payload: {
@@ -47,6 +52,7 @@ export function BillDetailDrawer({
   institutionName,
   cycleCode,
   bill,
+  rates,
   canEditDraft,
   canVerifyCoe,
   canApproveFinance,
@@ -67,10 +73,16 @@ export function BillDetailDrawer({
   const [payMode, setPayMode] = useState(bill.payment_mode ?? 'NEFT')
   const [payRef, setPayRef] = useState(bill.payment_reference ?? '')
 
+  const activeRates = useMemo(() => rates.filter((r) => r.is_active), [rates])
+  const [pickedRateId, setPickedRateId] = useState('')
   const [lineCat, setLineCat] = useState<RemunerationCategory>('OTHER')
+  const [lineCode, setLineCode] = useState('MISC_EXAM_DUTY')
   const [lineDesc, setLineDesc] = useState('')
+  const [lineDate, setLineDate] = useState('')
   const [lineQty, setLineQty] = useState('1')
   const [lineRate, setLineRate] = useState('500')
+  const [lineMin, setLineMin] = useState('0')
+  const [lineMax, setLineMax] = useState('')
   const [lineTada, setLineTada] = useState('0')
 
   useEffect(() => {
@@ -96,6 +108,31 @@ export function BillDetailDrawer({
       return (data ?? []) as RemunerationBillItemRow[]
     },
   })
+
+  const handlePickRate = (rateId: string) => {
+    setPickedRateId(rateId)
+    const r = activeRates.find((x) => x.id === rateId)
+    if (!r) return
+    setLineCat(r.duty_category)
+    setLineCode(r.rate_code)
+    setLineDesc(r.label)
+    setLineRate(String(r.default_rate))
+    setLineMin(String(r.min_amount ?? 0))
+    setLineMax(r.max_amount != null ? String(r.max_amount) : '')
+    setLineTada(String(r.ta_da_allowance ?? 0))
+  }
+
+  const linePreview = useMemo(
+    () =>
+      computeDutyLineTotal({
+        quantity: Number(lineQty) || 0,
+        unitRate: Number(lineRate) || 0,
+        minAmount: Number(lineMin) || 0,
+        maxAmount: lineMax.trim() !== '' ? Number(lineMax) : null,
+        allowanceAmount: Number(lineTada) || 0,
+      }),
+    [lineQty, lineRate, lineMin, lineMax, lineTada]
+  )
 
   const meta = BILL_STATUS_META[bill.status]
   const isLocked = bill.status === 'PAID' || bill.status === 'CANCELLED'
@@ -175,6 +212,9 @@ export function BillDetailDrawer({
                           {it.duty_category}
                         </span>
                         <span className="text-slate-800">{it.description}</span>
+                        {it.duty_date && (
+                          <span className="ml-1.5 text-[10px] text-slate-400">({it.duty_date})</span>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-center font-mono">{Number(it.quantity)}</td>
                       <td className="px-3 py-2 text-right font-mono">₹{Number(it.unit_rate).toFixed(0)}</td>
@@ -190,24 +230,45 @@ export function BillDetailDrawer({
           </div>
 
           {canEditDraft && bill.status === 'DRAFT' && (
-            <div className="p-3 bg-slate-50 border-t border-slate-200 space-y-2">
-              <p className="font-semibold text-slate-700">Add Ad-Hoc Line (Moderation / Scrutiny / Squad / TA)</p>
-              <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
+            <div className="p-3 bg-slate-50 border-t border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-slate-800">Add Duty Line from Rate Card / Custom</p>
+                <span className="text-[11px] font-bold text-indigo-900">
+                  Preview: ₹{linePreview.lineTotal.toFixed(2)}
+                  {linePreview.minApplied && ' (Min Floor Applied)'}
+                  {linePreview.maxApplied && ' (Cap Applied)'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <select
-                  value={lineCat}
-                  onChange={(e) => setLineCat(e.target.value as RemunerationCategory)}
-                  className="rounded border border-slate-300 bg-white px-1.5 py-1"
+                  value={pickedRateId}
+                  onChange={(e) => handlePickRate(e.target.value)}
+                  className="sm:col-span-2 rounded border border-indigo-300 bg-white px-2 py-1.5 font-medium text-indigo-950"
                 >
-                  <option value="OTHER">Other</option>
-                  <option value="INVIGILATION">Invigilation</option>
-                  <option value="EVALUATION">Evaluation</option>
-                  <option value="LAB_EXAM">Lab Exam</option>
-                  <option value="QP_SETTING">QP Setting</option>
+                  <option value="">Pick a configured Rate Card head (auto-fills rate &amp; floor)...</option>
+                  {activeRates.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      [{r.duty_category}] {r.label} — ₹{r.default_rate}/{r.unit_label}
+                      {r.min_amount > 0 ? ` (Min ₹${r.min_amount})` : ''}
+                      {r.ta_da_allowance > 0 ? ` + ₹${r.ta_da_allowance} DA` : ''}
+                    </option>
+                  ))}
                 </select>
+                <input
+                  type="date"
+                  value={lineDate}
+                  onChange={(e) => setLineDate(e.target.value)}
+                  title="Optional Duty Date"
+                  className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
                 <input
                   value={lineDesc}
                   onChange={(e) => setLineDesc(e.target.value)}
-                  placeholder="Particulars..."
+                  placeholder="Particulars (e.g. BOE Scrutiny / Project Viva)..."
                   className="col-span-2 rounded border border-slate-300 bg-white px-2 py-1"
                 />
                 <input
@@ -216,6 +277,7 @@ export function BillDetailDrawer({
                   value={lineQty}
                   onChange={(e) => setLineQty(e.target.value)}
                   placeholder="Qty"
+                  title="Quantity"
                   className="rounded border border-slate-300 bg-white px-2 py-1"
                 />
                 <input
@@ -224,6 +286,16 @@ export function BillDetailDrawer({
                   value={lineRate}
                   onChange={(e) => setLineRate(e.target.value)}
                   placeholder="Rate ₹"
+                  title="Unit Rate ₹"
+                  className="rounded border border-slate-300 bg-white px-2 py-1 font-semibold"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={lineTada}
+                  onChange={(e) => setLineTada(e.target.value)}
+                  placeholder="TA/DA ₹"
+                  title="TA/DA Allowance ₹"
                   className="rounded border border-slate-300 bg-white px-2 py-1"
                 />
                 <button
@@ -232,12 +304,21 @@ export function BillDetailDrawer({
                   onClick={() => {
                     onAddManualLine({
                       dutyCategory: lineCat,
+                      rateCode: lineCode,
                       description: lineDesc.trim(),
+                      dutyDate: lineDate,
                       quantity: Number(lineQty) || 1,
                       unitRate: Number(lineRate) || 0,
+                      minAmount: Number(lineMin) || 0,
+                      maxAmount: lineMax.trim() !== '' ? Number(lineMax) : null,
                       allowanceAmount: Number(lineTada) || 0,
                     })
+                    setPickedRateId('')
                     setLineDesc('')
+                    setLineDate('')
+                    setLineQty('1')
+                    setLineMin('0')
+                    setLineMax('')
                     setLineTada('0')
                   }}
                   className="inline-flex items-center justify-center gap-1 rounded bg-indigo-600 px-2 py-1 font-bold text-white hover:bg-indigo-700 disabled:opacity-40"
