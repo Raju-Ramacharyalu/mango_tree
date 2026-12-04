@@ -162,6 +162,12 @@ export interface ResolvedWorkspaceAccess {
     canApproveSeat: boolean
     canAdmitStudent: boolean
   }
+  hrCapabilities: {
+    canManageCandidates: boolean
+    canScoreDemo: boolean
+    canApproveOffer: boolean
+    canOnboardStaff: boolean
+  }
 }
 
 function getTierForRole(role: RoleDescriptor): WorkspaceTier {
@@ -318,6 +324,11 @@ export function resolveUserAccess(params: {
   let canApproveSeat = false
   let canAdmitStudent = false
 
+  let canManageCandidates = false
+  let canScoreDemo = false
+  let canApproveOffer = false
+  let canOnboardStaff = false
+
   let defaultHomePath = '/'
 
   if (context === 'PLATFORM') {
@@ -338,6 +349,7 @@ export function resolveUserAccess(params: {
       '/qp-vault',
       '/operations',
       '/admissions',
+      '/hr-recruitment',
       '/front-office',
       '/faculty-portal',
       '/student-portal',
@@ -373,9 +385,13 @@ export function resolveUserAccess(params: {
     canCollectAdmissionFee = true
     canApproveSeat = true
     canAdmitStudent = true
+    canManageCandidates = true
+    canScoreDemo = true
+    canApproveOffer = true
+    canOnboardStaff = true
   } else if (isPreviewMode) {
     if (effectiveTier === 'MANAGEMENT') {
-      for (const r of ['/', '/admissions', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
+      for (const r of ['/', '/admissions', '/hr-recruitment', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
         routes.add(r)
       }
       ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -383,7 +399,7 @@ export function resolveUserAccess(params: {
       operationsTabs.add('mis')
       ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
     } else if (effectiveTier === 'LEAD_TEAM') {
-      for (const r of ['/', '/admissions', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
+      for (const r of ['/', '/admissions', '/hr-recruitment', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
         routes.add(r)
       }
       ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -412,7 +428,7 @@ export function resolveUserAccess(params: {
     }
   } else {
     if (isManagementOnly) {
-      for (const r of ['/', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/admissions', '/front-office', '/audit-logs']) {
+      for (const r of ['/', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/admissions', '/hr-recruitment', '/front-office', '/audit-logs']) {
         routes.add(r)
       }
       ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -433,6 +449,7 @@ export function resolveUserAccess(params: {
         '/qp-vault',
         '/operations',
         '/admissions',
+        '/hr-recruitment',
         '/front-office',
         '/faculty-portal',
         '/student-portal',
@@ -455,6 +472,10 @@ export function resolveUserAccess(params: {
       canApproveOrIssueIndents = true
       canApproveSeat = true
       canAdmitStudent = true
+      canManageCandidates = true
+      canScoreDemo = true
+      canApproveOffer = true
+      canOnboardStaff = true
     }
 
     if (isCoe) {
@@ -489,7 +510,7 @@ export function resolveUserAccess(params: {
     }
 
     if (isAcademicLead) {
-      for (const r of ['/', '/department', '/committees', '/governance', '/academics', '/analytics', '/faculty-portal', '/exams', '/operations', '/front-office', '/student-portal']) {
+      for (const r of ['/', '/department', '/committees', '/governance', '/academics', '/analytics', '/faculty-portal', '/exams', '/operations', '/hr-recruitment', '/front-office', '/student-portal']) {
         routes.add(r)
       }
       ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -504,9 +525,10 @@ export function resolveUserAccess(params: {
     }
 
     if (isHod) {
-      for (const r of ['/', '/department', '/faculty-portal', '/analytics', '/exams', '/operations', '/student-portal']) {
+      for (const r of ['/', '/department', '/hr-recruitment', '/faculty-portal', '/analytics', '/exams', '/operations', '/student-portal']) {
         routes.add(r)
       }
+      canScoreDemo = true
       ;(['timetable', 'appearing', 'lab-exams', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
       ;(['nominations', 'indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
       ;(['allocations', 'cie', 'ia-allocations', 'faculty-360', 'cadre-vacancies'] as GovernanceTabId[]).forEach((t) =>
@@ -615,9 +637,13 @@ export function resolveUserAccess(params: {
     }
 
     if (isHrCoordinator) {
+      routes.add('/hr-recruitment')
       routes.add('/department')
       routes.add('/users')
       ;(['cadre-vacancies', 'faculty-360'] as GovernanceTabId[]).forEach((t) => governanceTabs.add(t))
+      canManageCandidates = true
+      canScoreDemo = true
+      canOnboardStaff = true
     }
 
     if (isOperationsStaff) {
@@ -657,7 +683,9 @@ export function resolveUserAccess(params: {
       defaultHomePath = '/front-office'
     } else if (isOperationsStaff) {
       defaultHomePath = '/operations'
-    } else if (isHrCoordinator || isDeptCoordinator) {
+    } else if (isHrCoordinator) {
+      defaultHomePath = '/hr-recruitment'
+    } else if (isDeptCoordinator) {
       defaultHomePath = '/department'
     } else if (isFaculty || isEvaluator || isBosMember || isBoeMember) {
       defaultHomePath = '/faculty-portal'
@@ -711,6 +739,12 @@ export function resolveUserAccess(params: {
       canCollectFee: canCollectAdmissionFee,
       canApproveSeat,
       canAdmitStudent,
+    },
+    hrCapabilities: {
+      canManageCandidates,
+      canScoreDemo,
+      canApproveOffer,
+      canOnboardStaff,
     },
   }
 }

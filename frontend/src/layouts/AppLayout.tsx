@@ -77,6 +77,7 @@ const NAV_GROUPS: NavGroupDef[] = [
     title: 'Admissions & Front Office',
     items: [
       { to: '/admissions', label: 'Group Admissions', icon: UserPlus },
+      { to: '/hr-recruitment', label: 'HR & Recruitment', icon: Briefcase },
       { to: '/front-office', label: 'Front Office Desk', icon: Store },
     ],
   },

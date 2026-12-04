@@ -142,8 +142,12 @@ describe('resolveUserAccess role-based views & isolation', () => {
       context: 'INSTITUTION',
       previewTier: 'ALL',
     })
-    expect(hr.defaultHomePath).toBe('/department')
+    expect(hr.defaultHomePath).toBe('/hr-recruitment')
+    expect(hr.canAccessRoute('/hr-recruitment')).toBe(true)
     expect(hr.canAccessRoute('/users')).toBe(true)
+    expect(hr.hrCapabilities.canManageCandidates).toBe(true)
+    expect(hr.hrCapabilities.canOnboardStaff).toBe(true)
+    expect(hr.hrCapabilities.canApproveOffer).toBe(false)
     expect(hr.allowedGovernanceTabs).toEqual(['faculty-360', 'cadre-vacancies'])
     expect(hr.canAccessRoute('/exams')).toBe(false)
 
