@@ -1,4 +1,10 @@
-import type { RemunerationBillRow, RemunerationBillStatus, RemunerationCategory } from './types'
+import type {
+  PayeeDirectoryGroup,
+  RemunerationBillRow,
+  RemunerationBillStatus,
+  RemunerationCategory,
+  RemunerationPayeeAudience,
+} from './types'
 
 export const BILL_STATUS_META: Record<RemunerationBillStatus, { label: string; cls: string }> = {
   DRAFT: { label: 'Draft (COE)', cls: 'bg-slate-100 text-slate-700' },
@@ -7,6 +13,53 @@ export const BILL_STATUS_META: Record<RemunerationBillStatus, { label: string; c
   PAID: { label: 'Paid', cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200' },
   ON_HOLD: { label: 'On Hold', cls: 'bg-orange-50 text-orange-800' },
   CANCELLED: { label: 'Cancelled', cls: 'bg-red-50 text-red-700' },
+}
+
+export const AUDIENCE_LABELS: Record<RemunerationPayeeAudience, string> = {
+  ANY: 'Any (Internal / External)',
+  INTERNAL_FACULTY: 'Internal Faculty',
+  INTERNAL_NON_TEACHING: 'Non-Teaching / Others',
+  INTERNAL_ALL: 'All Internal Staff',
+  EXTERNAL: 'External Examiners',
+}
+
+export function classifyStaffGroup(designation: string | null | undefined, isEvaluator: boolean): PayeeDirectoryGroup {
+  const d = (designation ?? '').toLowerCase()
+  if (
+    d.includes('prof') ||
+    d.includes('lecturer') ||
+    d.includes('hod') ||
+    d.includes('dean') ||
+    d.includes('principal') ||
+    d.includes('faculty') ||
+    isEvaluator
+  ) {
+    return 'INTERNAL_FACULTY'
+  }
+  return 'INTERNAL_NON_TEACHING'
+}
+
+export function defaultTabForAudience(
+  audience: RemunerationPayeeAudience | null | undefined
+): 'FACULTY' | 'NON_TEACHING' | 'EXTERNAL' {
+  if (audience === 'EXTERNAL') return 'EXTERNAL'
+  if (audience === 'INTERNAL_NON_TEACHING') return 'NON_TEACHING'
+  return 'FACULTY'
+}
+
+export function buildPayeeKey(params: {
+  payeeGroup: PayeeDirectoryGroup
+  staffProfileId?: string | null
+  fullName: string
+  phone?: string | null
+}): string {
+  if (params.staffProfileId) return `STAFF:${params.staffProfileId}`
+  const name = params.fullName.trim().toUpperCase().replace(/\s+/g, ' ')
+  const phone = (params.phone ?? '').replace(/[^0-9]/g, '')
+  if (params.payeeGroup === 'EXTERNAL') {
+    return `EXT:${name}:${phone}`
+  }
+  return `INT_OTHER:${name}:${phone}`
 }
 
 export function computeDutyLineTotal(params: {

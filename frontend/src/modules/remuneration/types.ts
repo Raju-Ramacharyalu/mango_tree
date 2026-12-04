@@ -4,6 +4,26 @@ export type RemunerationProgramLevel = 'ALL' | 'UG' | 'PG'
 export type RemunerationCycleType = 'ALL' | 'REGULAR' | 'SUPPLEMENTARY' | 'SUMMER' | 'ODE'
 export type AllowanceBasis = 'PER_LINE' | 'PER_DAY' | 'PER_VISIT'
 
+export type RemunerationMappingMode =
+  | 'AUTO_INVIGILATION'
+  | 'AUTO_EVALUATION'
+  | 'AUTO_LAB'
+  | 'AUTO_BOE_QP'
+  | 'MANUAL_ASSIGN'
+
+export type RemunerationPayeeAudience =
+  | 'ANY'
+  | 'INTERNAL_FACULTY'
+  | 'INTERNAL_NON_TEACHING'
+  | 'INTERNAL_ALL'
+  | 'EXTERNAL'
+
+export type PayeeDirectoryGroup =
+  | 'INTERNAL_FACULTY'
+  | 'INTERNAL_NON_TEACHING'
+  | 'INTERNAL_OTHER'
+  | 'EXTERNAL'
+
 export type RemunerationBillStatus =
   | 'DRAFT'
   | 'COE_VERIFIED'
@@ -28,8 +48,44 @@ export interface RemunerationRateRow {
   max_amount: number | null
   ta_da_allowance: number
   allowance_basis: AllowanceBasis
+  mapping_mode: RemunerationMappingMode
+  payee_audience: RemunerationPayeeAudience
   is_system: boolean
   is_active: boolean
+}
+
+export interface RemunerationPayeeRow {
+  id: string
+  institution_id: string
+  payee_group: PayeeDirectoryGroup
+  staff_profile_id: string | null
+  payee_key: string
+  payee_code: string | null
+  full_name: string
+  designation: string | null
+  department_or_college: string | null
+  phone: string | null
+  email: string | null
+  bank_name: string | null
+  bank_account_no: string | null
+  bank_ifsc: string | null
+  pan_number: string | null
+  is_active: boolean
+  remarks: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface StaffDirectoryLiteRow {
+  id: string
+  employee_code: string
+  full_name: string
+  designation: string
+  department_label: string | null
+  branch_label: string | null
+  phone: string | null
+  email: string | null
+  is_evaluator: boolean
 }
 
 export interface RemunerationBillRow {

@@ -3,8 +3,11 @@ import type { RemunerationBillRow } from './types'
 import {
   buildCustomRateCode,
   buildNeftPayoutCsv,
+  buildPayeeKey,
+  classifyStaffGroup,
   computeDutyLineTotal,
   computeNetPayable,
+  defaultTabForAudience,
   summarizeRemunerationBills,
 } from './helpers'
 
@@ -45,6 +48,24 @@ function makeBill(overrides: Partial<RemunerationBillRow>): RemunerationBillRow 
 }
 
 describe('remuneration billing helpers', () => {
+  it('classifies staff groups, routes audience tabs, and builds deterministic payee keys', () => {
+    expect(classifyStaffGroup('Assistant Professor', false)).toBe('INTERNAL_FACULTY')
+    expect(classifyStaffGroup('Lab Attender', false)).toBe('INTERNAL_NON_TEACHING')
+    expect(classifyStaffGroup('Office Clerk', false)).toBe('INTERNAL_NON_TEACHING')
+
+    expect(defaultTabForAudience('EXTERNAL')).toBe('EXTERNAL')
+    expect(defaultTabForAudience('INTERNAL_NON_TEACHING')).toBe('NON_TEACHING')
+    expect(defaultTabForAudience('ANY')).toBe('FACULTY')
+
+    expect(buildPayeeKey({ payeeGroup: 'INTERNAL_FACULTY', staffProfileId: 'sp-9', fullName: 'Dr. A' })).toBe('STAFF:sp-9')
+    expect(buildPayeeKey({ payeeGroup: 'INTERNAL_OTHER', fullName: 'Ramesh Peon', phone: '+91 98450-11223' })).toBe(
+      'INT_OTHER:RAMESH PEON:919845011223'
+    )
+    expect(buildPayeeKey({ payeeGroup: 'EXTERNAL', fullName: 'Dr. Shetty', phone: '9900112233' })).toBe(
+      'EXT:DR. SHETTY:9900112233'
+    )
+  })
+
   it('computes duty line totals with minimum guarantee floor, max cap, and TA/DA', () => {
     const smallBatch = computeDutyLineTotal({
       quantity: 5,

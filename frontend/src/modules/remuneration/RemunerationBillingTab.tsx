@@ -2,21 +2,31 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  BookUser,
   CheckCircle2,
   Download,
   Eye,
   RefreshCw,
   Search,
   Settings,
+  UserPlus,
   Wallet,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import type { ExamCycle } from '@/types/exams'
 import { cn } from '@/utils/cn'
-import type { RemunerationBillRow, RemunerationCategory, RemunerationRateRow } from './types'
+import type {
+  RemunerationBillRow,
+  RemunerationCategory,
+  RemunerationPayeeRow,
+  RemunerationRateRow,
+  StaffDirectoryLiteRow,
+} from './types'
 import { BILL_STATUS_META, buildNeftPayoutCsv, summarizeRemunerationBills } from './helpers'
 import { RateCardModal, type CreateRatePayload, type RateDraftUpdate } from './RateCardModal'
 import { BillDetailDrawer } from './BillDetailDrawer'
+import { AssignDutyModal, type BulkAssignPayload } from './AssignDutyModal'
+import { PayeeDirectoryModal, type UpsertPayeePayload } from './PayeeDirectoryModal'
 
 interface Props {
   institutionId: string
@@ -52,6 +62,8 @@ export function RemunerationBillingTab({
   const [payeeTypeFilter, setPayeeTypeFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
   const [showRatesModal, setShowRatesModal] = useState(false)
+  const [showAssignModal, setShowAssignModal] = useState(false)
+  const [showPayeeDirModal, setShowPayeeDirModal] = useState(false)
   const [selectedBillId, setSelectedBillId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -68,6 +80,37 @@ export function RemunerationBillingTab({
         .order('rate_code')
       if (error) throw error
       return (data ?? []) as RemunerationRateRow[]
+    },
+  })
+
+  const { data: payees = [] } = useQuery<RemunerationPayeeRow[]>({
+    queryKey: ['exam_remuneration_payees', institutionId],
+    enabled: Boolean(institutionId && (showAssignModal || showPayeeDirModal)),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('exam_remuneration_payees')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .order('full_name')
+      if (error) throw error
+      return (data ?? []) as RemunerationPayeeRow[]
+    },
+  })
+
+  const { data: staffDirectory = [] } = useQuery<StaffDirectoryLiteRow[]>({
+    queryKey: ['remuneration_staff_directory', institutionId],
+    enabled: Boolean(institutionId && showAssignModal),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('staff_profiles')
+        .select('id, employee_code, full_name, designation, department_label, branch_label, phone, email, is_evaluator')
+        .eq('institution_id', institutionId)
+        .is('deleted_at', null)
+        .eq('is_active', true)
+        .order('full_name')
+      if (error) throw error
+      return (data ?? []) as StaffDirectoryLiteRow[]
     },
   })
 
@@ -109,6 +152,91 @@ export function RemunerationBillingTab({
     onError: (err) => setErrorMsg(extractErr(err, 'Failed to generate remuneration bills')),
   })
 
+  const bulkAssignMutation = useMutation({
+    mutationFn: async (payload: BulkAssignPayload) => {
+      if (!cycle?.id) throw new Error('Select an Exam Cycle first.')
+      const { data, error } = await supabase.rpc('assign_remuneration_duties_bulk_atomic', {
+        p_institution_id: institutionId,
+        p_exam_cycle_id: cycle.id,
+        p_rate_id: payload.rateId,
+        p_duty_date: payload.dutyDate || null,
+        p_custom_description: payload.customDescription || null,
+        p_entries: payload.entries,
+      })
+      if (error) throw error
+      return data as { bills_created: number; bills_updated: number; lines_added: number; total_amount: number }
+    },
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      setShowAssignModal(false)
+      setNotice(
+        `Posted ${res.lines_added} claim line(s) across ${res.bills_created} new + ${res.bills_updated} existing bills (+₹${Number(res.total_amount).toLocaleString('en-IN')}).`
+      )
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_bills', institutionId, cycle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_payees', institutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to post bulk duty claims')),
+  })
+
+  const savePayeeMutation = useMutation({
+    mutationFn: async (payload: UpsertPayeePayload) => {
+      const row = {
+        institution_id: institutionId,
+        payee_group: payload.payee_group,
+        staff_profile_id: payload.staff_profile_id ?? null,
+        payee_key: payload.payee_key,
+        payee_code: payload.payee_code ?? null,
+        full_name: payload.full_name,
+        designation: payload.designation ?? null,
+        department_or_college: payload.department_or_college ?? null,
+        phone: payload.phone ?? null,
+        email: payload.email ?? null,
+        bank_name: payload.bank_name ?? null,
+        bank_account_no: payload.bank_account_no ?? null,
+        bank_ifsc: payload.bank_ifsc ?? null,
+        pan_number: payload.pan_number ?? null,
+        remarks: payload.remarks ?? null,
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      }
+      if (payload.id) {
+        const { error } = await supabase
+          .from('exam_remuneration_payees')
+          .update(row)
+          .eq('id', payload.id)
+          .eq('institution_id', institutionId)
+        if (error) throw error
+      } else {
+        const { error } = await supabase
+          .from('exam_remuneration_payees')
+          .upsert(row, { onConflict: 'institution_id,payee_key' })
+        if (error) throw error
+      }
+    },
+    onSuccess: () => {
+      setErrorMsg(null)
+      setNotice('Saved payee & bank details to directory.')
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_payees', institutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to save payee')),
+  })
+
+  const deletePayeeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase
+        .from('exam_remuneration_payees')
+        .delete()
+        .eq('id', id)
+        .eq('institution_id', institutionId)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      setNotice('Removed payee from directory.')
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_payees', institutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to remove payee')),
+  })
+
   const saveRatesBulkMutation = useMutation({
     mutationFn: async (updates: RateDraftUpdate[]) => {
       for (const u of updates) {
@@ -119,6 +247,7 @@ export function RemunerationBillingTab({
             unit_label: u.unit_label,
             program_level: u.program_level,
             cycle_type: u.cycle_type,
+            payee_audience: u.payee_audience,
             default_rate: u.default_rate,
             min_amount: u.min_amount,
             max_amount: u.max_amount,
@@ -150,6 +279,8 @@ export function RemunerationBillingTab({
         unit_label: payload.unit_label,
         program_level: payload.program_level,
         cycle_type: payload.cycle_type,
+        payee_audience: payload.payee_audience,
+        mapping_mode: 'MANUAL_ASSIGN',
         default_rate: payload.default_rate,
         min_amount: payload.min_amount,
         max_amount: payload.max_amount,
@@ -233,8 +364,9 @@ export function RemunerationBillingTab({
     },
     onSuccess: () => {
       setErrorMsg(null)
-      setNotice('Saved bank details & deduction amount.')
+      setNotice('Saved bank details & deduction (synced to Payee Directory for future cycles).')
       queryClient.invalidateQueries({ queryKey: ['exam_remuneration_bills', institutionId, cycle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_remuneration_payees', institutionId] })
     },
     onError: (err) => setErrorMsg(extractErr(err, 'Failed to update bill details')),
   })
@@ -347,8 +479,8 @@ export function RemunerationBillingTab({
             Exam Remuneration &amp; Honorarium Billing — {cycle.code}
           </h2>
           <p className="text-xs text-slate-500">
-            Auto-computes invigilation, script valuation, lab internal/external examiner, and BOE QP setter bills with
-            minimum guarantees, per-day TA/DA deduplication, COE → Finance approval &amp; NEFT export.
+            Auto-sync cycle duties or bulk-assign any custom head across Internal Faculty, Non-Teaching/Others, and
+            Externals — merged into one voucher &amp; NEFT payout row per person.
           </p>
         </div>
 
@@ -360,6 +492,13 @@ export function RemunerationBillingTab({
           >
             <Settings className="h-3.5 w-3.5" /> Rate Card ({activeRatesCount}/{rates.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setShowPayeeDirModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <BookUser className="h-3.5 w-3.5" /> Payee &amp; Bank Directory
+          </button>
           {filteredBills.length > 0 && (
             <button
               type="button"
@@ -370,15 +509,27 @@ export function RemunerationBillingTab({
             </button>
           )}
           {canGenerateBills && (
-            <button
-              type="button"
-              disabled={generateBillsMutation.isPending}
-              onClick={() => generateBillsMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', generateBillsMutation.isPending && 'animate-spin')} />
-              {generateBillsMutation.isPending ? 'Syncing Cycle Duties...' : 'Auto-Generate from Cycle Duties'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null)
+                  setShowAssignModal(true)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Assign Duty / Claim
+              </button>
+              <button
+                type="button"
+                disabled={generateBillsMutation.isPending}
+                onClick={() => generateBillsMutation.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5', generateBillsMutation.isPending && 'animate-spin')} />
+                {generateBillsMutation.isPending ? 'Syncing...' : 'Auto-Generate Duties'}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -439,7 +590,7 @@ export function RemunerationBillingTab({
           className="rounded-md border border-slate-300 px-2.5 py-1.5"
         >
           <option value="ALL">All Payees</option>
-          <option value="INTERNAL">Internal Faculty / Staff</option>
+          <option value="INTERNAL">Internal Faculty / Staff / Others</option>
           <option value="EXTERNAL">External Examiners / Setters</option>
         </select>
         <select
@@ -480,8 +631,7 @@ export function RemunerationBillingTab({
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                     No remuneration bills generated for <strong>{cycle.code}</strong> yet. Click{' '}
-                    <strong>Auto-Generate from Cycle Duties</strong> to pull invigilation, script valuation, lab
-                    examiners, and SEE paper setters.
+                    <strong>Auto-Generate Duties</strong> or <strong>Assign Duty / Claim</strong> above.
                   </td>
                 </tr>
               ) : (
@@ -553,6 +703,30 @@ export function RemunerationBillingTab({
           onToggleActive={(id, isActive) => toggleRateActiveMutation.mutate({ id, isActive })}
           onDeleteRate={(id) => deleteRateMutation.mutate(id)}
           onClose={() => setShowRatesModal(false)}
+        />
+      )}
+
+      {showAssignModal && (
+        <AssignDutyModal
+          cycleCode={cycle.code}
+          rates={rates}
+          staff={staffDirectory}
+          payees={payees}
+          isSubmitting={bulkAssignMutation.isPending}
+          errorMsg={errorMsg}
+          onSubmit={(payload) => bulkAssignMutation.mutate(payload)}
+          onClose={() => setShowAssignModal(false)}
+        />
+      )}
+
+      {showPayeeDirModal && (
+        <PayeeDirectoryModal
+          payees={payees}
+          canEdit={canGenerateBills || canApproveFinance || canConfigureRates}
+          isSaving={savePayeeMutation.isPending || deletePayeeMutation.isPending}
+          onSavePayee={(payload) => savePayeeMutation.mutate(payload)}
+          onDeletePayee={(id) => deletePayeeMutation.mutate(id)}
+          onClose={() => setShowPayeeDirModal(false)}
         />
       )}
 

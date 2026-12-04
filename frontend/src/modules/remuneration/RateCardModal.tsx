@@ -5,6 +5,8 @@ import type {
   AllowanceBasis,
   RemunerationCategory,
   RemunerationCycleType,
+  RemunerationMappingMode,
+  RemunerationPayeeAudience,
   RemunerationProgramLevel,
   RemunerationRateRow,
 } from './types'
@@ -16,6 +18,7 @@ export interface RateDraftUpdate {
   unit_label: string
   program_level: RemunerationProgramLevel
   cycle_type: RemunerationCycleType
+  payee_audience: RemunerationPayeeAudience
   default_rate: number
   min_amount: number
   max_amount: number | null
@@ -30,6 +33,7 @@ export interface CreateRatePayload {
   unit_label: string
   program_level: RemunerationProgramLevel
   cycle_type: RemunerationCycleType
+  payee_audience: RemunerationPayeeAudience
   default_rate: number
   min_amount: number
   max_amount: number | null
@@ -42,6 +46,7 @@ interface DraftRow {
   unit_label: string
   program_level: RemunerationProgramLevel
   cycle_type: RemunerationCycleType
+  payee_audience: RemunerationPayeeAudience
   rate: string
   minAmt: string
   maxAmt: string
@@ -69,12 +74,21 @@ const CATEGORIES: ReadonlyArray<{ id: 'ALL' | RemunerationCategory; label: strin
   { id: 'OTHER', label: 'Project / Misc' },
 ]
 
+const MAPPING_BADGES: Record<RemunerationMappingMode, { label: string; cls: string }> = {
+  AUTO_INVIGILATION: { label: 'Auto: Invigilation', cls: 'bg-sky-50 text-sky-800 border border-sky-200' },
+  AUTO_EVALUATION: { label: 'Auto: Valuation', cls: 'bg-blue-50 text-blue-800 border border-blue-200' },
+  AUTO_LAB: { label: 'Auto: Lab Batch', cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200' },
+  AUTO_BOE_QP: { label: 'Auto: BOE QP', cls: 'bg-purple-50 text-purple-800 border border-purple-200' },
+  MANUAL_ASSIGN: { label: 'Manual Assign', cls: 'bg-amber-50 text-amber-800 border border-amber-200' },
+}
+
 function toDraft(r: RemunerationRateRow): DraftRow {
   return {
     label: r.label,
     unit_label: r.unit_label,
     program_level: r.program_level ?? 'ALL',
     cycle_type: r.cycle_type ?? 'ALL',
+    payee_audience: r.payee_audience ?? 'ANY',
     rate: String(r.default_rate ?? 0),
     minAmt: String(r.min_amount ?? 0),
     maxAmt: r.max_amount != null ? String(r.max_amount) : '',
@@ -116,6 +130,7 @@ export function RateCardModal({
   const [newUnit, setNewUnit] = useState('per session')
   const [newLevel, setNewLevel] = useState<RemunerationProgramLevel>('ALL')
   const [newCycle, setNewCycle] = useState<RemunerationCycleType>('ALL')
+  const [newAudience, setNewAudience] = useState<RemunerationPayeeAudience>('ANY')
   const [newRate, setNewRate] = useState('500')
   const [newMin, setNewMin] = useState('0')
   const [newMax, setNewMax] = useState('')
@@ -131,6 +146,7 @@ export function RateCardModal({
       d.unit_label.trim() !== r.unit_label ||
       d.program_level !== (r.program_level ?? 'ALL') ||
       d.cycle_type !== (r.cycle_type ?? 'ALL') ||
+      d.payee_audience !== (r.payee_audience ?? 'ANY') ||
       Number(d.rate || 0) !== Number(r.default_rate || 0) ||
       Number(d.minAmt || 0) !== Number(r.min_amount || 0) ||
       d.maxAmt.trim() !== origMax ||
@@ -151,6 +167,7 @@ export function RateCardModal({
         unit_label: d.unit_label.trim() || r.unit_label,
         program_level: d.program_level,
         cycle_type: d.cycle_type,
+        payee_audience: d.payee_audience,
         default_rate: Math.max(0, Number(d.rate) || 0),
         min_amount: Math.max(0, Number(d.minAmt) || 0),
         max_amount: d.maxAmt.trim() !== '' ? Math.max(0, Number(d.maxAmt) || 0) : null,
@@ -178,6 +195,7 @@ export function RateCardModal({
       unit_label: newUnit.trim() || 'per unit',
       program_level: newLevel,
       cycle_type: newCycle,
+      payee_audience: newAudience,
       default_rate: Math.max(0, Number(newRate) || 0),
       min_amount: Math.max(0, Number(newMin) || 0),
       max_amount: newMax.trim() !== '' ? Math.max(0, Number(newMax) || 0) : null,
@@ -201,8 +219,8 @@ export function RateCardModal({
               Flexible Examination Remuneration Rate Card ({rates.length})
             </h3>
             <p className="text-xs text-slate-500">
-              Configure rates, UG/PG &amp; ODE splits, minimum guarantees, caps, TA/DA frequency (Once/Day vs Per Line),
-              and custom institutional heads.
+              Rename any head freely, target Internal Faculty / Non-Teaching / Externals, set min floors &amp; once/day
+              TA/DA, and assign custom heads via Assign Duty / Claim.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -237,7 +255,7 @@ export function RateCardModal({
               onSubmit={handleAddSubmit}
               className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-2.5"
             >
-              <p className="font-bold text-indigo-950">Create New Custom Remuneration Head</p>
+              <p className="font-bold text-indigo-950">Create New Custom Remuneration Head (Manual Assign)</p>
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Category</label>
@@ -254,49 +272,62 @@ export function RateCardModal({
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">Duty / Head Title *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Duty / Voucher Term *</label>
                   <input
                     required
                     value={newLabel}
                     onChange={(e) => setNewLabel(e.target.value)}
-                    placeholder="e.g. Flying Squad Visit / PG Project Viva External"
+                    placeholder="e.g. Peon / Water Helper / Flying Squad / Challenge Eval"
                     className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
                   />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Payee Audience</label>
+                  <select
+                    value={newAudience}
+                    onChange={(e) => setNewAudience(e.target.value as RemunerationPayeeAudience)}
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                  >
+                    <option value="ANY">Any</option>
+                    <option value="INTERNAL_FACULTY">Internal Faculty</option>
+                    <option value="INTERNAL_NON_TEACHING">Non-Teaching / Others</option>
+                    <option value="INTERNAL_ALL">All Internal</option>
+                    <option value="EXTERNAL">Externals</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Unit</label>
                   <input
                     value={newUnit}
                     onChange={(e) => setNewUnit(e.target.value)}
-                    placeholder="per session / student"
+                    placeholder="per session / script"
                     className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Level</label>
-                  <select
-                    value={newLevel}
-                    onChange={(e) => setNewLevel(e.target.value as RemunerationProgramLevel)}
-                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                  >
-                    <option value="ALL">ALL</option>
-                    <option value="UG">UG</option>
-                    <option value="PG">PG</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Cycle Type</label>
-                  <select
-                    value={newCycle}
-                    onChange={(e) => setNewCycle(e.target.value as RemunerationCycleType)}
-                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                  >
-                    <option value="ALL">ALL</option>
-                    <option value="REGULAR">REGULAR</option>
-                    <option value="ODE">ODE</option>
-                    <option value="SUPPLEMENTARY">SUPPLEMENTARY</option>
-                    <option value="SUMMER">SUMMER</option>
-                  </select>
+                  <label className="block font-semibold text-slate-700 mb-1">Level &amp; Cycle</label>
+                  <div className="flex gap-1">
+                    <select
+                      value={newLevel}
+                      onChange={(e) => setNewLevel(e.target.value as RemunerationProgramLevel)}
+                      className="w-1/2 rounded border border-slate-300 bg-white px-1 py-1.5"
+                    >
+                      <option value="ALL">ALL</option>
+                      <option value="UG">UG</option>
+                      <option value="PG">PG</option>
+                    </select>
+                    <select
+                      value={newCycle}
+                      onChange={(e) => setNewCycle(e.target.value as RemunerationCycleType)}
+                      className="w-1/2 rounded border border-slate-300 bg-white px-1 py-1.5"
+                    >
+                      <option value="ALL">ALL</option>
+                      <option value="REGULAR">REG</option>
+                      <option value="ODE">ODE</option>
+                      <option value="SUPPLEMENTARY">SUP</option>
+                      <option value="SUMMER">SUM</option>
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Rate (₹)</label>
@@ -389,17 +420,13 @@ export function RateCardModal({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-2.5 py-2">Category &amp; Duty Label</th>
+                  <th className="px-2.5 py-2">Category, Mapping &amp; Label</th>
                   <th className="px-2 py-2 w-24">Unit</th>
-                  <th className="px-2 py-2 w-28">Scope</th>
+                  <th className="px-2 py-2 w-32">Audience &amp; Scope</th>
                   <th className="px-2 py-2 w-20">Rate (₹)</th>
-                  <th className="px-2 py-2 w-20" title="Minimum guaranteed payout per batch/session">
-                    Min (₹)
-                  </th>
-                  <th className="px-2 py-2 w-20" title="Optional upper cap per line">
-                    Cap (₹)
-                  </th>
-                  <th className="px-2 py-2 w-36">TA/DA (₹) &amp; Basis</th>
+                  <th className="px-2 py-2 w-20">Min (₹)</th>
+                  <th className="px-2 py-2 w-20">Cap (₹)</th>
+                  <th className="px-2 py-2 w-32">TA/DA &amp; Basis</th>
                   {canEdit && <th className="px-2 py-2 text-right w-20">Status</th>}
                 </tr>
               </thead>
@@ -407,22 +434,22 @@ export function RateCardModal({
                 {visibleRates.map((r) => {
                   const d = drafts[r.id] ?? toDraft(r)
                   const dirty = isRowDirty(r)
+                  const mapMeta = MAPPING_BADGES[r.mapping_mode ?? 'MANUAL_ASSIGN']
                   const patch = (next: Partial<DraftRow>) =>
                     setDrafts((prev) => ({ ...prev, [r.id]: { ...d, ...next } }))
                   return (
                     <tr
                       key={r.id}
-                      className={cn(
-                        !r.is_active && 'opacity-55 bg-slate-50/80',
-                        dirty && 'bg-amber-50/50'
-                      )}
+                      className={cn(!r.is_active && 'opacity-55 bg-slate-50/80', dirty && 'bg-amber-50/50')}
                     >
                       <td className="px-2.5 py-2">
-                        <div className="flex items-center gap-1.5 mb-1">
+                        <div className="flex flex-wrap items-center gap-1 mb-1">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-700">
                             {r.duty_category}
                           </span>
-                          <span className="font-mono text-[9px] text-slate-400">{r.rate_code}</span>
+                          <span className={cn('rounded px-1.5 py-0.5 text-[9px] font-bold', mapMeta.cls)}>
+                            {mapMeta.label}
+                          </span>
                           {dirty && (
                             <span className="rounded bg-amber-200 px-1.5 py-0.2 text-[9px] font-bold text-amber-900">
                               Unsaved
@@ -447,26 +474,40 @@ export function RateCardModal({
                       <td className="px-2 py-2 space-y-1">
                         <select
                           disabled={!canEdit}
-                          value={d.program_level}
-                          onChange={(e) => patch({ program_level: e.target.value as RemunerationProgramLevel })}
-                          className="w-full rounded border border-slate-200 bg-white px-1 py-0.5 text-[11px]"
+                          value={d.payee_audience}
+                          onChange={(e) => patch({ payee_audience: e.target.value as RemunerationPayeeAudience })}
+                          className="w-full rounded border border-indigo-200 bg-white px-1 py-0.5 text-[11px] font-medium text-indigo-950"
                         >
-                          <option value="ALL">All Levels</option>
-                          <option value="UG">UG Only</option>
-                          <option value="PG">PG Only</option>
+                          <option value="ANY">Any Payee</option>
+                          <option value="INTERNAL_FACULTY">Internal Faculty</option>
+                          <option value="INTERNAL_NON_TEACHING">Non-Teaching / Others</option>
+                          <option value="INTERNAL_ALL">All Internal</option>
+                          <option value="EXTERNAL">Externals</option>
                         </select>
-                        <select
-                          disabled={!canEdit}
-                          value={d.cycle_type}
-                          onChange={(e) => patch({ cycle_type: e.target.value as RemunerationCycleType })}
-                          className="w-full rounded border border-slate-200 bg-white px-1 py-0.5 text-[11px]"
-                        >
-                          <option value="ALL">All Cycles</option>
-                          <option value="REGULAR">Regular</option>
-                          <option value="ODE">ODE</option>
-                          <option value="SUPPLEMENTARY">Supplem.</option>
-                          <option value="SUMMER">Summer</option>
-                        </select>
+                        <div className="flex gap-1">
+                          <select
+                            disabled={!canEdit}
+                            value={d.program_level}
+                            onChange={(e) => patch({ program_level: e.target.value as RemunerationProgramLevel })}
+                            className="w-1/2 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px]"
+                          >
+                            <option value="ALL">ALL</option>
+                            <option value="UG">UG</option>
+                            <option value="PG">PG</option>
+                          </select>
+                          <select
+                            disabled={!canEdit}
+                            value={d.cycle_type}
+                            onChange={(e) => patch({ cycle_type: e.target.value as RemunerationCycleType })}
+                            className="w-1/2 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px]"
+                          >
+                            <option value="ALL">ALL</option>
+                            <option value="REGULAR">REG</option>
+                            <option value="ODE">ODE</option>
+                            <option value="SUPPLEMENTARY">SUP</option>
+                            <option value="SUMMER">SUM</option>
+                          </select>
+                        </div>
                       </td>
                       <td className="px-2 py-2">
                         <input
@@ -562,8 +603,8 @@ export function RateCardModal({
 
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500">
-            Note: Rate changes apply to newly synced/added bill lines; existing verified bills remain untouched for
-            audit integrity.
+            Heads tagged <strong>Auto</strong> pull from cycle logs; <strong>Manual Assign</strong> heads map to
+            Faculty, Non-Teaching/Others, or Externals via <strong>Assign Duty / Claim</strong>.
           </span>
           <div className="flex items-center gap-2">
             <button
