@@ -1,0 +1,158 @@
+import type {
+  CourseCatalogOption,
+  ExamCycle,
+  ExamFeeRule,
+  PaymentStatus,
+  ProgramLevel,
+  RegistrationCourseCategory,
+  RegistrationStatus,
+} from '@/types/exams'
+
+export interface ProgramOption {
+  id: string
+  code: string
+  name: string
+  program_level: ProgramLevel
+}
+
+export interface PeriodOption {
+  id: string
+  code: string
+  name: string
+  sequence_number: number
+}
+
+export interface StudentCandidate {
+  id: string
+  registration_number: string
+  full_name: string
+  enrollment_id: string | null
+  program_id: string | null
+  program_code: string | null
+  program_level: ProgramLevel | null
+  current_period_id: string | null
+  period_name: string | null
+}
+
+export interface DraftCourseSelection {
+  course: CourseCatalogOption
+  attempt_number: number
+  registration_category: RegistrationCourseCategory
+}
+
+export interface CreateRegistrationPayload {
+  student: StudentCandidate
+  selectedCourses: DraftCourseSelection[]
+  matchedRule: ExamFeeRule | null
+  feeSummary: {
+    appFee: number
+    gradeFee: number
+    lateFee: number
+    subjectTotal: number
+    total: number
+  }
+  remarks: string
+}
+
+export interface BulkCohortPayload {
+  programId: string
+  periodId: string
+  schemeBatch: string
+}
+
+export const REG_STATUS_STYLES: Record<RegistrationStatus, string> = {
+  DRAFT: 'bg-slate-100 text-slate-700',
+  SUBMITTED: 'bg-blue-50 text-blue-700',
+  APPROVED: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+  REJECTED: 'bg-red-50 text-red-700',
+  CANCELLED: 'bg-slate-200 text-slate-500',
+}
+
+export const PAY_STATUS_STYLES: Record<PaymentStatus, string> = {
+  PENDING: 'bg-amber-50 text-amber-700',
+  PAID: 'bg-emerald-50 text-emerald-700',
+  WAIVED: 'bg-indigo-50 text-indigo-700',
+  REFUNDED: 'bg-slate-100 text-slate-600',
+}
+
+export function unwrap<T>(val: T | T[] | null | undefined): T | null {
+  if (!val) return null
+  return Array.isArray(val) ? (val[0] ?? null) : val
+}
+
+export function resolveFeeRule(
+  rules: ExamFeeRule[],
+  cycle: Pick<ExamCycle, 'id' | 'cycle_type'>,
+  programLevel: ProgramLevel | null
+): ExamFeeRule | null {
+  const active = rules.filter((r) => r.is_active)
+  return (
+    active.find((r) => r.exam_cycle_id === cycle.id && r.program_level === programLevel) ??
+    active.find((r) => r.exam_cycle_id === cycle.id && r.program_level === null) ??
+    active.find((r) => r.exam_cycle_id === null && r.cycle_type === cycle.cycle_type && r.program_level === programLevel) ??
+    active.find((r) => r.exam_cycle_id === null && r.cycle_type === cycle.cycle_type && r.program_level === null) ??
+    null
+  )
+}
+
+export function computeCourseFee(
+  course: Pick<CourseCatalogOption, 'is_online'>,
+  attemptNumber: number,
+  rule: ExamFeeRule | null
+): number {
+  if (!rule) return 0
+  if (course.is_online) return Number(rule.online_course_fee || 0)
+  return attemptNumber <= 1
+    ? Number(rule.first_attempt_subject_fee || 0)
+    : Number(rule.subsequent_attempt_subject_fee || 0)
+}
+
+export function mapCycleToCourseCategory(cycleType: ExamCycle['cycle_type']): RegistrationCourseCategory {
+  if (cycleType === 'ODE') return 'ODE'
+  if (cycleType === 'SUMMER') return 'SUMMER'
+  if (cycleType === 'ARREAR' || cycleType === 'SUPPLEMENTARY' || cycleType === 'MAKEUP') return 'ARREAR'
+  return 'REGULAR'
+}
+
+export function computeRegistrationFeeSummary(params: {
+  selectedCourses: DraftCourseSelection[]
+  matchedRule: ExamFeeRule | null
+  lateFeeStartsAt: string | null | undefined
+  appFeeOverride: string
+  gradeCardFeeOverride: string
+  lateFeeOverride: string
+  now?: Date
+}): {
+  appFee: number
+  gradeFee: number
+  lateFee: number
+  subjectTotal: number
+  total: number
+} {
+  const {
+    selectedCourses,
+    matchedRule,
+    lateFeeStartsAt,
+    appFeeOverride,
+    gradeCardFeeOverride,
+    lateFeeOverride,
+    now = new Date(),
+  } = params
+  const appFee = appFeeOverride !== '' ? Number(appFeeOverride) || 0 : Number(matchedRule?.application_fee ?? 0)
+  const gradeFee =
+    gradeCardFeeOverride !== '' ? Number(gradeCardFeeOverride) || 0 : Number(matchedRule?.grade_card_fee ?? 0)
+  const isLateWindow = Boolean(lateFeeStartsAt && now >= new Date(lateFeeStartsAt))
+  const defaultLate = isLateWindow ? Number(matchedRule?.late_fee ?? 0) : 0
+  const lateFee = lateFeeOverride !== '' ? Number(lateFeeOverride) || 0 : defaultLate
+  const subjectTotal = selectedCourses.reduce(
+    (sum, item) => sum + computeCourseFee(item.course, item.attempt_number, matchedRule),
+    0
+  )
+  return {
+    appFee,
+    gradeFee,
+    lateFee,
+    subjectTotal,
+    total: appFee + gradeFee + subjectTotal + lateFee,
+  }
+}
