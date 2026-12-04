@@ -58,6 +58,54 @@ export function GovernancePage({
   const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
 
   const instRoles = activeMembership?.roles ?? []
+  const canManageRolesEarly =
+    access.effectiveTier === 'ALL' ||
+    instRoles.some((r) => ['PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL', 'EXAM_CONTROLLER', 'ACADEMIC_ADMIN'].includes(r))
+  const modeTabs = useMemo(
+    () =>
+      workspaceMode === 'department'
+        ? [
+            { id: 'allocations' as const, label: 'Section & Faculty Allocations', icon: BookOpen },
+            { id: 'cie' as const, label: 'Verified CIE Marks', icon: ClipboardCheck },
+            { id: 'ia-allocations' as const, label: 'IA QP Allocations', icon: FileCheck2 },
+            { id: 'faculty-360' as const, label: 'Faculty 360 & Unavailability', icon: UserCog },
+            { id: 'cadre-vacancies' as const, label: 'Cadre & Vacancies', icon: Users },
+          ]
+        : workspaceMode === 'committees'
+          ? [
+              { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
+              { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
+              ...(canManageRolesEarly
+                ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
+                : []),
+            ]
+          : [
+              { id: 'allocations' as const, label: 'Section & Faculty Allocations', icon: BookOpen },
+              { id: 'cie' as const, label: 'Verified CIE Marks', icon: ClipboardCheck },
+              { id: 'ia-allocations' as const, label: 'IA QP Allocations', icon: FileCheck2 },
+              { id: 'faculty-360' as const, label: 'Faculty 360 & Unavailability', icon: UserCog },
+              { id: 'cadre-vacancies' as const, label: 'Cadre & Vacancies', icon: Users },
+              { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
+              { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
+              ...(canManageRolesEarly
+                ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
+                : []),
+            ],
+    [workspaceMode, canManageRolesEarly]
+  )
+  const visibleGovTabs = useMemo(
+    () => modeTabs.filter((t) => access.allowedGovernanceTabs.includes(t.id)),
+    [modeTabs, access.allowedGovernanceTabs]
+  )
+  const effectiveActiveTab: GovernanceTab = visibleGovTabs.some((t) => t.id === activeTab)
+    ? activeTab
+    : (visibleGovTabs[0]?.id ?? activeTab)
+
+  useEffect(() => {
+    if (visibleGovTabs.length > 0 && !visibleGovTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleGovTabs[0].id)
+    }
+  }, [visibleGovTabs, activeTab])
   const isFirstYearDean = !access.isFullAdmin && instRoles.includes('DEAN_FIRST_YEAR')
   const isInstitutionWideLead =
     access.isFullAdmin ||
@@ -261,7 +309,7 @@ export function GovernancePage({
 
   const { data: iaAllocations = [] } = useQuery<IaQpAllocationRow[]>({
     queryKey: ['ia_qp_allocations', activeInstitutionId, activeCycle?.id],
-    enabled: Boolean(activeInstitutionId && activeCycle?.id && activeTab === 'ia-allocations'),
+    enabled: Boolean(activeInstitutionId && activeCycle?.id && effectiveActiveTab === 'ia-allocations'),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('ia_qp_allocations')
@@ -310,7 +358,7 @@ export function GovernancePage({
 
   const { data: boeNominations = [] } = useQuery<BoeNominationRow[]>({
     queryKey: ['boe_nominations', activeInstitutionId, activeCycle?.id],
-    enabled: Boolean(activeInstitutionId && activeCycle?.id && activeTab === 'boe-nominations'),
+    enabled: Boolean(activeInstitutionId && activeCycle?.id && effectiveActiveTab === 'boe-nominations'),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('boe_nominations')
@@ -352,7 +400,7 @@ export function GovernancePage({
     instRoles.some((r) => ['PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL', 'EXAM_CONTROLLER', 'ACADEMIC_ADMIN'].includes(r))
   const isLeadOrAdmin = access.effectiveTier === 'ALL' || access.effectiveTier === 'LEAD_TEAM'
   const canEnterCie = access.effectiveTier !== 'MANAGEMENT'
-  const showCyclePicker = activeTab === 'ia-allocations' || activeTab === 'boe-nominations' || activeTab === 'cie'
+  const showCyclePicker = effectiveActiveTab === 'ia-allocations' || effectiveActiveTab === 'boe-nominations' || effectiveActiveTab === 'cie'
 
   return (
     <div className="space-y-5">
@@ -407,43 +455,14 @@ export function GovernancePage({
       </div>
 
       <div className="border-b border-slate-200 flex gap-5 text-sm overflow-x-auto">
-        {(
-          workspaceMode === 'department'
-            ? [
-                { id: 'allocations' as const, label: 'Section & Faculty Allocations', icon: BookOpen },
-                { id: 'cie' as const, label: 'Verified CIE Marks', icon: ClipboardCheck },
-                { id: 'ia-allocations' as const, label: 'IA QP Allocations', icon: FileCheck2 },
-                { id: 'faculty-360' as const, label: 'Faculty 360 & Unavailability', icon: UserCog },
-                { id: 'cadre-vacancies' as const, label: 'Cadre & Vacancies', icon: Users },
-              ]
-            : workspaceMode === 'committees'
-              ? [
-                  { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
-                  { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
-                  ...(canManageRoles
-                    ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
-                    : []),
-                ]
-              : [
-                  { id: 'allocations' as const, label: 'Section & Faculty Allocations', icon: BookOpen },
-                  { id: 'cie' as const, label: 'Verified CIE Marks', icon: ClipboardCheck },
-                  { id: 'ia-allocations' as const, label: 'IA QP Allocations', icon: FileCheck2 },
-                  { id: 'faculty-360' as const, label: 'Faculty 360 & Unavailability', icon: UserCog },
-                  { id: 'cadre-vacancies' as const, label: 'Cadre & Vacancies', icon: Users },
-                  { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
-                  { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
-                  ...(canManageRoles
-                    ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
-                    : []),
-                ]
-        ).map(({ id, label, icon: Icon }) => (
+        {visibleGovTabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setActiveTab(id)}
             className={cn(
               'pb-2.5 font-medium border-b-2 transition whitespace-nowrap inline-flex items-center gap-1.5',
-              activeTab === id
+              effectiveActiveTab === id
                 ? 'border-indigo-600 text-indigo-600'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             )}
@@ -454,7 +473,7 @@ export function GovernancePage({
         ))}
       </div>
 
-      {activeTab === 'curriculum' && (
+      {effectiveActiveTab === 'curriculum' && (
         <CurriculumMasterTab
           institutionId={activeInstitutionId}
           academicYear={academicYear}
@@ -464,7 +483,7 @@ export function GovernancePage({
           canEdit={isLeadOrAdmin}
         />
       )}
-      {activeTab === 'allocations' && (
+      {effectiveActiveTab === 'allocations' && (
         <SectionAllocationsTab
           institutionId={activeInstitutionId}
           cycle={activeCycle}
@@ -481,7 +500,7 @@ export function GovernancePage({
           canManage={isLeadOrAdmin}
         />
       )}
-      {activeTab === 'ia-allocations' && (
+      {effectiveActiveTab === 'ia-allocations' && (
         <IaVaultAllocationsTab
           institutionId={activeInstitutionId}
           institutionName={instName}
@@ -496,7 +515,7 @@ export function GovernancePage({
           mode="ALLOCATE"
         />
       )}
-      {activeTab === 'boe-nominations' && (
+      {effectiveActiveTab === 'boe-nominations' && (
         <BoeAppointmentsTab
           institutionId={activeInstitutionId}
           institutionName={instName}
@@ -509,28 +528,28 @@ export function GovernancePage({
           canCoeApprove={false}
         />
       )}
-      {activeTab === 'cadre-vacancies' && (
+      {effectiveActiveTab === 'cadre-vacancies' && (
         <CadreComplianceTab
           institutionId={activeInstitutionId}
           academicYear={academicYear}
           units={units}
           staff={staff}
           scopedUnitId={scopedUnitId}
-          canManageNorms={isLeadOrAdmin}
+          canManageNorms={isLeadOrAdmin || instRoles.includes('HR_COORDINATOR')}
           canApproveVacancies={canManageRoles}
         />
       )}
-      {activeTab === 'faculty-360' && (
+      {effectiveActiveTab === 'faculty-360' && (
         <Faculty360Tab
           institutionId={activeInstitutionId}
           staff={staff}
           units={units}
           allocations={allocations}
           scopedUnitId={scopedUnitId}
-          canManage={isLeadOrAdmin}
+          canManage={isLeadOrAdmin || instRoles.includes('HR_COORDINATOR')}
         />
       )}
-      {activeTab === 'roles-committees' && canManageRoles && (
+      {effectiveActiveTab === 'roles-committees' && canManageRoles && (
         <GovernanceRolesTab
           institutionId={activeInstitutionId}
           academicYear={academicYear}
@@ -541,7 +560,7 @@ export function GovernancePage({
           canManage={canManageRoles}
         />
       )}
-      {activeTab === 'cie' && (
+      {effectiveActiveTab === 'cie' && (
         <CieVerificationTab
           institutionId={activeInstitutionId}
           cycle={activeCycle}

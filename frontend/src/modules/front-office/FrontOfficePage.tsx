@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Store, Receipt, BookOpen, Camera, CreditCard, UserCheck } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
-import { resolveUserAccess } from '@/app/rbac'
+import { resolveUserAccess, type FrontOfficeTabId } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { PaymentsHubTab } from './PaymentsHubTab'
@@ -13,10 +13,15 @@ import { PhotoBoothTab } from './PhotoBoothTab'
 import { TempIdEngineTab } from './TempIdEngineTab'
 import { cn } from '@/utils/cn'
 
-type FrontOfficeTab = 'payments-hub' | 'registrations' | 'status-roster' | 'identity-desk'
+const FRONT_OFFICE_TABS: Array<{ id: FrontOfficeTabId; label: string; icon: typeof Receipt }> = [
+  { id: 'payments-hub', label: 'Payments, Challans & Ledger', icon: Receipt },
+  { id: 'registrations', label: 'Course / Summer / ODE', icon: BookOpen },
+  { id: 'status-roster', label: 'Student Status & Roster', icon: UserCheck },
+  { id: 'identity-desk', label: 'Student ID & Photo Booth', icon: Camera },
+]
 
 export function FrontOfficePage() {
-  const [activeTab, setActiveTab] = useState<FrontOfficeTab>('payments-hub')
+  const [activeTab, setActiveTab] = useState<FrontOfficeTabId>('payments-hub')
   const [identityMode, setIdentityMode] = useState<'photo' | 'temp-id'>('photo')
 
   const {
@@ -30,6 +35,13 @@ export function FrontOfficePage() {
 
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
   const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
+  const visibleTabs = FRONT_OFFICE_TABS.filter((t) => access.allowedFrontOfficeTabs.includes(t.id))
+
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id)
+    }
+  }, [visibleTabs, activeTab])
 
   const { data: programs = [] } = useQuery<Array<{ id: string; code: string; name: string }>>({
     queryKey: ['front_office_programs', activeInstitutionId],
@@ -94,15 +106,14 @@ export function FrontOfficePage() {
   }
 
   const activeCycle = cycles.find((c) => c.id === activeExamCycleId) ?? cycles[0] ?? null
-  const isReadOnlyManagement = access.effectiveTier === 'MANAGEMENT'
-  const canApproveCreditOverride = access.effectiveTier === 'ALL' || access.effectiveTier === 'LEAD_TEAM'
-  const canReconcile =
-    !isReadOnlyManagement &&
-    (access.effectiveTier === 'ALL' ||
-      access.effectiveTier === 'LEAD_TEAM' ||
-      (activeMembership?.roles ?? []).some((r) =>
-        ['FINANCE_CLERK', 'FINANCE_CONTROLLER', 'DEPT_COORDINATOR'].includes(r)
-      ))
+  const {
+    canManagePayments,
+    canReconcilePayments,
+    canManageRegistrations: canManageFoRegistrations,
+    canApproveCreditOverride,
+    canManageStudentStatus,
+    canManageIdentityDesk,
+  } = access.frontOfficeCapabilities
 
   return (
     <div className="space-y-5">
@@ -131,14 +142,7 @@ export function FrontOfficePage() {
       )}
 
       <div className="border-b border-slate-200 flex gap-6 text-sm overflow-x-auto">
-        {(
-          [
-            { id: 'payments-hub', label: 'Payments, Challans & Ledger', icon: Receipt },
-            { id: 'registrations', label: 'Course / Summer / ODE', icon: BookOpen },
-            { id: 'status-roster', label: 'Student Status & Roster', icon: UserCheck },
-            { id: 'identity-desk', label: 'Student ID & Photo Booth', icon: Camera },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
+        {visibleTabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -156,37 +160,37 @@ export function FrontOfficePage() {
         ))}
       </div>
 
-      {activeTab === 'payments-hub' && (
+      {activeTab === 'payments-hub' && access.allowedFrontOfficeTabs.includes('payments-hub') && (
         <PaymentsHubTab
           institutionId={activeInstitutionId}
           institutionName={activeMembership?.institution.name ?? 'Institution'}
           cycle={activeCycle}
           students={students}
           programs={programs}
-          canManage={!isReadOnlyManagement}
-          canReconcile={canReconcile}
+          canManage={canManagePayments}
+          canReconcile={canReconcilePayments}
         />
       )}
 
-      {activeTab === 'registrations' && (
+      {activeTab === 'registrations' && access.allowedFrontOfficeTabs.includes('registrations') && (
         <CourseRegistrationTab
           institutionId={activeInstitutionId}
           cycle={activeCycle}
           students={students}
-          canManage={!isReadOnlyManagement}
+          canManage={canManageFoRegistrations}
           canApproveCreditOverride={canApproveCreditOverride}
         />
       )}
 
-      {activeTab === 'status-roster' && (
+      {activeTab === 'status-roster' && access.allowedFrontOfficeTabs.includes('status-roster') && (
         <StudentStatusTab
           institutionId={activeInstitutionId}
           students={students}
-          canManage={!isReadOnlyManagement}
+          canManage={canManageStudentStatus}
         />
       )}
 
-      {activeTab === 'identity-desk' && (
+      {activeTab === 'identity-desk' && access.allowedFrontOfficeTabs.includes('identity-desk') && (
         <div className="space-y-4">
           <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
             <button
@@ -215,7 +219,7 @@ export function FrontOfficePage() {
             <PhotoBoothTab
               institutionId={activeInstitutionId}
               students={students}
-              canManagePhotos={!isReadOnlyManagement}
+              canManagePhotos={canManageIdentityDesk}
             />
           ) : (
             <TempIdEngineTab

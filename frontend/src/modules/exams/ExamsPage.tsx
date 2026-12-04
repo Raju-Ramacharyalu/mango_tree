@@ -71,6 +71,7 @@ export function ExamsPage() {
   const visibleTabs = EXAM_TAB_DEFS.filter((t) => access.allowedExamTabs.includes(t.id))
   const {
     canManageCycles,
+    canManageFees,
     canManageRegistrations,
     canDecodeBundles,
     canPublishResults,
@@ -278,7 +279,7 @@ export function ExamsPage() {
           <ExamCyclesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageCycles} />
         )}
         {activeTab === 'fees' && (
-          <FeeRulesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageCycles} />
+          <FeeRulesTab institutionId={activeInstitutionId} cycles={cycles} canManage={canManageFees} />
         )}
         {activeTab === 'registrations' && (
           <RegistrationsTab

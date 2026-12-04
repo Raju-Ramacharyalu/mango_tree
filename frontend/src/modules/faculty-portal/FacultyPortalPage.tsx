@@ -72,7 +72,7 @@ export function FacultyPortalPage() {
   const [previewInput, setPreviewInput] = useState('')
   const [activePreviewCode, setActivePreviewCode] = useState('')
   const [isDesktopViewport, setIsDesktopViewport] = useState(() => window.innerWidth >= 768)
-  const [forceMobilePreview, setForceMobilePreview] = useState(true)
+  const [forceMobilePreview, setForceMobilePreview] = useState(false)
 
   useEffect(() => {
     const onResize = () => setIsDesktopViewport(window.innerWidth >= 768)

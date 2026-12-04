@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Briefcase, UserPlus, Calendar, FileCheck2, BarChart3, Package } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
-import { resolveUserAccess } from '@/app/rbac'
+import { resolveUserAccess, type OperationsTabId } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { DutyNominationRow } from '@/types/operations'
 import { DutyNominationsTab } from './DutyNominationsTab'
@@ -12,8 +12,6 @@ import { EvaluationDutiesTab } from './EvaluationDutiesTab'
 import { MisComplianceTab } from './MisComplianceTab'
 import { OperationalIndentsTab } from './OperationalIndentsTab'
 import { cn } from '@/utils/cn'
-
-type OpsTab = 'nominations' | 'invigilation' | 'evaluation' | 'indents' | 'mis'
 
 export function OperationsPage() {
   const {
@@ -30,29 +28,25 @@ export function OperationsPage() {
   const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
 
   const isManagementOnly = access.effectiveTier === 'MANAGEMENT'
-  const canCoeDuties =
-    access.effectiveTier === 'ALL' ||
-    access.isCoeOrExecutiveLead ||
-    (activeMembership?.roles.includes('EXAM_STAFF') ?? false)
-  const canNominate =
-    !isManagementOnly &&
-    (access.effectiveTier === 'ALL' ||
-      access.effectiveTier === 'LEAD_TEAM' ||
-      (activeMembership?.roles.some((r) => r === 'DEPT_COORDINATOR' || r === 'EXAM_STAFF') ?? false))
+  const {
+    canNominateDuties: canNominate,
+    canManageExamDuties: canCoeDuties,
+    canCreateIndents,
+    canApproveOrIssueIndents,
+  } = access.operationsCapabilities
 
   const visibleTabs = useMemo(() => {
-    const list: Array<{ id: OpsTab; label: string; icon: typeof UserPlus }> = []
-    if (!isManagementOnly) list.push({ id: 'nominations', label: 'Duty Nominations', icon: UserPlus })
-    if (canCoeDuties) {
-      list.push({ id: 'invigilation', label: 'Invigilation Roster', icon: Calendar })
-      list.push({ id: 'evaluation', label: 'FIFO Evaluation', icon: FileCheck2 })
-    }
-    if (!isManagementOnly) list.push({ id: 'indents', label: 'Stores & Indents', icon: Package })
-    list.push({ id: 'mis', label: '4-Tab MIS Compliance', icon: BarChart3 })
-    return list
-  }, [isManagementOnly, canCoeDuties])
+    const all: Array<{ id: OperationsTabId; label: string; icon: typeof UserPlus }> = [
+      { id: 'nominations', label: 'Duty Nominations', icon: UserPlus },
+      { id: 'invigilation', label: 'Invigilation Roster', icon: Calendar },
+      { id: 'evaluation', label: 'FIFO Evaluation', icon: FileCheck2 },
+      { id: 'indents', label: 'Stores & Indents', icon: Package },
+      { id: 'mis', label: '4-Tab MIS Compliance', icon: BarChart3 },
+    ]
+    return all.filter((t) => access.allowedOperationsTabs.includes(t.id))
+  }, [access.allowedOperationsTabs])
 
-  const [activeTab, setActiveTab] = useState<OpsTab>('mis')
+  const [activeTab, setActiveTab] = useState<OperationsTabId>('mis')
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
@@ -240,8 +234,8 @@ export function OperationsPage() {
         <OperationalIndentsTab
           institutionId={activeInstitutionId}
           cycle={activeCycle}
-          canCreateIndent={canNominate || canCoeDuties}
-          canApproveOrIssue={canCoeDuties}
+          canCreateIndent={canCreateIndents}
+          canApproveOrIssue={canApproveOrIssueIndents}
         />
       )}
       {activeTab === 'mis' && (

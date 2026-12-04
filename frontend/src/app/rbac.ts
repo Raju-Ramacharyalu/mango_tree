@@ -23,6 +23,20 @@ export type ExamTabId =
   | 'revaluation'
   | 'promotion'
 
+export type FrontOfficeTabId = 'payments-hub' | 'registrations' | 'status-roster' | 'identity-desk'
+
+export type OperationsTabId = 'nominations' | 'invigilation' | 'evaluation' | 'indents' | 'mis'
+
+export type GovernanceTabId =
+  | 'curriculum'
+  | 'allocations'
+  | 'ia-allocations'
+  | 'boe-nominations'
+  | 'faculty-360'
+  | 'cadre-vacancies'
+  | 'cie'
+  | 'roles-committees'
+
 export const ROLE_FALLBACK_META: Record<string, { tier: WorkspaceTier; scope: RoleScopeLevel }> = {
   INSTITUTION_ADMIN: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   TRUST_ADMIN: { tier: 'MANAGEMENT', scope: 'INSTITUTION' },
@@ -41,6 +55,11 @@ export const ROLE_FALLBACK_META: Record<string, { tier: WorkspaceTier; scope: Ro
   BOE_MEMBER: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
   ACADEMIC_ADMIN: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
   DEPT_ADMIN: { tier: 'LEAD_TEAM', scope: 'ACADEMIC_UNIT' },
+  ADMISSIONS_HEAD: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
+  FRONT_OFFICE: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
+  ADMISSIONS_COUNSELOR: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
+  HR_COORDINATOR: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
+  OPERATIONS_STAFF: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
   FINANCE_CLERK: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
   DEPT_COORDINATOR: { tier: 'OPERATIONAL', scope: 'ACADEMIC_UNIT' },
   EXAM_STAFF: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
@@ -73,22 +92,69 @@ export const ALL_EXAM_TABS: ExamTabId[] = [
   'promotion',
 ]
 
+export const ALL_FRONT_OFFICE_TABS: FrontOfficeTabId[] = [
+  'payments-hub',
+  'registrations',
+  'status-roster',
+  'identity-desk',
+]
+
+export const ALL_OPERATIONS_TABS: OperationsTabId[] = [
+  'nominations',
+  'invigilation',
+  'evaluation',
+  'indents',
+  'mis',
+]
+
+export const ALL_GOVERNANCE_TABS: GovernanceTabId[] = [
+  'allocations',
+  'cie',
+  'ia-allocations',
+  'faculty-360',
+  'cadre-vacancies',
+  'curriculum',
+  'boe-nominations',
+  'roles-committees',
+]
+
 export interface ResolvedWorkspaceAccess {
   isPlatformAdmin: boolean
   isFullAdmin: boolean
+  isCoe: boolean
+  isPrincipalOrExecutive: boolean
   isCoeOrExecutiveLead: boolean
   actualTiers: WorkspaceTier[]
   effectiveTier: AdminPreviewTier
   isPreviewMode: boolean
   scopeBadge: string
+  defaultHomePath: string
   canAccessRoute: (path: string) => boolean
   allowedExamTabs: ExamTabId[]
+  allowedFrontOfficeTabs: FrontOfficeTabId[]
+  allowedOperationsTabs: OperationsTabId[]
+  allowedGovernanceTabs: GovernanceTabId[]
   examCapabilities: {
     canManageCycles: boolean
+    canManageFees: boolean
     canManageRegistrations: boolean
     canManageBranding: boolean
     canDecodeBundles: boolean
     canPublishResults: boolean
+  }
+  frontOfficeCapabilities: {
+    canManagePayments: boolean
+    canReconcilePayments: boolean
+    canManageRegistrations: boolean
+    canApproveCreditOverride: boolean
+    canManageStudentStatus: boolean
+    canManageIdentityDesk: boolean
+  }
+  operationsCapabilities: {
+    canNominateDuties: boolean
+    canManageExamDuties: boolean
+    canCreateIndents: boolean
+    canApproveOrIssueIndents: boolean
   }
 }
 
@@ -108,10 +174,12 @@ export function resolveUserAccess(params: {
   const { platformRoles, activeMembership, context, previewTier } = params
 
   const isPlatformAdmin = platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN')
-  const instRoles = activeMembership?.roles ?? []
+  const instRoles = (activeMembership?.roles ?? []).map((r) => r.toUpperCase())
   const roleDetails = activeMembership?.roleDetails ?? []
 
-  const isInstAdmin = instRoles.includes('INSTITUTION_ADMIN')
+  const hasRole = (...codes: string[]) => codes.some((c) => instRoles.includes(c))
+
+  const isInstAdmin = hasRole('INSTITUTION_ADMIN')
   const isFullAdmin = isPlatformAdmin || isInstAdmin
 
   const tierSet = new Set<WorkspaceTier>()
@@ -119,7 +187,7 @@ export function resolveUserAccess(params: {
     tierSet.add(getTierForRole(rd))
   }
   for (const code of instRoles) {
-    const fb = ROLE_FALLBACK_META[code.toUpperCase()]
+    const fb = ROLE_FALLBACK_META[code]
     if (fb) tierSet.add(fb.tier)
   }
 
@@ -139,152 +207,473 @@ export function resolveUserAccess(params: {
   const isPreviewMode = isFullAdmin && context === 'INSTITUTION' && previewTier !== 'ALL'
   const effectiveTier: AdminPreviewTier = isPreviewMode ? previewTier : naturalTier
 
-  const isCoeOrExecutiveLead =
-    isFullAdmin ||
-    instRoles.some((r) => r === 'EXAM_CONTROLLER' || r === 'PRINCIPAL_DIRECTOR' || r === 'VICE_PRINCIPAL')
+  const isCoe = isFullAdmin || hasRole('EXAM_CONTROLLER')
+  const isPrincipalOrExecutive = isFullAdmin || hasRole('PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL')
+  const isCoeOrExecutiveLead = isCoe || isPrincipalOrExecutive
+  const isFirstYearDean = hasRole('DEAN_FIRST_YEAR')
+  const isAcademicLead = hasRole('DEAN_ACADEMICS', 'DEAN_FIRST_YEAR', 'ACADEMIC_ADVISOR', 'ACADEMIC_ADMIN')
+  const isHod = hasRole('HOD', 'DEPT_ADMIN')
+  const isBosMember = hasRole('BOS_CHAIR', 'BOS_MEMBER')
+  const isBoeMember = hasRole('BOE_CHAIR', 'BOE_MEMBER')
+  const isManagementOnly = !isFullAdmin && hasRole('MANAGEMENT_EXEC', 'TRUST_ADMIN')
+  const isFinanceController = hasRole('FINANCE_CONTROLLER')
+  const isFinanceClerk = hasRole('FINANCE_CLERK')
+  const isFrontOffice = hasRole('FRONT_OFFICE', 'ADMISSIONS_COUNSELOR', 'ADMISSIONS_HEAD')
+  const isAdmissionsHead = hasRole('ADMISSIONS_HEAD')
+  const isExamStaff = hasRole('EXAM_STAFF')
+  const isDeptCoordinator = hasRole('DEPT_COORDINATOR')
+  const isHrCoordinator = hasRole('HR_COORDINATOR')
+  const isOperationsStaff = hasRole('OPERATIONS_STAFF')
+  const isFaculty = hasRole('FACULTY')
+  const isEvaluator = hasRole('EVALUATOR')
+  const isStudent = hasRole('STUDENT')
 
-  const isFirstYearDean = instRoles.includes('DEAN_FIRST_YEAR')
   const staffUnit = activeMembership?.staffScope?.academic_unit_name
 
   let scopeBadge = 'Institution-Wide'
   if (context === 'PLATFORM') {
     scopeBadge = 'Cross-Tenant Platform'
-  } else if (effectiveTier === 'MANAGEMENT') {
+  } else if (isPreviewMode) {
+    scopeBadge =
+      effectiveTier === 'MANAGEMENT'
+        ? 'Executive Read & Oversight'
+        : effectiveTier === 'LEAD_TEAM'
+          ? 'Lead Team Governance'
+          : 'Operational Preview'
+  } else if (isFullAdmin) {
+    scopeBadge = 'Institution Command'
+  } else if (isPrincipalOrExecutive) {
+    scopeBadge = 'Principal / Executive Governance'
+  } else if (isCoe) {
+    scopeBadge = 'COE · Examination Office'
+  } else if (isFinanceController) {
+    scopeBadge = 'Finance Controller'
+  } else if (isManagementOnly) {
     scopeBadge = 'Executive Read & Oversight'
-  } else if (effectiveTier === 'LEAD_TEAM') {
-    if (isCoeOrExecutiveLead && !isPreviewMode) {
-      scopeBadge = 'Institution Governance'
-    } else if (isFirstYearDean) {
-      scopeBadge = '1st Year (Sem 1 & 2)'
-    } else if (staffUnit) {
-      scopeBadge = `Dept: ${staffUnit}`
-    } else {
-      scopeBadge = 'Lead Team Governance'
-    }
-  } else if (effectiveTier === 'OPERATIONAL') {
-    if (instRoles.includes('FINANCE_CLERK')) scopeBadge = 'Accounts Desk'
-    else if (instRoles.includes('EXAM_STAFF')) scopeBadge = 'Exam Section Operations'
-    else if (instRoles.includes('DEPT_COORDINATOR')) scopeBadge = staffUnit ? `Coord: ${staffUnit}` : 'Dept Operations'
-    else if (instRoles.includes('FACULTY')) scopeBadge = staffUnit ? `Faculty · ${staffUnit}` : 'Faculty Workspace'
-    else if (instRoles.includes('EVALUATOR')) scopeBadge = 'Blind Evaluation'
-    else if (instRoles.includes('STUDENT')) scopeBadge = 'Student Self-Service'
-    else scopeBadge = 'Operational User'
+  } else if (isFirstYearDean) {
+    scopeBadge = '1st Year (Sem 1 & 2)'
+  } else if (isAcademicLead) {
+    scopeBadge = 'Academic Leadership'
+  } else if (isHod) {
+    const committeeSuffix =
+      isBosMember && isBoeMember ? ' · BOS/BOE' : isBosMember ? ' · BOS' : isBoeMember ? ' · BOE' : ''
+    scopeBadge = (staffUnit ? `HOD · ${staffUnit}` : 'Department HOD') + committeeSuffix
+  } else if (isBosMember || isBoeMember) {
+    scopeBadge = isBosMember && isBoeMember ? 'BOS & BOE Member' : isBosMember ? 'BOS Member' : 'BOE Member'
+  } else if (isHrCoordinator) {
+    scopeBadge = 'HR & Recruitment'
+  } else if (isFrontOffice) {
+    scopeBadge = isAdmissionsHead ? 'Admissions & Front Office Lead' : 'Front Office & Admissions'
+  } else if (isFinanceClerk) {
+    scopeBadge = 'Accounts Desk'
+  } else if (isExamStaff) {
+    scopeBadge = 'Exam Section Operations'
+  } else if (isOperationsStaff) {
+    scopeBadge = 'Operations & Stores'
+  } else if (isDeptCoordinator) {
+    scopeBadge = staffUnit ? `Coord · ${staffUnit}` : 'Dept Operations'
+  } else if (isFaculty) {
+    scopeBadge = staffUnit ? `Faculty · ${staffUnit}` : 'Faculty Workspace'
+  } else if (isEvaluator) {
+    scopeBadge = 'Blind Evaluation'
+  } else if (isStudent) {
+    scopeBadge = 'Student Self-Service'
+  } else {
+    scopeBadge = 'Operational User'
   }
 
-  const canAccessRoute = (path: string): boolean => {
-    if (path === '/') return true
-    if (context === 'PLATFORM') {
-      if (!isPlatformAdmin && platformRoles.length === 0) return false
-      return ['/institutions', '/organizations', '/users', '/configuration', '/audit-logs'].includes(path)
-    }
+  const routes = new Set<string>()
+  const examTabs = new Set<ExamTabId>()
+  const frontOfficeTabs = new Set<FrontOfficeTabId>()
+  const operationsTabs = new Set<OperationsTabId>()
+  const governanceTabs = new Set<GovernanceTabId>()
 
-    if (effectiveTier === 'ALL') {
-      return path !== '/organizations'
-    }
-
-    if (effectiveTier === 'MANAGEMENT') {
-      return ['/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs'].includes(path)
-    }
-
-    if (effectiveTier === 'LEAD_TEAM') {
-      if (['/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams', '/users'].includes(path)) return true
-      if (isCoeOrExecutiveLead && ['/qp-vault', '/institutions', '/configuration', '/data-management', '/audit-logs'].includes(path)) {
-        return true
-      }
-      return false
-    }
-
-    if (isPreviewMode) {
-      return ['/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/student-portal', '/academics', '/exams'].includes(path)
-    }
-    if (instRoles.includes('STUDENT')) {
-      return ['/student-portal'].includes(path)
-    }
-    if (instRoles.includes('FINANCE_CLERK')) {
-      return ['/front-office', '/exams'].includes(path)
-    }
-    if (instRoles.includes('EXAM_STAFF')) {
-      return ['/front-office', '/exams', '/operations', '/student-portal'].includes(path)
-    }
-    if (instRoles.includes('DEPT_COORDINATOR')) {
-      return ['/front-office', '/department', '/committees', '/governance', '/operations', '/exams', '/student-portal'].includes(path)
-    }
-    if (instRoles.includes('EVALUATOR')) {
-      return ['/faculty-portal', '/exams'].includes(path)
-    }
-    if (instRoles.includes('FACULTY')) {
-      return ['/faculty-portal', '/exams'].includes(path)
-    }
-    return ['/student-portal'].includes(path)
-  }
-
-  let allowedExamTabs: ExamTabId[] = ALL_EXAM_TABS
   let canManageCycles = false
+  let canManageFees = false
   let canManageRegistrations = false
   let canManageBranding = false
   let canDecodeBundles = false
   let canPublishResults = false
 
-  if (effectiveTier === 'ALL') {
-    allowedExamTabs = ALL_EXAM_TABS
+  let canManagePayments = false
+  let canReconcilePayments = false
+  let canManageFoRegistrations = false
+  let canApproveCreditOverride = false
+  let canManageStudentStatus = false
+  let canManageIdentityDesk = false
+
+  let canNominateDuties = false
+  let canManageExamDuties = false
+  let canCreateIndents = false
+  let canApproveOrIssueIndents = false
+
+  let defaultHomePath = '/'
+
+  if (context === 'PLATFORM') {
+    if (isPlatformAdmin || platformRoles.length > 0) {
+      for (const r of ['/', '/institutions', '/organizations', '/users', '/configuration', '/audit-logs']) {
+        routes.add(r)
+      }
+    }
+  } else if (effectiveTier === 'ALL') {
+    for (const r of [
+      '/',
+      '/analytics',
+      '/department',
+      '/committees',
+      '/governance',
+      '/academics',
+      '/exams',
+      '/qp-vault',
+      '/operations',
+      '/front-office',
+      '/faculty-portal',
+      '/student-portal',
+      '/institutions',
+      '/users',
+      '/configuration',
+      '/data-management',
+      '/audit-logs',
+    ]) {
+      routes.add(r)
+    }
+    ALL_EXAM_TABS.forEach((t) => examTabs.add(t))
+    ALL_FRONT_OFFICE_TABS.forEach((t) => frontOfficeTabs.add(t))
+    ALL_OPERATIONS_TABS.forEach((t) => operationsTabs.add(t))
+    ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
     canManageCycles = true
+    canManageFees = true
     canManageRegistrations = true
     canManageBranding = true
     canDecodeBundles = true
     canPublishResults = true
-  } else if (effectiveTier === 'MANAGEMENT') {
-    allowedExamTabs = ['cycles', 'appearing', 'results']
-  } else if (effectiveTier === 'LEAD_TEAM') {
-    if (isCoeOrExecutiveLead) {
-      allowedExamTabs = ALL_EXAM_TABS
+    canManagePayments = true
+    canReconcilePayments = true
+    canManageFoRegistrations = true
+    canApproveCreditOverride = true
+    canManageStudentStatus = true
+    canManageIdentityDesk = true
+    canNominateDuties = true
+    canManageExamDuties = true
+    canCreateIndents = true
+    canApproveOrIssueIndents = true
+  } else if (isPreviewMode) {
+    if (effectiveTier === 'MANAGEMENT') {
+      for (const r of ['/', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
+        routes.add(r)
+      }
+      ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['payments-hub', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
+      operationsTabs.add('mis')
+      ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
+    } else if (effectiveTier === 'LEAD_TEAM') {
+      for (const r of ['/', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
+        routes.add(r)
+      }
+      ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['registrations', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
+      ;(['nominations', 'indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
+      canManageRegistrations = true
+      canManageFoRegistrations = true
+      canApproveCreditOverride = true
+      canNominateDuties = true
+      canCreateIndents = true
+    } else {
+      for (const r of ['/', '/faculty-portal', '/front-office', '/operations', '/student-portal', '/exams']) {
+        routes.add(r)
+      }
+      ;(['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'eval-desk'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['registrations', 'status-roster', 'identity-desk'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
+      ;(['nominations', 'invigilation', 'evaluation', 'indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      canManageRegistrations = true
+      canManageFoRegistrations = true
+      canManageStudentStatus = true
+      canManageIdentityDesk = true
+      canNominateDuties = true
+      canManageExamDuties = true
+      canCreateIndents = true
+    }
+  } else {
+    if (isManagementOnly) {
+      for (const r of ['/', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/front-office', '/audit-logs']) {
+        routes.add(r)
+      }
+      ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['payments-hub', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
+      operationsTabs.add('mis')
+      ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
+    }
+
+    if (isPrincipalOrExecutive) {
+      for (const r of [
+        '/',
+        '/analytics',
+        '/governance',
+        '/department',
+        '/committees',
+        '/academics',
+        '/exams',
+        '/qp-vault',
+        '/operations',
+        '/front-office',
+        '/faculty-portal',
+        '/student-portal',
+        '/users',
+        '/configuration',
+        '/audit-logs',
+      ]) {
+        routes.add(r)
+      }
+      ;(['cycles', 'fees', 'registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'results', 'revaluation', 'promotion'] as ExamTabId[]).forEach((t) =>
+        examTabs.add(t)
+      )
+      ALL_FRONT_OFFICE_TABS.forEach((t) => frontOfficeTabs.add(t))
+      ALL_OPERATIONS_TABS.forEach((t) => operationsTabs.add(t))
+      ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
+      canPublishResults = true
+      canManageBranding = true
+      canApproveCreditOverride = true
+      canManageExamDuties = true
+      canApproveOrIssueIndents = true
+    }
+
+    if (isCoe) {
+      for (const r of [
+        '/',
+        '/exams',
+        '/qp-vault',
+        '/operations',
+        '/analytics',
+        '/committees',
+        '/academics',
+        '/student-portal',
+        '/configuration',
+        '/data-management',
+        '/audit-logs',
+      ]) {
+        routes.add(r)
+      }
+      ALL_EXAM_TABS.forEach((t) => examTabs.add(t))
+      ALL_OPERATIONS_TABS.forEach((t) => operationsTabs.add(t))
+      ;(['boe-nominations', 'roles-committees', 'curriculum'] as GovernanceTabId[]).forEach((t) => governanceTabs.add(t))
       canManageCycles = true
+      canManageFees = true
       canManageRegistrations = true
       canManageBranding = true
       canDecodeBundles = true
       canPublishResults = true
-    } else {
-      allowedExamTabs = ['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results']
+      canNominateDuties = true
+      canManageExamDuties = true
+      canCreateIndents = true
+      canApproveOrIssueIndents = true
+    }
+
+    if (isAcademicLead) {
+      for (const r of ['/', '/department', '/committees', '/governance', '/academics', '/analytics', '/faculty-portal', '/exams', '/operations', '/front-office', '/student-portal']) {
+        routes.add(r)
+      }
+      ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['registrations', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
+      ;(['nominations', 'indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
+      canManageRegistrations = true
+      canManageFoRegistrations = true
+      canApproveCreditOverride = true
+      canNominateDuties = true
+      canCreateIndents = true
+    }
+
+    if (isHod) {
+      for (const r of ['/', '/department', '/faculty-portal', '/analytics', '/exams', '/operations', '/student-portal']) {
+        routes.add(r)
+      }
+      ;(['timetable', 'appearing', 'lab-exams', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['nominations', 'indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      ;(['allocations', 'cie', 'ia-allocations', 'faculty-360', 'cadre-vacancies'] as GovernanceTabId[]).forEach((t) =>
+        governanceTabs.add(t)
+      )
+      canNominateDuties = true
+      canCreateIndents = true
+    }
+
+    if (isBosMember) {
+      routes.add('/committees')
+      routes.add('/academics')
+      routes.add('/faculty-portal')
+      governanceTabs.add('curriculum')
+    }
+
+    if (isBoeMember) {
+      routes.add('/committees')
+      routes.add('/faculty-portal')
+      governanceTabs.add('boe-nominations')
+    }
+
+    if (isFinanceController) {
+      for (const r of ['/', '/front-office', '/exams', '/analytics', '/operations', '/audit-logs']) {
+        routes.add(r)
+      }
+      ;(['payments-hub', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
+      ;(['cycles', 'fees', 'registrations', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      ;(['indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      canManageFees = true
+      canManagePayments = true
+      canReconcilePayments = true
+      canApproveOrIssueIndents = true
+    }
+
+    if (isFinanceClerk) {
+      routes.add('/front-office')
+      routes.add('/exams')
+      frontOfficeTabs.add('payments-hub')
+      ;(['fees', 'registrations'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+      canManagePayments = true
+      canReconcilePayments = true
       canManageRegistrations = true
     }
-  } else {
-    if (isPreviewMode) {
-      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'forms-qpds', 'results']
+
+    if (isFrontOffice) {
+      routes.add('/front-office')
+      routes.add('/student-portal')
+      ;(['registrations', 'status-roster', 'identity-desk'] as FrontOfficeTabId[]).forEach((t) =>
+        frontOfficeTabs.add(t)
+      )
+      if (isAdmissionsHead) {
+        routes.add('/')
+        frontOfficeTabs.add('payments-hub')
+        canApproveCreditOverride = true
+      }
+      canManageFoRegistrations = true
+      canManageStudentStatus = true
+      canManageIdentityDesk = true
+    }
+
+    if (isExamStaff) {
+      routes.add('/exams')
+      routes.add('/operations')
+      routes.add('/student-portal')
+      ;(['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'eval-desk'] as ExamTabId[]).forEach((t) =>
+        examTabs.add(t)
+      )
+      ;(['nominations', 'invigilation', 'evaluation', 'indents', 'mis'] as OperationsTabId[]).forEach((t) =>
+        operationsTabs.add(t)
+      )
       canManageRegistrations = true
-    } else if (instRoles.includes('FINANCE_CLERK')) {
-      allowedExamTabs = ['fees', 'registrations']
+      canNominateDuties = true
+      canManageExamDuties = true
+      canCreateIndents = true
+    }
+
+    if (isDeptCoordinator) {
+      for (const r of ['/department', '/front-office', '/operations', '/exams', '/faculty-portal', '/student-portal']) {
+        routes.add(r)
+      }
+      ;(['registrations', 'status-roster', 'identity-desk'] as FrontOfficeTabId[]).forEach((t) =>
+        frontOfficeTabs.add(t)
+      )
+      ;(['registrations', 'timetable', 'appearing', 'hall-tickets', 'lab-exams', 'forms-qpds'] as ExamTabId[]).forEach((t) =>
+        examTabs.add(t)
+      )
+      ;(['nominations', 'indents'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      ;(['allocations', 'cie', 'faculty-360'] as GovernanceTabId[]).forEach((t) => governanceTabs.add(t))
       canManageRegistrations = true
-    } else if (instRoles.includes('EXAM_STAFF')) {
-      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'eval-desk']
-      canManageRegistrations = true
-    } else if (instRoles.includes('DEPT_COORDINATOR')) {
-      allowedExamTabs = ['registrations', 'timetable', 'appearing', 'hall-tickets', 'lab-exams', 'forms-qpds']
-      canManageRegistrations = true
-    } else if (instRoles.includes('FACULTY')) {
-      allowedExamTabs = ['timetable', 'appearing']
-      canManageRegistrations = false
-    } else if (instRoles.includes('EVALUATOR')) {
-      allowedExamTabs = ['eval-desk']
+      canManageFoRegistrations = true
+      canManageStudentStatus = true
+      canManageIdentityDesk = true
+      canNominateDuties = true
+      canCreateIndents = true
+    }
+
+    if (isHrCoordinator) {
+      routes.add('/department')
+      routes.add('/users')
+      ;(['cadre-vacancies', 'faculty-360'] as GovernanceTabId[]).forEach((t) => governanceTabs.add(t))
+    }
+
+    if (isOperationsStaff) {
+      routes.add('/operations')
+      ;(['indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      canCreateIndents = true
+      canApproveOrIssueIndents = true
+    }
+
+    if (isFaculty) {
+      routes.add('/faculty-portal')
+      routes.add('/exams')
+      ;(['timetable', 'appearing'] as ExamTabId[]).forEach((t) => examTabs.add(t))
+    }
+
+    if (isEvaluator) {
+      routes.add('/faculty-portal')
+      routes.add('/exams')
+      examTabs.add('eval-desk')
+    }
+
+    if (isStudent && routes.size === 0) {
+      routes.add('/student-portal')
+    }
+
+    if (routes.size === 0) {
+      routes.add('/student-portal')
+    }
+
+    if (routes.has('/')) {
+      defaultHomePath = '/'
+    } else if (isExamStaff) {
+      defaultHomePath = '/exams'
+    } else if (isFrontOffice || isFinanceClerk) {
+      defaultHomePath = '/front-office'
+    } else if (isOperationsStaff) {
+      defaultHomePath = '/operations'
+    } else if (isHrCoordinator || isDeptCoordinator) {
+      defaultHomePath = '/department'
+    } else if (isFaculty || isEvaluator || isBosMember || isBoeMember) {
+      defaultHomePath = '/faculty-portal'
     } else {
-      allowedExamTabs = ['timetable', 'hall-tickets', 'results']
+      defaultHomePath = '/student-portal'
     }
   }
+
+  const canAccessRoute = (path: string): boolean => routes.has(path)
 
   return {
     isPlatformAdmin,
     isFullAdmin,
+    isCoe,
+    isPrincipalOrExecutive,
     isCoeOrExecutiveLead,
     actualTiers,
     effectiveTier,
     isPreviewMode,
     scopeBadge,
+    defaultHomePath,
     canAccessRoute,
-    allowedExamTabs,
+    allowedExamTabs: ALL_EXAM_TABS.filter((t) => examTabs.has(t)),
+    allowedFrontOfficeTabs: ALL_FRONT_OFFICE_TABS.filter((t) => frontOfficeTabs.has(t)),
+    allowedOperationsTabs: ALL_OPERATIONS_TABS.filter((t) => operationsTabs.has(t)),
+    allowedGovernanceTabs: ALL_GOVERNANCE_TABS.filter((t) => governanceTabs.has(t)),
     examCapabilities: {
       canManageCycles,
+      canManageFees,
       canManageRegistrations,
       canManageBranding,
       canDecodeBundles,
       canPublishResults,
+    },
+    frontOfficeCapabilities: {
+      canManagePayments,
+      canReconcilePayments,
+      canManageRegistrations: canManageFoRegistrations,
+      canApproveCreditOverride,
+      canManageStudentStatus,
+      canManageIdentityDesk,
+    },
+    operationsCapabilities: {
+      canNominateDuties,
+      canManageExamDuties,
+      canCreateIndents,
+      canApproveOrIssueIndents,
     },
   }
 }

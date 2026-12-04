@@ -79,9 +79,24 @@ function TierRouteGuard({ path, children }: { path: string; children: ReactNode 
   const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
 
   if (!access.canAccessRoute(path)) {
-    return <Navigate to="/" replace />
+    return <Navigate to={access.defaultHomePath} replace />
   }
   return <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+}
+
+function HomeRoute() {
+  const { platformRoles, memberships, activeInstitutionId, context, previewTier } = useAppStore()
+  const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
+  const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
+
+  if (access.defaultHomePath !== '/' && !access.canAccessRoute('/')) {
+    return <Navigate to={access.defaultHomePath} replace />
+  }
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <DashboardPage />
+    </Suspense>
+  )
 }
 
 function AppRoutes() {
@@ -129,14 +144,7 @@ function AppRoutes() {
         }
       />
       <Route element={<AppLayout />}>
-        <Route
-          path="/"
-          element={
-            <Suspense fallback={<RouteFallback />}>
-              <DashboardPage />
-            </Suspense>
-          }
-        />
+        <Route path="/" element={<HomeRoute />} />
         <Route
           path="/institutions"
           element={
