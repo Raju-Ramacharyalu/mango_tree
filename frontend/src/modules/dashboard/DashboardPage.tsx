@@ -8,15 +8,21 @@ import {
   Award,
   Camera,
   ClipboardCheck,
-  ShieldCheck,
   ArrowRight,
-  Store,
-  BookOpen,
   Building2,
 } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
-import { resolveUserAccess, TIER_LABELS } from '@/app/rbac'
+import { resolveUserAccess } from '@/app/rbac'
+import { cn } from '@/utils/cn'
+import {
+  buildRoleActionItems,
+  buildRoleQuickLinks,
+  getPersonaBannerMeta,
+  resolveDashboardPersona,
+  type DashboardActionMetrics,
+} from './dashboardWidgets'
+import { RoleActionCenter } from './RoleActionCenter'
 
 interface InstitutionRow {
   id: string
@@ -41,6 +47,16 @@ interface AuditLogRow {
   created_at: string
 }
 
+async function safeCount(queryPromise: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
+  try {
+    const res = await queryPromise
+    if (res.error) return 0
+    return res.count ?? 0
+  } catch {
+    return 0
+  }
+}
+
 export function DashboardPage() {
   const {
     profile,
@@ -54,6 +70,9 @@ export function DashboardPage() {
 
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
   const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
+  const instRoles = activeMembership?.roles ?? []
+  const persona = resolveDashboardPersona(access, instRoles)
+  const banner = getPersonaBannerMeta(persona)
 
   const { data: platformData, isLoading: loadingPlatform } = useQuery({
     queryKey: ['dashboard-platform', context],
@@ -136,7 +155,7 @@ export function DashboardPage() {
           .order('code'),
         supabase
           .from('exam_cycles')
-          .select('id, code, name, cycle_type, status, is_default_active')
+          .select('id, code, name, cycle_type, status, result_publish_status, is_default_active')
           .eq('institution_id', activeInstitutionId!)
           .is('deleted_at', null)
           .order('is_default_active', { ascending: false })
@@ -208,6 +227,7 @@ export function DashboardPage() {
       const tickets = ticketsRes.data ?? []
       const semResults = semResultsRes.data ?? []
       const programs = programsRes.data ?? []
+      const cycles = cyclesRes.data ?? []
 
       const programLookup = new Map(programs.map((p) => [p.id as string, p.code as string]))
       const regsByProgram: Record<string, number> = {}
@@ -232,7 +252,8 @@ export function DashboardPage() {
         photoPct: totalStudents > 0 ? Math.round((photosLinked / totalStudents) * 100) : 0,
         staffCount: staffCountRes.count ?? 0,
         programCount: programs.length,
-        cycles: cyclesRes.data ?? [],
+        cycles,
+        pendingResultCycles: cycles.filter((c) => c.result_publish_status === 'SUBMITTED').length,
         totalRegs: regs.length,
         pendingRegs: regs.filter((r) => r.status !== 'APPROVED').length,
         approvedRegs: regs.filter((r) => r.status === 'APPROVED').length,
@@ -246,6 +267,109 @@ export function DashboardPage() {
         publishedResultsCount: semResults.filter((r) => r.is_published).length,
         regsChart: Object.entries(regsByProgram).map(([branch, count]) => ({ branch, count })),
         recentAudit: (auditRes.data ?? []) as AuditLogRow[],
+      }
+    },
+  })
+
+  const activeCycle = instData?.cycles.find((c) => c.id === activeExamCycleId) ?? instData?.cycles[0] ?? null
+
+  const { data: queueMetrics, isLoading: loadingQueues } = useQuery<DashboardActionMetrics>({
+    queryKey: ['dashboard-role-queues', activeInstitutionId, activeCycle?.id, persona],
+    enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const [
+        pendingSeatApprovals,
+        admFeeRows,
+        pendingHrPrincipalRound,
+        openCadreVacancies,
+        pendingStoreIndents,
+        pendingSeePapers,
+        undecodedBundles,
+      ] = await Promise.all([
+        access.canAccessRoute('/admissions')
+          ? safeCount(
+              supabase
+                .from('admission_applications')
+                .select('id', { count: 'exact', head: true })
+                .eq('approval_status', 'PENDING')
+                .in('stage', ['APPLICATION_SUBMITTED', 'DOCUMENTS_VERIFIED'])
+            )
+          : Promise.resolve(0),
+        access.canAccessRoute('/admissions')
+          ? (async () => {
+              try {
+                const { data, error } = await supabase
+                  .from('admission_applications')
+                  .select('fee_paid_amount')
+                  .limit(500)
+                if (error) return 0
+                return (data ?? []).reduce((sum, r) => sum + Number(r.fee_paid_amount ?? 0), 0)
+              } catch {
+                return 0
+              }
+            })()
+          : Promise.resolve(0),
+        access.canAccessRoute('/hr-recruitment')
+          ? safeCount(
+              supabase
+                .from('hr_candidates')
+                .select('id', { count: 'exact', head: true })
+                .in('stage', ['PRINCIPAL_ROUND', 'OFFER_ISSUED'])
+            )
+          : Promise.resolve(0),
+        access.canAccessRoute('/department') || access.canAccessRoute('/hr-recruitment')
+          ? safeCount(
+              supabase
+                .from('cadre_vacancy_requisitions')
+                .select('id', { count: 'exact', head: true })
+                .eq('institution_id', activeInstitutionId!)
+                .not('status', 'in', '("FILLED","REJECTED")')
+            )
+          : Promise.resolve(0),
+        access.canAccessRoute('/operations')
+          ? safeCount(
+              supabase
+                .from('operational_indents')
+                .select('id', { count: 'exact', head: true })
+                .eq('institution_id', activeInstitutionId!)
+                .eq('status', 'SUBMITTED')
+            )
+          : Promise.resolve(0),
+        access.canAccessRoute('/qp-vault') && activeCycle?.id
+          ? safeCount(
+              supabase
+                .from('boe_nominations')
+                .select('id', { count: 'exact', head: true })
+                .eq('institution_id', activeInstitutionId!)
+                .eq('exam_cycle_id', activeCycle.id)
+                .eq('is_selected', true)
+                .eq('is_received', false)
+            )
+          : Promise.resolve(0),
+        access.examCapabilities.canDecodeBundles && activeCycle?.id
+          ? safeCount(
+              supabase
+                .from('exam_script_bundles')
+                .select('id', { count: 'exact', head: true })
+                .eq('institution_id', activeInstitutionId!)
+                .eq('exam_cycle_id', activeCycle.id)
+                .in('status', ['CREATED', 'DISPATCHED', 'EVALUATED'])
+            )
+          : Promise.resolve(0),
+      ])
+
+      return {
+        pendingResultCycles: instData?.pendingResultCycles ?? 0,
+        pendingSeatApprovals,
+        admissionsCollected: admFeeRows,
+        pendingHrPrincipalRound,
+        openCadreVacancies,
+        pendingStoreIndents,
+        pendingSeePapers,
+        undecodedBundles,
+        pendingExamRegs: instData?.pendingRegs ?? 0,
+        withheldHallTickets: instData?.ticketsWithheld ?? 0,
       }
     },
   })
@@ -335,75 +459,95 @@ export function DashboardPage() {
   }
 
   const instName = activeMembership?.institution.name ?? 'Institution'
-  const activeCycle = instData?.cycles.find((c) => c.id === activeExamCycleId) ?? instData?.cycles[0] ?? null
+  const mergedMetrics: DashboardActionMetrics = {
+    pendingResultCycles: instData?.pendingResultCycles ?? 0,
+    pendingSeatApprovals: queueMetrics?.pendingSeatApprovals ?? 0,
+    admissionsCollected: queueMetrics?.admissionsCollected ?? 0,
+    pendingHrPrincipalRound: queueMetrics?.pendingHrPrincipalRound ?? 0,
+    openCadreVacancies: queueMetrics?.openCadreVacancies ?? 0,
+    pendingStoreIndents: queueMetrics?.pendingStoreIndents ?? 0,
+    pendingSeePapers: queueMetrics?.pendingSeePapers ?? 0,
+    undecodedBundles: queueMetrics?.undecodedBundles ?? 0,
+    pendingExamRegs: instData?.pendingRegs ?? 0,
+    withheldHallTickets: instData?.ticketsWithheld ?? 0,
+  }
 
-  if (access.effectiveTier === 'MANAGEMENT') {
-    return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="inline-block rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[11px] font-semibold">
-              Tier 1 · Management Team (Executive Oversight)
-            </span>
-            <h1 className="text-2xl font-bold text-slate-900 mt-1">{instName} — Executive Snapshot</h1>
-            <p className="text-sm text-slate-500">
-              Read-only institutional KPIs across enrollments, fee collections, photo readiness, and examination outcomes.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/front-office"
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cash Book &amp; Photos
-            </Link>
-            <Link
-              to="/exams"
-              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
-            >
-              View Exam Reports <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
+  const actionItems = buildRoleActionItems(persona, mergedMetrics, access.canAccessRoute)
+  const quickLinks = buildRoleQuickLinks(persona, access)
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold', banner.badgeCls)}>
+            {banner.badge} · {access.scopeBadge}
+          </span>
+          <h1 className="text-2xl font-bold text-slate-900 mt-1">
+            {persona === 'OPERATIONAL' ? `Welcome, ${profile?.full_name ?? 'User'}` : `${instName} — ${banner.headingSuffix}`}
+          </h1>
+          <p className="text-sm text-slate-500">
+            {activeCycle
+              ? `Working Cycle: ${activeCycle.code} (${activeCycle.cycle_type}) · ${banner.subtitle}`
+              : banner.subtitle}
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white rounded-lg border border-slate-200 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Active Students</span>
-              <Users className="h-4 w-4 text-indigo-500" />
-            </div>
-            <p className="text-3xl font-bold text-slate-900 mt-2">
-              {(instData?.totalStudents ?? 0).toLocaleString('en-IN')}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              {instData?.programCount ?? 0} programs · {instData?.staffCount ?? 0} active staff
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {access.canAccessRoute('/admissions') && (
+            <Link
+              to="/admissions"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Group Admissions
+            </Link>
+          )}
+          {access.canAccessRoute('/hr-recruitment') && (
+            <Link
+              to="/hr-recruitment"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              HR &amp; Recruitment
+            </Link>
+          )}
+          {access.canAccessRoute('/exams') && (
+            <Link
+              to="/exams"
+              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+            >
+              Examinations <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+      </div>
 
-          <div className="bg-white rounded-lg border border-slate-200 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Cycle Fee Collections</span>
-              <Receipt className="h-4 w-4 text-amber-500" />
-            </div>
-            <p className="text-3xl font-bold text-slate-900 mt-2">
-              ₹{(instData?.feeCollected ?? 0).toLocaleString('en-IN')}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              {instData?.paidRegs ?? 0} paid / {instData?.totalRegs ?? 0} registrations
-            </p>
-          </div>
+      <RoleActionCenter items={actionItems} isLoading={loadingQueues} />
 
-          <div className="bg-white rounded-lg border border-slate-200 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Student Photo Coverage</span>
-              <Camera className="h-4 w-4 text-blue-500" />
-            </div>
-            <p className="text-3xl font-bold text-slate-900 mt-2">{instData?.photoPct ?? 0}%</p>
-            <p className="text-xs text-slate-500 mt-1">
-              {instData?.photosLinked ?? 0} / {instData?.totalStudents ?? 0} photos linked
-            </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-lg border border-slate-200 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Students &amp; Photos</span>
+            <Users className="h-4 w-4 text-indigo-500" />
           </div>
+          <p className="text-3xl font-bold text-slate-900 mt-2">
+            {(instData?.totalStudents ?? 0).toLocaleString('en-IN')}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">
+            {instData?.photosLinked ?? 0} photos ({instData?.photoPct ?? 0}%) · {instData?.staffCount ?? 0} active staff
+          </p>
+        </div>
 
+        <div className="bg-white rounded-lg border border-slate-200 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Cycle Registrations</span>
+            <ClipboardCheck className="h-4 w-4 text-emerald-500" />
+          </div>
+          <p className="text-3xl font-bold text-slate-900 mt-2">{instData?.approvedRegs ?? 0}</p>
+          <p className="text-xs text-slate-500 mt-1">
+            {instData?.pendingRegs ? `${instData.pendingRegs} pending approval` : 'All registrations verified'}
+          </p>
+        </div>
+
+        {persona === 'MANAGEMENT' || persona === 'PRINCIPAL' ? (
           <div className="bg-white rounded-lg border border-slate-200 p-4">
             <div className="flex items-center justify-between text-xs text-slate-500">
               <span>Pass Rate &amp; Avg SGPA</span>
@@ -418,40 +562,90 @@ export function DashboardPage() {
                 : 'Awaiting cycle result processing'}
             </p>
           </div>
+        ) : (
+          <div className="bg-white rounded-lg border border-slate-200 p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Hall Tickets</span>
+              <Ticket className="h-4 w-4 text-purple-500" />
+            </div>
+            <p className="text-3xl font-bold text-slate-900 mt-2">{instData?.ticketsIssued ?? 0}</p>
+            <p className="text-xs text-slate-500 mt-1">
+              {instData?.ticketsWithheld ? `${instData.ticketsWithheld} withheld by COE` : 'Issued & printable'}
+            </p>
+          </div>
+        )}
+
+        <div className="bg-white rounded-lg border border-slate-200 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Exam Fees Collected</span>
+            {persona === 'MANAGEMENT' ? (
+              <Camera className="h-4 w-4 text-amber-500" />
+            ) : (
+              <Receipt className="h-4 w-4 text-amber-500" />
+            )}
+          </div>
+          <p className="text-3xl font-bold text-slate-900 mt-2">
+            ₹{(instData?.feeCollected ?? 0).toLocaleString('en-IN')}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">
+            {instData?.paidRegs ?? 0} paid / {instData?.totalRegs ?? 0} cycle registrations
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-lg border border-slate-200 p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-900">Authorized Workspaces for Your Role</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {quickLinks.map((tile) => (
+              <Link
+                key={tile.to}
+                to={tile.to}
+                className="rounded-md border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40 transition group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900">{tile.title}</p>
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-indigo-600 shrink-0" />
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">{tile.description}</p>
+              </Link>
+            ))}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-lg border border-slate-200 p-5">
-            <h2 className="text-sm font-semibold text-slate-900 mb-3">
-              Exam Registrations by Branch {activeCycle ? `(${activeCycle.code})` : ''}
-            </h2>
-            {instData?.regsChart.length === 0 ? (
-              <p className="text-xs text-slate-500 py-12 text-center">
-                No registrations recorded for the active exam cycle yet.
-              </p>
-            ) : (
-              <div className="h-60">
+        <div className="space-y-6">
+          {(instData?.regsChart.length ?? 0) > 0 && (
+            <div className="bg-white rounded-lg border border-slate-200 p-5">
+              <h2 className="text-sm font-semibold text-slate-900 mb-3">
+                Registrations by Branch {activeCycle ? `(${activeCycle.code})` : ''}
+              </h2>
+              <div className="h-44">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={instData?.regsChart ?? []}>
                     <XAxis dataKey="branch" tick={{ fontSize: 11 }} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                     <Tooltip />
-                    <Bar dataKey="count" fill="#d97706" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="count" fill="#4f46e5" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="bg-white rounded-lg border border-slate-200 p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">Institutional Audit Trail</h2>
-              <Link to="/audit-logs" className="text-xs text-indigo-600 font-medium hover:underline">
-                Full Audit Log
-              </Link>
+              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Building2 className="h-4 w-4 text-slate-400" />
+                Recent Institution Activity
+              </h2>
+              {access.canAccessRoute('/audit-logs') && (
+                <Link to="/audit-logs" className="text-xs text-indigo-600 font-medium hover:underline">
+                  View All
+                </Link>
+              )}
             </div>
             {instData?.recentAudit.length === 0 ? (
-              <p className="text-xs text-slate-500">No audit entries logged yet.</p>
+              <p className="text-xs text-slate-500">No recent audit records for this institution.</p>
             ) : (
               <ul className="divide-y divide-slate-100 text-xs">
                 {instData?.recentAudit.map((log) => (
@@ -465,246 +659,6 @@ export function DashboardPage() {
               </ul>
             )}
           </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (access.effectiveTier === 'OPERATIONAL') {
-    return (
-      <div className="space-y-6">
-        <div>
-          <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[11px] font-semibold">
-            Tier 3 · Operational Workspace ({access.scopeBadge})
-          </span>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">
-            Welcome, {profile?.full_name ?? 'User'}
-          </h1>
-          <p className="text-sm text-slate-500">
-            {instName} {activeCycle ? `· Working Cycle: ${activeCycle.code} (${activeCycle.cycle_type})` : ''}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {access.canAccessRoute('/front-office') && (
-            <Link
-              to="/front-office"
-              className="bg-white rounded-lg border border-slate-200 p-5 hover:border-indigo-300 transition space-y-2"
-            >
-              <div className="h-9 w-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <Store className="h-5 w-5" />
-              </div>
-              <h2 className="text-sm font-semibold text-slate-900">Front Office &amp; Student Desk</h2>
-              <p className="text-xs text-slate-500">
-                Desk Cash Book (UTR), Phase 1 / Summer / ODE Registrations, Photo Booth, and A4 3×4 Temp IDs.
-              </p>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 pt-1">
-                Open Front Office <ArrowRight className="h-3.5 w-3.5" />
-              </span>
-            </Link>
-          )}
-
-          <Link
-            to="/exams"
-            className="bg-white rounded-lg border border-slate-200 p-5 hover:border-indigo-300 transition space-y-2"
-          >
-            <div className="h-9 w-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <ClipboardCheck className="h-5 w-5" />
-            </div>
-            <h2 className="text-sm font-semibold text-slate-900">Examination Operations</h2>
-            <p className="text-xs text-slate-500">
-              Access your assigned exam tasks ({access.allowedExamTabs.length} authorized tabs in{' '}
-              {activeCycle?.code ?? 'active cycle'}).
-            </p>
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 pt-1">
-              Open Workspace <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </Link>
-
-          {access.canAccessRoute('/academics') && (
-            <Link
-              to="/academics"
-              className="bg-white rounded-lg border border-slate-200 p-5 hover:border-indigo-300 transition space-y-2"
-            >
-              <div className="h-9 w-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                <BookOpen className="h-5 w-5" />
-              </div>
-              <h2 className="text-sm font-semibold text-slate-900">Academic Programs &amp; Courses</h2>
-              <p className="text-xs text-slate-500">
-                Review course schemes, sections, and student enrollments for your department.
-              </p>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 pt-1">
-                Browse Academics <ArrowRight className="h-3.5 w-3.5" />
-              </span>
-            </Link>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span className="inline-block rounded-full bg-blue-100 text-blue-800 px-2.5 py-0.5 text-[11px] font-semibold">
-            {access.effectiveTier === 'ALL' ? 'Full Command Access' : `Tier 2 · ${TIER_LABELS.LEAD_TEAM}`} ·{' '}
-            {access.scopeBadge}
-          </span>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">{instName} — Governance Hub</h1>
-          <p className="text-sm text-slate-500">
-            {activeCycle
-              ? `Active Cycle: ${activeCycle.name} (${activeCycle.code}) · ${activeCycle.status.replace('_', ' ')}`
-              : 'No active exam cycle configured yet — open Examinations to create one.'}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Link
-            to="/front-office"
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Front Office Desk
-          </Link>
-          <Link
-            to="/exams"
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700"
-          >
-            Examinations Command Center <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-lg border border-slate-200 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Students &amp; Photos</span>
-            <Users className="h-4 w-4 text-indigo-500" />
-          </div>
-          <p className="text-3xl font-bold text-slate-900 mt-2">
-            {(instData?.totalStudents ?? 0).toLocaleString('en-IN')}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {instData?.photosLinked ?? 0} photos linked ({instData?.photoPct ?? 0}%)
-          </p>
-        </div>
-
-        <div className="bg-white rounded-lg border border-slate-200 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Registration Approvals</span>
-            <ClipboardCheck className="h-4 w-4 text-emerald-500" />
-          </div>
-          <p className="text-3xl font-bold text-slate-900 mt-2">{instData?.approvedRegs ?? 0}</p>
-          <p className="text-xs text-slate-500 mt-1">
-            {instData?.pendingRegs ? `${instData.pendingRegs} pending approval` : 'All cycle registrations verified'}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-lg border border-slate-200 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Hall Tickets</span>
-            <Ticket className="h-4 w-4 text-purple-500" />
-          </div>
-          <p className="text-3xl font-bold text-slate-900 mt-2">{instData?.ticketsIssued ?? 0}</p>
-          <p className="text-xs text-slate-500 mt-1">
-            {instData?.ticketsWithheld ? `${instData.ticketsWithheld} withheld by COE` : 'Issued & printable'}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-lg border border-slate-200 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Fees Collected</span>
-            <Receipt className="h-4 w-4 text-amber-500" />
-          </div>
-          <p className="text-3xl font-bold text-slate-900 mt-2">
-            ₹{(instData?.feeCollected ?? 0).toLocaleString('en-IN')}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">{instData?.paidRegs ?? 0} paid candidates</p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-lg border border-slate-200 p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-slate-900">Lead Team Governance Actions</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Link
-              to="/exams"
-              className="rounded-md border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40 transition"
-            >
-              <p className="text-xs font-semibold text-slate-900">Examinations &amp; Branding</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {access.examCapabilities.canDecodeBundles
-                  ? 'Full COE access: Hall Tickets, Seating, Decoding & Logos'
-                  : 'Timetable, Appearing Lists, Form B/A & CIE Ledger'}
-              </p>
-            </Link>
-            <Link
-              to="/front-office"
-              className="rounded-md border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40 transition"
-            >
-              <p className="text-xs font-semibold text-slate-900">Front Office &amp; Overrides</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Cash Book, Summer 15-Credit Override, ODE, Photo Booth &amp; Temp IDs
-              </p>
-            </Link>
-            <Link
-              to="/users"
-              className="rounded-md border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40 transition"
-            >
-              <p className="text-xs font-semibold text-slate-900">3-Tier Roles &amp; Staff Directory</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {instData?.staffCount ?? 0} active staff · assign Management, Lead Team &amp; User roles
-              </p>
-            </Link>
-            {access.canAccessRoute('/data-management') ? (
-              <Link
-                to="/data-management"
-                className="rounded-md border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40 transition"
-              >
-                <p className="text-xs font-semibold text-slate-900">Bulk CSV Imports</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Migrate students, courses, staff &amp; sections cleanly in batches
-                </p>
-              </Link>
-            ) : (
-              <div className="rounded-md border border-dashed border-slate-200 p-3 bg-slate-50">
-                <p className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                  <ShieldCheck className="h-3.5 w-3.5" /> COE Vault Isolated
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Bundle decoding &amp; private COE signatures remain locked to COE / Admin.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-lg border border-slate-200 p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Building2 className="h-4 w-4 text-slate-400" />
-              Recent Institution Activity
-            </h2>
-            {access.canAccessRoute('/audit-logs') && (
-              <Link to="/audit-logs" className="text-xs text-indigo-600 font-medium hover:underline">
-                View All
-              </Link>
-            )}
-          </div>
-          {instData?.recentAudit.length === 0 ? (
-            <p className="text-xs text-slate-500">No recent audit records for this institution.</p>
-          ) : (
-            <ul className="divide-y divide-slate-100 text-xs">
-              {instData?.recentAudit.map((log) => (
-                <li key={log.id} className="py-2 flex items-center justify-between">
-                  <span className="font-medium text-slate-800">
-                    {log.action} · <span className="font-mono text-slate-600">{log.table_name}</span>
-                  </span>
-                  <span className="text-slate-400">{new Date(log.created_at).toLocaleString()}</span>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       </div>
     </div>
