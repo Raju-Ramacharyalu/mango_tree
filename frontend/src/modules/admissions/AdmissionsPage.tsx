@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  BellRing,
   Building2,
   CheckCircle2,
   ClipboardList,
   Eye,
   Plus,
+  QrCode,
   Receipt,
   Search,
   UserPlus,
@@ -23,8 +25,10 @@ import type {
   AdmissionsGroupScope,
 } from './types'
 import { ADMISSION_STAGES, countVerifiedDocs, getStageStyle, summarizeAdmissionsPipeline } from './helpers'
+import { KIOSK_LANE_META, type KioskVisitLane } from './kioskHelpers'
 import { NewEnquiryModal, type CreateApplicationFormPayload } from './NewEnquiryModal'
 import { ApplicationDetailDrawer } from './ApplicationDetailDrawer'
+import { KioskStandeeModal } from './KioskStandeeModal'
 
 function extractErr(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message
@@ -33,6 +37,8 @@ function extractErr(err: unknown, fallback: string): string {
   }
   return fallback
 }
+
+const COUNTER_OPTIONS = ['Counter 1', 'Counter 2', 'Counter 3', 'Counter 4', 'Counter 5', 'HOD Pod', 'Finance Desk']
 
 export function AdmissionsPage() {
   const queryClient = useQueryClient()
@@ -53,7 +59,9 @@ export function AdmissionsPage() {
   const [instFilter, setInstFilter] = useState<string>('ALL')
   const [stageFilter, setStageFilter] = useState<string>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
+  const [activeCounter, setActiveCounter] = useState('Counter 1')
   const [showNewModal, setShowNewModal] = useState(false)
+  const [showStandeeModal, setShowStandeeModal] = useState(false)
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -76,6 +84,7 @@ export function AdmissionsPage() {
   const { data: applications = [], isLoading: loadingApps } = useQuery<AdmissionApplicationRow[]>({
     queryKey: ['admission_applications', activeInstitutionId, instIdsKey],
     enabled: Boolean(scope && scope.institutions.length > 0),
+    refetchInterval: 15_000,
     queryFn: async () => {
       const ids = scope!.institutions.map((i) => i.id)
       const { data, error } = await supabase
@@ -218,6 +227,47 @@ export function AdmissionsPage() {
     onError: (err) => setErrorMsg(extractErr(err, 'Failed to onboard student')),
   })
 
+  const callNextTokenMutation = useMutation({
+    mutationFn: async (laneChoice: 'AUTO' | KioskVisitLane) => {
+      const targetId = instFilter !== 'ALL' ? instFilter : activeInstitutionId!
+      const { data, error } = await supabase.rpc('call_next_kiosk_token_atomic', {
+        p_institution_id: targetId,
+        p_lane: laneChoice,
+        p_counter: activeCounter,
+      })
+      if (error) throw error
+      return data as { found: boolean; application_id?: string; queue_token?: string; full_name?: string; counter?: string }
+    },
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      if (!res.found) {
+        setNotice('No waiting kiosk tokens in the selected lane right now.')
+        return
+      }
+      setNotice(`Called Token ${res.queue_token} (${res.full_name}) to ${res.counter}.`)
+      if (res.application_id) setSelectedAppId(res.application_id)
+      queryClient.invalidateQueries({ queryKey: ['admission_applications', activeInstitutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to call next token')),
+  })
+
+  const tokenActionMutation = useMutation({
+    mutationFn: async (args: { applicationId: string; action: 'CALL' | 'SERVE' | 'REQUEUE' | 'NO_SHOW' }) => {
+      const { error } = await supabase.rpc('update_kiosk_token_status_atomic', {
+        p_application_id: args.applicationId,
+        p_action: args.action,
+        p_counter: activeCounter,
+      })
+      if (error) throw error
+    },
+    onSuccess: (_res, vars) => {
+      setErrorMsg(null)
+      setNotice(`Token status updated (${vars.action}).`)
+      queryClient.invalidateQueries({ queryKey: ['admission_applications', activeInstitutionId] })
+    },
+    onError: (err) => setErrorMsg(extractErr(err, 'Failed to update token status')),
+  })
+
   const instById = useMemo(
     () => new Map((scope?.institutions ?? []).map((i) => [i.id, i])),
     [scope]
@@ -227,6 +277,26 @@ export function AdmissionsPage() {
     [scope]
   )
 
+  const kioskQueueStats = useMemo(() => {
+    const waiting = applications.filter(
+      (a) =>
+        a.token_status === 'WAITING' &&
+        (instFilter === 'ALL' || a.target_institution_id === instFilter)
+    )
+    const called = applications.filter(
+      (a) =>
+        a.token_status === 'CALLED' &&
+        (instFilter === 'ALL' || a.target_institution_id === instFilter)
+    )
+    return {
+      totalWaiting: waiting.length,
+      greenWaiting: waiting.filter((a) => a.visit_lane === 'GREEN_ALLOTTED').length,
+      blueWaiting: waiting.filter((a) => a.visit_lane === 'BLUE_EXPLORE').length,
+      amberWaiting: waiting.filter((a) => a.visit_lane === 'AMBER_MANAGEMENT').length,
+      calledCount: called.length,
+    }
+  }, [applications, instFilter])
+
   const filteredApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return applications.filter((a) => {
@@ -234,7 +304,7 @@ export function AdmissionsPage() {
       if (stageFilter !== 'ALL' && a.stage !== stageFilter) return false
       if (q) {
         const inst = instById.get(a.target_institution_id)
-        const hay = `${a.application_no} ${a.full_name} ${a.phone} ${a.target_program_code ?? ''} ${a.admission_quota} ${inst?.code ?? ''} ${a.admitted_temp_id ?? ''}`.toLowerCase()
+        const hay = `${a.application_no} ${a.queue_token ?? ''} ${a.full_name} ${a.phone} ${a.target_program_code ?? ''} ${(a.preferred_branches ?? []).join(' ')} ${a.admission_quota} ${inst?.code ?? ''} ${a.admitted_temp_id ?? ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
@@ -266,25 +336,82 @@ export function AdmissionsPage() {
             Group Student Admissions {scope?.organization ? `— ${scope.organization.name}` : ''}
           </h1>
           <p className="text-sm text-slate-500">
-            Unified Enquiry, Prospectus &amp; Application Fee Desk routing applicants across{' '}
-            {(scope?.institutions ?? []).map((i) => i.code).join(' & ') || 'your group colleges'} with one-click
-            onboarding.
+            Unified Enquiry, Zero-Wait QR Kiosk Queue, Prospectus &amp; Fee Desk across{' '}
+            {(scope?.institutions ?? []).map((i) => i.code).join(' & ') || 'your group colleges'}.
           </p>
         </div>
 
-        {canCreateEnquiry && scope && (
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMsg(null)
-              setShowNewModal(true)
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" /> New Enquiry / Application
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {scope && (
+            <button
+              type="button"
+              onClick={() => setShowStandeeModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              <QrCode className="h-4 w-4" /> QR Kiosk &amp; Lobby TV
+            </button>
+          )}
+          {canCreateEnquiry && scope && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null)
+                setShowNewModal(true)
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" /> New Enquiry / Application
+            </button>
+          )}
+        </div>
       </div>
+
+      {canCreateEnquiry && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-bold text-indigo-950 flex items-center gap-1.5">
+              <BellRing className="h-4 w-4 text-indigo-600" /> Live QR Kiosk Queue:
+            </span>
+            <span className="rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 px-2.5 py-0.5 font-bold">
+              Green (Allotted): {kioskQueueStats.greenWaiting}
+            </span>
+            <span className="rounded-full bg-sky-100 text-sky-900 border border-sky-300 px-2.5 py-0.5 font-bold">
+              Blue (Explore): {kioskQueueStats.blueWaiting}
+            </span>
+            <span className="rounded-full bg-amber-100 text-amber-950 border border-amber-300 px-2.5 py-0.5 font-bold">
+              Amber (Direct): {kioskQueueStats.amberWaiting}
+            </span>
+            {kioskQueueStats.calledCount > 0 && (
+              <span className="rounded-full bg-indigo-600 text-white px-2.5 py-0.5 font-bold">
+                At Counters Now: {kioskQueueStats.calledCount}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={activeCounter}
+              onChange={(e) => setActiveCounter(e.target.value)}
+              className="rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800"
+            >
+              {COUNTER_OPTIONS.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={callNextTokenMutation.isPending || kioskQueueStats.totalWaiting === 0}
+              onClick={() => callNextTokenMutation.mutate('AUTO')}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-40"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              {callNextTokenMutation.isPending ? 'Calling...' : 'Call Next Token (Green Priority)'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {scope && scope.institutions.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -323,12 +450,6 @@ export function AdmissionsPage() {
               </button>
             )
           })}
-          {scope.institutions.length === 1 && !scope.organization && (
-            <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-1">
-              Tip: Link sibling colleges (e.g. AMCEC &amp; BU Degree College) to the same Organization under Platform →
-              Institutions to share one admissions queue.
-            </span>
-          )}
         </div>
       )}
 
@@ -393,7 +514,7 @@ export function AdmissionsPage() {
           <Search className="h-4 w-4 text-slate-400 absolute left-2.5 top-2" />
           <input
             type="text"
-            placeholder="Search by Application No, applicant name, mobile, college, program, or Temp ID..."
+            placeholder="Search by Token (G-001), Application No, name, mobile, college, branch, or Temp ID..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full rounded-md border border-slate-300 pl-8 pr-3 py-1.5 text-xs"
@@ -418,9 +539,9 @@ export function AdmissionsPage() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-4 py-2.5">Application &amp; Applicant</th>
-                <th className="px-4 py-2.5">Target College &amp; Program</th>
-                <th className="px-4 py-2.5">Quota / Route</th>
+                <th className="px-4 py-2.5">Token / Applicant</th>
+                <th className="px-4 py-2.5">Target College &amp; Branches</th>
+                <th className="px-4 py-2.5">Quota / Round</th>
                 <th className="px-4 py-2.5 text-center">Docs</th>
                 <th className="px-4 py-2.5">Fees Paid</th>
                 <th className="px-4 py-2.5">Stage</th>
@@ -438,7 +559,7 @@ export function AdmissionsPage() {
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     No student enquiries or applications recorded yet. Click <strong>New Enquiry / Application</strong>{' '}
-                    above to begin intake.
+                    or launch the <strong>QR Kiosk</strong> above.
                   </td>
                 </tr>
               ) : (
@@ -447,13 +568,32 @@ export function AdmissionsPage() {
                   const prog = app.target_program_id ? progById.get(app.target_program_id) : null
                   const stageMeta = getStageStyle(app.stage)
                   const docs = countVerifiedDocs(app.documents_checklist)
+                  const laneMeta = app.visit_lane ? KIOSK_LANE_META[app.visit_lane] : null
                   return (
-                    <tr key={app.id} className="hover:bg-slate-50">
+                    <tr key={app.id} className={cn('hover:bg-slate-50', app.token_status === 'CALLED' && 'bg-emerald-50/40')}>
                       <td className="px-4 py-3">
-                        <p className="font-mono font-bold text-indigo-900">{app.application_no}</p>
-                        <p className="font-semibold text-slate-900">{app.full_name}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {app.queue_token && (
+                            <span
+                              className={cn(
+                                'font-mono font-black px-2 py-0.5 rounded text-[11px]',
+                                laneMeta?.badgeCls ?? 'bg-indigo-100 text-indigo-900'
+                              )}
+                            >
+                              {app.queue_token}
+                            </span>
+                          )}
+                          <span className="font-mono font-bold text-indigo-900">{app.application_no}</span>
+                        </div>
+                        <p className="font-semibold text-slate-900 mt-0.5">{app.full_name}</p>
                         <p className="text-[11px] text-slate-500">
                           {app.phone} · {app.source_channel}
+                          {app.token_status && (
+                            <span className="ml-1 font-bold text-slate-700">
+                              · {app.token_status}
+                              {app.assigned_counter ? ` (${app.assigned_counter})` : ''}
+                            </span>
+                          )}
                         </p>
                       </td>
                       <td className="px-4 py-3">
@@ -463,16 +603,19 @@ export function AdmissionsPage() {
                         <span className="ml-1.5 font-semibold text-slate-800">
                           {prog?.code ?? app.target_program_code ?? 'Undecided'}
                         </span>
-                        <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[200px]">
-                          {prog?.name ?? inst?.name ?? ''}
-                        </p>
+                        {app.preferred_branches && app.preferred_branches.length > 1 && (
+                          <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
+                            Choices: {app.preferred_branches.join(' › ')}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-800">
-                          {app.admission_quota} · {app.entry_type}
+                          {app.admission_quota}
+                          {app.entrance_rank ? ` · Rank ${app.entrance_rank}` : ''}
                         </p>
                         <p className="text-[10px] text-slate-500">
-                          Route: {app.routed_to_role.replace(/_/g, ' ')} ({app.approval_status})
+                          {(app.counselling_round ?? app.entry_type).replace(/_/g, ' ')} · {app.approval_status}
                         </p>
                       </td>
                       <td className="px-4 py-3 text-center font-mono font-semibold text-slate-700">
@@ -494,7 +637,27 @@ export function AdmissionsPage() {
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                        {canCreateEnquiry && app.token_status === 'WAITING' && (
+                          <button
+                            type="button"
+                            disabled={tokenActionMutation.isPending}
+                            onClick={() => tokenActionMutation.mutate({ applicationId: app.id, action: 'CALL' })}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          >
+                            Call
+                          </button>
+                        )}
+                        {canCreateEnquiry && app.token_status === 'CALLED' && (
+                          <button
+                            type="button"
+                            disabled={tokenActionMutation.isPending}
+                            onClick={() => tokenActionMutation.mutate({ applicationId: app.id, action: 'SERVE' })}
+                            className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-slate-900"
+                          >
+                            Done
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedAppId(app.id)}
@@ -522,6 +685,14 @@ export function AdmissionsPage() {
           errorMsg={errorMsg}
           onClose={() => setShowNewModal(false)}
           onSubmit={(payload) => createApplicationMutation.mutate(payload)}
+        />
+      )}
+
+      {showStandeeModal && scope && (
+        <KioskStandeeModal
+          scope={scope}
+          activeInstitutionId={instFilter !== 'ALL' ? instFilter : activeInstitutionId}
+          onClose={() => setShowStandeeModal(false)}
         />
       )}
 

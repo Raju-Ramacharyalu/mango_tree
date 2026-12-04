@@ -40,6 +40,12 @@ const QpVaultPage = lazy(() =>
 const ExternalSeeDrafterPage = lazy(() =>
   import('@/modules/qp-vault/ExternalSeeDrafterPage').then((m) => ({ default: m.ExternalSeeDrafterPage }))
 )
+const AdmissionsKioskPage = lazy(() =>
+  import('@/modules/admissions/AdmissionsKioskPage').then((m) => ({ default: m.AdmissionsKioskPage }))
+)
+const KioskTvBoardPage = lazy(() =>
+  import('@/modules/admissions/KioskTvBoardPage').then((m) => ({ default: m.KioskTvBoardPage }))
+)
 const OperationsPage = lazy(() =>
   import('@/modules/operations/OperationsPage').then((m) => ({ default: m.OperationsPage }))
 )
@@ -133,6 +139,8 @@ function AppRoutes() {
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/setter-drafter" element={<ExternalSeeDrafterPage />} />
+          <Route path="/kiosk" element={<AdmissionsKioskPage />} />
+          <Route path="/kiosk-tv" element={<KioskTvBoardPage />} />
           <Route path="*" element={<LoginPage />} />
         </Routes>
       </Suspense>
@@ -146,6 +154,22 @@ function AppRoutes() {
         element={
           <Suspense fallback={<RouteFallback />}>
             <ExternalSeeDrafterPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/kiosk"
+        element={
+          <Suspense fallback={<RouteFallback />}>
+            <AdmissionsKioskPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/kiosk-tv"
+        element={
+          <Suspense fallback={<RouteFallback />}>
+            <KioskTvBoardPage />
           </Suspense>
         }
       />

@@ -103,6 +103,16 @@ export interface AdmissionApplicationRow {
   admitted_enrollment_id: string | null
   admitted_temp_id: string | null
   admitted_at: string | null
+  visit_lane?: 'GREEN_ALLOTTED' | 'BLUE_EXPLORE' | 'AMBER_MANAGEMENT' | null
+  counselling_round?: 'ROUND_1' | 'ROUND_2' | 'ROUND_3_EXTENDED' | 'DIRECT' | 'WALK_IN' | null
+  preferred_branches?: string[] | null
+  queue_token?: string | null
+  token_date?: string | null
+  token_status?: 'WAITING' | 'CALLED' | 'SERVED' | 'NO_SHOW' | null
+  assigned_counter?: string | null
+  token_issued_at?: string | null
+  token_called_at?: string | null
+  token_served_at?: string | null
   remarks: string | null
   created_at: string
   updated_at: string
