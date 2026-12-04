@@ -16,24 +16,38 @@ BEGIN;
 -- Ensure student_enrollments.enrollment_status allows full lifecycle values if a check constraint exists
 DO $$
 DECLARE
-  v_con text;
+  v_rec record;
+  v_vals text;
 BEGIN
-  SELECT conname INTO v_con
-  FROM pg_constraint
-  WHERE conrelid = 'public.student_enrollments'::regclass
-    AND contype = 'c'
-    AND pg_get_constraintdef(oid) ILIKE '%enrollment_status%'
-  LIMIT 1;
+  FOR v_rec IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.student_enrollments'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%enrollment_status%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.student_enrollments DROP CONSTRAINT %I', v_rec.conname);
+  END LOOP;
 
-  IF v_con IS NOT NULL THEN
-    EXECUTE format('ALTER TABLE public.student_enrollments DROP CONSTRAINT %I', v_con);
-    ALTER TABLE public.student_enrollments
-      ADD CONSTRAINT student_enrollments_enrollment_status_check
-      CHECK (enrollment_status IN (
-        'ACTIVE', 'DETAINED', 'GRADUATED', 'COMPLETED', 'DROPPED',
-        'WITHDRAWN', 'ALUMNI', 'TRANSFERRED', 'SUSPENDED', 'PROMOTED'
-      ));
-  END IF;
+  SELECT string_agg(quote_literal(val), ', ' ORDER BY val)
+  INTO v_vals
+  FROM (
+    SELECT unnest(ARRAY[
+      'ACTIVE', 'DETAINED', 'GRADUATED', 'COMPLETED', 'DROPPED',
+      'WITHDRAWN', 'ALUMNI', 'TRANSFERRED', 'SUSPENDED', 'PROMOTED',
+      'YEAR_BACK', 'DISCONTINUED', 'INACTIVE', 'PROVISIONAL', 'ON_HOLD',
+      'NFT', 'NFTC', 'BACKLOG_ONLY', 'PASSED_OUT'
+    ]) AS val
+    UNION
+    SELECT DISTINCT enrollment_status
+    FROM public.student_enrollments
+    WHERE enrollment_status IS NOT NULL
+  ) s;
+
+  EXECUTE format(
+    'ALTER TABLE public.student_enrollments ADD CONSTRAINT student_enrollments_enrollment_status_check CHECK (enrollment_status IN (%s))',
+    v_vals
+  );
 END;
 $$;
 
