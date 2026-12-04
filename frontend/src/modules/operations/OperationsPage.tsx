@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Briefcase, UserPlus, Calendar, FileCheck2, BarChart3, Package } from 'lucide-react'
+import { Briefcase, UserPlus, Calendar, FileCheck2, BarChart3, Package, Wallet } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess, type OperationsTabId } from '@/app/rbac'
@@ -11,6 +11,10 @@ import { InvigilationDutiesTab } from './InvigilationDutiesTab'
 import { EvaluationDutiesTab } from './EvaluationDutiesTab'
 import { MisComplianceTab } from './MisComplianceTab'
 import { OperationalIndentsTab } from './OperationalIndentsTab'
+
+const RemunerationBillingTab = lazy(() =>
+  import('@/modules/remuneration/RemunerationBillingTab').then((m) => ({ default: m.RemunerationBillingTab }))
+)
 import { cn } from '@/utils/cn'
 
 export function OperationsPage() {
@@ -40,6 +44,7 @@ export function OperationsPage() {
       { id: 'nominations', label: 'Duty Nominations', icon: UserPlus },
       { id: 'invigilation', label: 'Invigilation Roster', icon: Calendar },
       { id: 'evaluation', label: 'FIFO Evaluation', icon: FileCheck2 },
+      { id: 'remuneration', label: 'Remuneration Billing', icon: Wallet },
       { id: 'indents', label: 'Stores & Indents', icon: Package },
       { id: 'mis', label: '4-Tab MIS Compliance', icon: BarChart3 },
     ]
@@ -229,6 +234,20 @@ export function OperationsPage() {
           nominations={nominations}
           canManage={canCoeDuties}
         />
+      )}
+      {activeTab === 'remuneration' && (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading remuneration billing...</div>}>
+          <RemunerationBillingTab
+            institutionId={activeInstitutionId}
+            institutionName={instName}
+            cycle={activeCycle}
+            canConfigureRates={access.remunerationCapabilities.canConfigureRates}
+            canGenerateBills={access.remunerationCapabilities.canGenerateBills}
+            canVerifyCoe={access.remunerationCapabilities.canVerifyCoe}
+            canApproveFinance={access.remunerationCapabilities.canApproveFinance}
+            canMarkPaid={access.remunerationCapabilities.canMarkPaid}
+          />
+        </Suspense>
       )}
       {activeTab === 'indents' && (
         <OperationalIndentsTab

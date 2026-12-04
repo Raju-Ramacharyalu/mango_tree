@@ -78,6 +78,11 @@ describe('resolveUserAccess role-based views & isolation', () => {
     expect(coe.allowedExamTabs).toContain('results')
     expect(coe.examCapabilities.canDecodeBundles).toBe(true)
     expect(coe.examCapabilities.canManageCycles).toBe(true)
+    expect(coe.remunerationCapabilities.canGenerateBills).toBe(true)
+    expect(coe.remunerationCapabilities.canVerifyCoe).toBe(true)
+    expect(coe.remunerationCapabilities.canMarkPaid).toBe(false)
+    expect(staff.remunerationCapabilities.canGenerateBills).toBe(true)
+    expect(staff.remunerationCapabilities.canVerifyCoe).toBe(false)
   })
 
   it('gives PRINCIPAL_DIRECTOR publish sign-off without bundle decoding, and overlays BOS/BOE strictly for committee members', () => {

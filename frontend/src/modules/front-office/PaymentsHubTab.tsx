@@ -1,13 +1,19 @@
-import { useState } from 'react'
-import { CreditCard, Wallet, Receipt } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
+import { CreditCard, Wallet, Receipt, Banknote } from 'lucide-react'
+import { useAppStore } from '@/app/useAppStore'
+import { resolveUserAccess } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { ExamChallansTab } from './ExamChallansTab'
 import { FeeStructuresTab } from './FeeStructuresTab'
 import { CashBookTab } from './CashBookTab'
+
+const RemunerationBillingTab = lazy(() =>
+  import('@/modules/remuneration/RemunerationBillingTab').then((m) => ({ default: m.RemunerationBillingTab }))
+)
 import { cn } from '@/utils/cn'
 
-type PaymentDeskMode = 'challans' | 'annual-fees' | 'cash-book'
+type PaymentDeskMode = 'challans' | 'annual-fees' | 'cash-book' | 'remuneration'
 
 interface Props {
   institutionId: string
@@ -29,6 +35,9 @@ export function PaymentsHubTab({
   canReconcile,
 }: Props) {
   const [mode, setMode] = useState<PaymentDeskMode>('challans')
+  const { platformRoles, memberships, activeInstitutionId, context, previewTier } = useAppStore()
+  const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
+  const access = resolveUserAccess({ platformRoles, activeMembership, context, previewTier })
 
   return (
     <div className="space-y-4">
@@ -39,6 +48,7 @@ export function PaymentsHubTab({
               { id: 'challans', label: 'Exam Challans & Reconcile', icon: CreditCard },
               { id: 'annual-fees', label: 'Annual Fee Cards & Dues', icon: Wallet },
               { id: 'cash-book', label: 'General Cash Book (Misc UTR)', icon: Receipt },
+              { id: 'remuneration', label: 'Exam Remuneration Bills', icon: Banknote },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -63,7 +73,9 @@ export function PaymentsHubTab({
             ? 'Arrear, Summer, ODE & Revaluation Challans · Provisional Unlock on UTR'
             : mode === 'annual-fees'
               ? 'Templates locked by Institution Setup · Assign route cards & post installments'
-              : 'Miscellaneous counter receipts (Fines, Convocation, General UTRs)'}
+              : mode === 'remuneration'
+                ? 'COE-verified Invigilator, Evaluator, Lab Examiner & QP Setter bills · NEFT CSV & Vouchers'
+                : 'Miscellaneous counter receipts (Fines, Convocation, General UTRs)'}
         </span>
       </div>
 
@@ -94,6 +106,20 @@ export function PaymentsHubTab({
           programs={programs}
           canRecordReceipts={canManage}
         />
+      )}
+      {mode === 'remuneration' && (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading remuneration bills...</div>}>
+          <RemunerationBillingTab
+            institutionId={institutionId}
+            institutionName={institutionName}
+            cycle={cycle}
+            canConfigureRates={access.remunerationCapabilities.canConfigureRates}
+            canGenerateBills={access.remunerationCapabilities.canGenerateBills}
+            canVerifyCoe={access.remunerationCapabilities.canVerifyCoe}
+            canApproveFinance={access.remunerationCapabilities.canApproveFinance}
+            canMarkPaid={access.remunerationCapabilities.canMarkPaid}
+          />
+        </Suspense>
       )}
     </div>
   )

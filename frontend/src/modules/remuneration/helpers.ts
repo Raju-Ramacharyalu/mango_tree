@@ -1,0 +1,99 @@
+import type { RemunerationBillRow, RemunerationBillStatus } from './types'
+
+export const BILL_STATUS_META: Record<RemunerationBillStatus, { label: string; cls: string }> = {
+  DRAFT: { label: 'Draft (COE)', cls: 'bg-slate-100 text-slate-700' },
+  COE_VERIFIED: { label: 'COE Verified', cls: 'bg-blue-50 text-blue-800 border border-blue-200' },
+  FINANCE_APPROVED: { label: 'Finance Approved', cls: 'bg-amber-50 text-amber-900 border border-amber-200' },
+  PAID: { label: 'Paid', cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200' },
+  ON_HOLD: { label: 'On Hold', cls: 'bg-orange-50 text-orange-800' },
+  CANCELLED: { label: 'Cancelled', cls: 'bg-red-50 text-red-700' },
+}
+
+export function computeNetPayable(gross: number, allowance: number, deduction: number): number {
+  const g = Math.max(0, Number(gross) || 0)
+  const a = Math.max(0, Number(allowance) || 0)
+  const d = Math.max(0, Number(deduction) || 0)
+  return Number(Math.max(0, g + a - d).toFixed(2))
+}
+
+export function summarizeRemunerationBills(bills: RemunerationBillRow[]): {
+  totalBills: number
+  draftCount: number
+  verifiedCount: number
+  approvedCount: number
+  paidCount: number
+  totalPayable: number
+  totalPaid: number
+  pendingPayout: number
+} {
+  let draftCount = 0
+  let verifiedCount = 0
+  let approvedCount = 0
+  let paidCount = 0
+  let totalPayable = 0
+  let totalPaid = 0
+  let pendingPayout = 0
+
+  for (const b of bills) {
+    if (b.status === 'CANCELLED') continue
+    const net = Number(b.net_payable || 0)
+    totalPayable += net
+    if (b.status === 'DRAFT') {
+      draftCount += 1
+      pendingPayout += net
+    } else if (b.status === 'COE_VERIFIED') {
+      verifiedCount += 1
+      pendingPayout += net
+    } else if (b.status === 'FINANCE_APPROVED') {
+      approvedCount += 1
+      pendingPayout += net
+    } else if (b.status === 'PAID') {
+      paidCount += 1
+      totalPaid += net
+    } else if (b.status === 'ON_HOLD') {
+      pendingPayout += net
+    }
+  }
+
+  return {
+    totalBills: bills.filter((b) => b.status !== 'CANCELLED').length,
+    draftCount,
+    verifiedCount,
+    approvedCount,
+    paidCount,
+    totalPayable: Number(totalPayable.toFixed(2)),
+    totalPaid: Number(totalPaid.toFixed(2)),
+    pendingPayout: Number(pendingPayout.toFixed(2)),
+  }
+}
+
+export function buildNeftPayoutCsv(bills: RemunerationBillRow[], cycleCode: string): string {
+  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const header =
+    'Bill_No,Cycle,Payee_Type,Staff_Code,Payee_Name,Designation,Dept_Or_College,Bank_Name,Account_No,IFSC,PAN,Gross_INR,Allowance_INR,Deduction_INR,Net_Payable_INR,Status,Payment_Ref'
+  const rows = bills
+    .filter((b) => b.status !== 'CANCELLED')
+    .map((b) =>
+      [
+        esc(b.bill_number),
+        esc(cycleCode),
+        esc(b.payee_type),
+        esc(b.payee_code ?? ''),
+        esc(b.payee_name),
+        esc(b.designation ?? ''),
+        esc(b.department_or_college ?? ''),
+        esc(b.bank_name ?? ''),
+        esc(b.bank_account_no ?? ''),
+        esc(b.bank_ifsc ?? ''),
+        esc(b.pan_number ?? ''),
+        Number(b.gross_amount || 0).toFixed(2),
+        Number(b.allowance_amount || 0).toFixed(2),
+        Number(b.deduction_amount || 0).toFixed(2),
+        Number(b.net_payable || 0).toFixed(2),
+        esc(b.status),
+        esc(b.payment_reference ?? ''),
+      ].join(',')
+    )
+
+  return '\uFEFF' + [header, ...rows].join('\r\n')
+}

@@ -25,7 +25,7 @@ export type ExamTabId =
 
 export type FrontOfficeTabId = 'payments-hub' | 'registrations' | 'status-roster' | 'identity-desk'
 
-export type OperationsTabId = 'nominations' | 'invigilation' | 'evaluation' | 'indents' | 'mis'
+export type OperationsTabId = 'nominations' | 'invigilation' | 'evaluation' | 'remuneration' | 'indents' | 'mis'
 
 export type GovernanceTabId =
   | 'curriculum'
@@ -103,6 +103,7 @@ export const ALL_OPERATIONS_TABS: OperationsTabId[] = [
   'nominations',
   'invigilation',
   'evaluation',
+  'remuneration',
   'indents',
   'mis',
 ]
@@ -167,6 +168,13 @@ export interface ResolvedWorkspaceAccess {
     canScoreDemo: boolean
     canApproveOffer: boolean
     canOnboardStaff: boolean
+  }
+  remunerationCapabilities: {
+    canConfigureRates: boolean
+    canGenerateBills: boolean
+    canVerifyCoe: boolean
+    canApproveFinance: boolean
+    canMarkPaid: boolean
   }
 }
 
@@ -329,6 +337,12 @@ export function resolveUserAccess(params: {
   let canApproveOffer = false
   let canOnboardStaff = false
 
+  let canConfigureRemRates = false
+  let canGenerateRemBills = false
+  let canVerifyRemCoe = false
+  let canApproveRemFinance = false
+  let canMarkRemPaid = false
+
   let defaultHomePath = '/'
 
   if (context === 'PLATFORM') {
@@ -389,6 +403,11 @@ export function resolveUserAccess(params: {
     canScoreDemo = true
     canApproveOffer = true
     canOnboardStaff = true
+    canConfigureRemRates = true
+    canGenerateRemBills = true
+    canVerifyRemCoe = true
+    canApproveRemFinance = true
+    canMarkRemPaid = true
   } else if (isPreviewMode) {
     if (effectiveTier === 'MANAGEMENT') {
       for (const r of ['/', '/admissions', '/hr-recruitment', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
@@ -476,6 +495,8 @@ export function resolveUserAccess(params: {
       canScoreDemo = true
       canApproveOffer = true
       canOnboardStaff = true
+      canVerifyRemCoe = true
+      canApproveRemFinance = true
     }
 
     if (isCoe) {
@@ -507,6 +528,9 @@ export function resolveUserAccess(params: {
       canManageExamDuties = true
       canCreateIndents = true
       canApproveOrIssueIndents = true
+      canConfigureRemRates = true
+      canGenerateRemBills = true
+      canVerifyRemCoe = true
     }
 
     if (isAcademicLead) {
@@ -557,12 +581,15 @@ export function resolveUserAccess(params: {
       }
       ;(['payments-hub', 'status-roster'] as FrontOfficeTabId[]).forEach((t) => frontOfficeTabs.add(t))
       ;(['cycles', 'fees', 'registrations', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
-      ;(['indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
+      ;(['remuneration', 'indents', 'mis'] as OperationsTabId[]).forEach((t) => operationsTabs.add(t))
       canManageFees = true
       canManagePayments = true
       canReconcilePayments = true
       canApproveOrIssueIndents = true
       canCollectAdmissionFee = true
+      canConfigureRemRates = true
+      canApproveRemFinance = true
+      canMarkRemPaid = true
     }
 
     if (isFinanceClerk) {
@@ -575,6 +602,7 @@ export function resolveUserAccess(params: {
       canManagePayments = true
       canReconcilePayments = true
       canManageRegistrations = true
+      canMarkRemPaid = true
     }
 
     if (isFrontOffice) {
@@ -607,13 +635,14 @@ export function resolveUserAccess(params: {
       ;(['registrations', 'timetable', 'appearing', 'hall-tickets', 'allotments', 'lab-exams', 'forms-qpds', 'eval-desk'] as ExamTabId[]).forEach((t) =>
         examTabs.add(t)
       )
-      ;(['nominations', 'invigilation', 'evaluation', 'indents', 'mis'] as OperationsTabId[]).forEach((t) =>
+      ;(['nominations', 'invigilation', 'evaluation', 'remuneration', 'indents', 'mis'] as OperationsTabId[]).forEach((t) =>
         operationsTabs.add(t)
       )
       canManageRegistrations = true
       canNominateDuties = true
       canManageExamDuties = true
       canCreateIndents = true
+      canGenerateRemBills = true
     }
 
     if (isDeptCoordinator) {
@@ -745,6 +774,13 @@ export function resolveUserAccess(params: {
       canScoreDemo,
       canApproveOffer,
       canOnboardStaff,
+    },
+    remunerationCapabilities: {
+      canConfigureRates: canConfigureRemRates,
+      canGenerateBills: canGenerateRemBills,
+      canVerifyCoe: canVerifyRemCoe,
+      canApproveFinance: canApproveRemFinance,
+      canMarkPaid: canMarkRemPaid,
     },
   }
 }
