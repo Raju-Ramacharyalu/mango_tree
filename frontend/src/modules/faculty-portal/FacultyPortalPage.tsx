@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -26,9 +26,23 @@ import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { ExamCycle } from '@/types/exams'
 import type { FacultyPortalSnapshot, FacultySectionAllocationItem, FacultySeeDutyItem } from '@/types/facultyPortal'
-import { FacultyCieMarksPanel } from './FacultyCieMarksPanel'
-import { FacultyCourseBookPanel } from './FacultyCourseBookPanel'
-import { FacultyIaDrafterPanel } from './FacultyIaDrafterPanel'
+const FacultyCieMarksPanel = lazy(() =>
+  import('./FacultyCieMarksPanel').then((m) => ({ default: m.FacultyCieMarksPanel }))
+)
+const FacultyCourseBookPanel = lazy(() =>
+  import('./FacultyCourseBookPanel').then((m) => ({ default: m.FacultyCourseBookPanel }))
+)
+const FacultyIaDrafterPanel = lazy(() =>
+  import('./FacultyIaDrafterPanel').then((m) => ({ default: m.FacultyIaDrafterPanel }))
+)
+
+function FacultyPanelFallback() {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+      Loading faculty workspace module...
+    </div>
+  )
+}
 import { cn } from '@/utils/cn'
 
 type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates'
@@ -697,7 +711,7 @@ export function FacultyPortalPage() {
           <p className="text-xs text-slate-500">{snapshot?.reason}</p>
         </div>
       ) : view !== 'home' && view !== 'updates' ? (
-        renderSubView()
+        <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
       ) : useMobileLayout ? (
         /* MOBILE APP VIEW (< 768px or toggled preview) */
         <div className="mx-auto w-full max-w-[420px] rounded-[36px] bg-slate-600 p-4 pb-20 shadow-xl space-y-4 relative overflow-hidden">
