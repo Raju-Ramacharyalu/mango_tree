@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
 import { AlertCircle, CheckCircle2, Download, Play, Upload } from 'lucide-react'
@@ -10,6 +10,10 @@ import { CSV_TEMPLATES, downloadCsvTemplate } from './csvTemplates'
 import { commitMigrationJob, validateCsvRows } from './migrationEngine'
 import { JobsErrorsTab } from './JobsErrorsTab'
 import { ReconciliationTab } from './ReconciliationTab'
+
+const Day1MigrationTab = lazy(() =>
+  import('./day1/Day1MigrationTab').then((m) => ({ default: m.Day1MigrationTab }))
+)
 
 const ENTITY_ORDER: MigrationEntityType[] = [
   'PROGRAMS',
@@ -27,7 +31,7 @@ export function DataManagementPage() {
   const isPlatformAdmin = platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN')
 
   const [selectedPlatformInstId, setSelectedPlatformInstId] = useState('')
-  const [activeTab, setActiveTab] = useState<'IMPORT' | 'JOBS' | 'RECONCILIATION'>('IMPORT')
+  const [activeTab, setActiveTab] = useState<'IMPORT' | 'DAY1_PACK' | 'JOBS' | 'RECONCILIATION'>('IMPORT')
 
   const [entityType, setEntityType] = useState<MigrationEntityType>('PROGRAMS')
   const [importMode, setImportMode] = useState<ImportMode>('SAFE')
@@ -178,6 +182,7 @@ export function DataManagementPage() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200">
         {[
           { id: 'IMPORT', label: 'CSV Import & Staging' },
+          { id: 'DAY1_PACK', label: 'Day-1 Go-Live Pack (Results & Ops)' },
           { id: 'JOBS', label: 'Migration Jobs & Errors' },
           { id: 'RECONCILIATION', label: 'Reconciliation & Audit' },
         ].map((t) => (
@@ -198,6 +203,19 @@ export function DataManagementPage() {
 
       {activeTab === 'JOBS' && <JobsErrorsTab institutionId={targetInstitutionId} canManage={canManage} />}
       {activeTab === 'RECONCILIATION' && <ReconciliationTab institutionId={targetInstitutionId} />}
+      {activeTab === 'DAY1_PACK' && (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading Day-1 Migration Pack...</div>}>
+          <Day1MigrationTab
+            institutionId={targetInstitutionId}
+            institutionCode={
+              activeMembership?.institution.code ??
+              allInstitutions.find((i) => i.id === targetInstitutionId)?.code ??
+              'INST'
+            }
+            canManage={canManage}
+          />
+        </Suspense>
+      )}
 
       {activeTab === 'IMPORT' && (
         <div className="space-y-5">
