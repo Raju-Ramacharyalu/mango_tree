@@ -270,7 +270,7 @@ BEGIN
     END IF;
 
     v_sec_id := v_enr.academic_section_id;
-    IF v_status IN ('DETAINED', 'GRADUATED', 'COMPLETED', 'DROPPED', 'WITHDRAWN', 'ALUMNI') THEN
+    IF v_status IN ('DETAINED', 'DISCONTINUED', 'GRADUATED', 'COMPLETED', 'DROPPED', 'WITHDRAWN', 'ALUMNI', 'TRANSFERRED', 'INACTIVE', 'YEAR_BACK', 'NFT', 'NFTC', 'BACKLOG_ONLY', 'PASSED_OUT') THEN
       v_sec_id := NULL;
     ELSIF v_sec_name <> '' AND v_prog_id IS NOT NULL AND v_period_id IS NOT NULL THEN
       SELECT id INTO v_sec_id

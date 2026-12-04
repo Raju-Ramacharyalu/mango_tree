@@ -58,7 +58,7 @@ export const DAY1_DATASETS: ReadonlyArray<Day1DatasetSpec> = [
       ['1AM21CS012', '2025-26', 'CS', '8', '', 'REGULAR', 'GRADUATED', 'CET', 'Graduated — transcript & arrear archive'],
     ],
     notes:
-      'Allowed enrollment_status: ACTIVE, DETAINED, GRADUATED, COMPLETED, DROPPED, WITHDRAWN, ALUMNI. Leave section_name blank for Detained/Graduated students.',
+      'Allowed enrollment_status: ACTIVE, DETAINED, DISCONTINUED, GRADUATED, COMPLETED, DROPPED, WITHDRAWN, ALUMNI, YEAR_BACK, NFT, BACKLOG_ONLY, PASSED_OUT. Leave section_name blank for non-active students.',
   },
   {
     id: 'HISTORICAL_RESULTS',
@@ -267,6 +267,7 @@ export function inferGradePoint(gradeCode: string | null | undefined, resultStat
 const VALID_LIFECYCLE_STATUSES = new Set([
   'ACTIVE',
   'DETAINED',
+  'DISCONTINUED',
   'GRADUATED',
   'COMPLETED',
   'DROPPED',
@@ -274,6 +275,15 @@ const VALID_LIFECYCLE_STATUSES = new Set([
   'ALUMNI',
   'TRANSFERRED',
   'SUSPENDED',
+  'PROMOTED',
+  'YEAR_BACK',
+  'INACTIVE',
+  'PROVISIONAL',
+  'ON_HOLD',
+  'NFT',
+  'NFTC',
+  'BACKLOG_ONLY',
+  'PASSED_OUT',
 ])
 
 const VALID_CYCLE_TYPES = new Set(['REGULAR', 'ARREAR', 'SUPPLEMENTARY', 'SUMMER', 'ODE', 'MAKEUP'])

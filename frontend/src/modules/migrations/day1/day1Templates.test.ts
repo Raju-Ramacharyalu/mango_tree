@@ -79,11 +79,13 @@ describe('day1 universal migration templates & validators', () => {
     const rows = validateDay1Rows('STUDENT_LIFECYCLE', [
       { usn: '1AM22CS045', semester_no: '5', enrollment_status: 'DETAINED', student_category: 'REGULAR' },
       { usn: '1AM21CS012', semester_no: '8', enrollment_status: 'GRADUATED' },
+      { usn: '1AM22CS099', semester_no: '3', enrollment_status: 'DISCONTINUED' },
       { usn: '', enrollment_status: 'ACTIVE' },
     ])
     expect(rows[0].status).toBe('READY')
     expect(rows[1].status).toBe('READY')
-    expect(rows[2].status).toBe('ERROR')
+    expect(rows[2].status).toBe('READY')
+    expect(rows[3].status).toBe('ERROR')
 
     const csv = buildCsvString(['usn', 'notes'], [['1AM24CS001', 'Hello, World']])
     expect(csv.startsWith('\uFEFF')).toBe(true)
