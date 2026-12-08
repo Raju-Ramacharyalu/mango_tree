@@ -9,6 +9,7 @@ import {
   Calendar,
   Archive,
   Target,
+  Compass,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -21,9 +22,12 @@ import { FacultyPerformanceTab } from './FacultyPerformanceTab'
 const ObeMentoringTab = lazy(() =>
   import('./ObeMentoringTab').then((m) => ({ default: m.ObeMentoringTab }))
 )
+const VisionMissionScorecardTab = lazy(() =>
+  import('./VisionMissionScorecardTab').then((m) => ({ default: m.VisionMissionScorecardTab }))
+)
 import { cn } from '@/utils/cn'
 
-type AnalyticsTab = 'overview' | 'cycle' | 'student360' | 'faculty' | 'obe_mentoring'
+type AnalyticsTab = 'overview' | 'cycle' | 'student360' | 'faculty' | 'obe_mentoring' | 'vision_mission'
 
 function isArchivedCycle(cycle: ExamCycle): boolean {
   return cycle.status === 'ARCHIVED' || cycle.status === 'COMPLETED'
@@ -67,7 +71,7 @@ export function AnalyticsPage() {
   const activeCycles = useMemo(() => cycles.filter((c) => !isArchivedCycle(c)), [cycles])
   const archivedCycles = useMemo(() => cycles.filter((c) => isArchivedCycle(c)), [cycles])
   const isCycleArchived = Boolean(activeCycle && isArchivedCycle(activeCycle))
-  const needsCycleSelector = activeTab === 'cycle' || activeTab === 'faculty' || activeTab === 'obe_mentoring'
+  const needsCycleSelector = activeTab === 'cycle' || activeTab === 'faculty' || activeTab === 'obe_mentoring' || activeTab === 'vision_mission'
 
   if (!activeInstitutionId || context === 'PLATFORM') {
     return (
@@ -87,6 +91,7 @@ export function AnalyticsPage() {
     { id: 'student360', label: 'Student 360°', icon: UserSearch },
     { id: 'faculty', label: 'Faculty Performance', icon: GraduationCap },
     { id: 'obe_mentoring', label: 'OBE CO–PO & Student Uplift', icon: Target },
+    { id: 'vision_mission', label: 'Vision & Mission Scorecard', icon: Compass },
   ]
 
   return (
@@ -173,6 +178,16 @@ export function AnalyticsPage() {
             institutionName={activeMembership?.institution.name ?? 'Institution'}
             cycle={activeCycle}
             canManage={canManageObe}
+          />
+        </Suspense>
+      )}
+      {activeTab === 'vision_mission' && (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading Vision &amp; Mission Scorecard...</div>}>
+          <VisionMissionScorecardTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canEditVision={canManageObe}
           />
         </Suspense>
       )}

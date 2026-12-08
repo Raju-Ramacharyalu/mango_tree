@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Smartphone,
@@ -15,6 +15,7 @@ import {
   Download,
   ClipboardCheck,
   CalendarCheck2,
+  Target,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -34,6 +35,10 @@ import {
   printStudentHallTicket,
 } from './portal/studentPortalPrint'
 import { StudentResultsPanel } from './portal/StudentResultsPanel'
+
+const StudentGrowthGoalsPanel = lazy(() =>
+  import('./StudentGrowthGoalsPanel').then((m) => ({ default: m.StudentGrowthGoalsPanel }))
+)
 import { StudentCourseRegPanel } from './portal/StudentCourseRegPanel'
 import {
   StudentExamsPanel,
@@ -219,6 +224,13 @@ export function StudentPortalPage() {
   const condAttPct = Number(liveAttendance?.condonation_attendance_pct ?? 75)
 
   const renderSectionBody = (targetSection: PortalSection) => {
+    if (targetSection === 'growth') {
+      return (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading Goals &amp; Growth...</div>}>
+          <StudentGrowthGoalsPanel institutionId={activeInstitutionId!} previewUsn={activePreviewUsn} />
+        </Suspense>
+      )
+    }
     if (!snapshot || !stu) return null
     if (targetSection === 'attendance') {
       return (
@@ -650,6 +662,7 @@ export function StudentPortalPage() {
                 { id: 'home', label: 'Home', icon: Home },
                 { id: 'results', label: 'Results', icon: Award },
                 { id: 'exams', label: 'Exams', icon: Calendar },
+                { id: 'growth', label: 'Goals & Growth', icon: Target },
                 { id: 'profile', label: 'Profile', icon: User },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
@@ -722,7 +735,7 @@ export function StudentPortalPage() {
             </button>
           )}
 
-          <div className="grid grid-cols-4 md:grid-cols-8 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
+          <div className="grid grid-cols-3 md:grid-cols-9 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
             {(
               [
                 { id: 'attendance', label: 'Attendance & CIE', icon: CalendarCheck2 },

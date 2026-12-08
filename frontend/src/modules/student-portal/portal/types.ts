@@ -10,6 +10,7 @@ export type PortalSection =
   | 'hall-ticket'
   | 'subjects'
   | 'profile'
+  | 'growth'
 
 export interface StudentCourseRegContext {
   found: boolean

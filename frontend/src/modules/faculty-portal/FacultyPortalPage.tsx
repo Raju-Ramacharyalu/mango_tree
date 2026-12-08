@@ -21,6 +21,7 @@ import {
   XCircle,
   ExternalLink,
   CalendarCheck2,
+  Handshake,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -35,6 +36,9 @@ const FacultyCourseBookPanel = lazy(() =>
 const FacultyIaDrafterPanel = lazy(() =>
   import('./FacultyIaDrafterPanel').then((m) => ({ default: m.FacultyIaDrafterPanel }))
 )
+const FacultyGrowthAgreementsPanel = lazy(() =>
+  import('./FacultyGrowthAgreementsPanel').then((m) => ({ default: m.FacultyGrowthAgreementsPanel }))
+)
 
 function FacultyPanelFallback() {
   return (
@@ -45,7 +49,7 @@ function FacultyPanelFallback() {
 }
 import { cn } from '@/utils/cn'
 
-type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates'
+type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements'
 
 interface FeedItem {
   id: string
@@ -336,6 +340,20 @@ export function FacultyPortalPage() {
         />
       )
     }
+  if (view === 'agreements' && snapshot?.found) {
+    return (
+      <div className="space-y-4">
+        <Suspense fallback={<FacultyPanelFallback />}>
+          <FacultyGrowthAgreementsPanel
+            institutionId={activeInstitutionId}
+            allocations={snapshot.allocations ?? []}
+            previewFacultyCode={activePreviewCode}
+            onBack={() => setView('home')}
+          />
+        </Suspense>
+      </div>
+    )
+  }
     if (view === 'ia_drafter') {
       if (iaAllocations.length === 0) {
         return (
@@ -1068,6 +1086,20 @@ export function FacultyPortalPage() {
 
             {/* Right Column: Actions Required Feed */}
             <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+              <button
+                type="button"
+                onClick={() => setView('agreements')}
+                className="w-full rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-indigo-100 transition mb-2"
+              >
+                <div className="flex items-center gap-2">
+                  <Handshake className="h-4 w-4 text-indigo-600 shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-indigo-950">Learning Charters &amp; Alignment Mirror</p>
+                    <p className="text-[10px] text-indigo-700">Publish Week-1 deliverables &amp; inspect private Week-6 EDAS</p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
+              </button>
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-slate-900">Actions Required</h3>
                 <span className="text-xs font-bold text-amber-700">{feedItems.length} Items</span>
