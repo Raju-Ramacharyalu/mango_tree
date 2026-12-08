@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   computeInstructionalCalendarMetrics,
   filterEventsForCohort,
+  previewWeek1Anchor,
   resolveCohortScope,
   summarizeStaggeredTracks,
   type AcademicCalendarEventRow,
@@ -116,5 +117,23 @@ describe('academic calendar & OBE CO-PO attainment helpers', () => {
     expect(ug3Track?.termStart).toBe('2026-09-01')
     expect(pg1Track?.configured).toBe(true)
     expect(pg1Track?.termStart).toBe('2026-10-15')
+  })
+
+  it('snaps mid-week and Sunday commencement dates cleanly to Week-1 Monday without dropping actual start day', () => {
+    const mon = previewWeek1Anchor('2026-08-10')
+    expect(mon.actualStartIso).toBe('2026-08-10')
+    expect(mon.week1MondayIso).toBe('2026-08-10')
+    expect(mon.isMidWeek).toBe(false)
+
+    const thu = previewWeek1Anchor('2026-08-13')
+    expect(thu.actualStartIso).toBe('2026-08-13')
+    expect(thu.week1MondayIso).toBe('2026-08-10')
+    expect(thu.isMidWeek).toBe(true)
+    expect(thu.dayName).toBe('Thu')
+
+    const sun = previewWeek1Anchor('2026-08-09')
+    expect(sun.wasSundayShifted).toBe(true)
+    expect(sun.actualStartIso).toBe('2026-08-10')
+    expect(sun.week1MondayIso).toBe('2026-08-10')
   })
 })

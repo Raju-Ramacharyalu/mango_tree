@@ -305,3 +305,45 @@ export function summarizeStaggeredTracks(
     }
   })
 }
+
+export function previewWeek1Anchor(commencementIso: string): {
+  actualStartIso: string
+  week1MondayIso: string
+  isMidWeek: boolean
+  wasSundayShifted: boolean
+  dayName: string
+} {
+  const dt = new Date(`${commencementIso}T00:00:00Z`)
+  if (Number.isNaN(dt.getTime())) {
+    return {
+      actualStartIso: commencementIso,
+      week1MondayIso: commencementIso,
+      isMidWeek: false,
+      wasSundayShifted: false,
+      dayName: '',
+    }
+  }
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  const dow = dt.getUTCDay()
+  if (dow === 0) {
+    const nextMon = new Date(dt)
+    nextMon.setUTCDate(nextMon.getUTCDate() + 1)
+    const iso = nextMon.toISOString().slice(0, 10)
+    return {
+      actualStartIso: iso,
+      week1MondayIso: iso,
+      isMidWeek: false,
+      wasSundayShifted: true,
+      dayName: 'Mon',
+    }
+  }
+  const mon = new Date(dt)
+  mon.setUTCDate(mon.getUTCDate() - (dow - 1))
+  return {
+    actualStartIso: commencementIso,
+    week1MondayIso: mon.toISOString().slice(0, 10),
+    isMidWeek: dow > 1,
+    wasSundayShifted: false,
+    dayName: dayNames[dow],
+  }
+}

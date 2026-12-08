@@ -3,12 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
+  Check,
   CheckCircle2,
   Clock,
+  Pencil,
   Plus,
   Printer,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -19,6 +22,7 @@ import {
   computeInstructionalCalendarMetrics,
   EVENT_TYPE_META,
   filterEventsForCohort,
+  previewWeek1Anchor,
   summarizeStaggeredTracks,
   type AcademicCalendarEventRow,
   type CalendarCohortScope,
@@ -49,6 +53,12 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
   const [evEnd, setEvEnd] = useState(() => new Date().toISOString().slice(0, 10))
   const [evRemarks, setEvRemarks] = useState('')
 
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editStart, setEditStart] = useState('')
+  const [editEnd, setEditEnd] = useState('')
+  const [editRemarks, setEditRemarks] = useState('')
+
   const { data: allTermEvents = [], isLoading } = useQuery<AcademicCalendarEventRow[]>({
     queryKey: ['academic_calendar_events', institutionId, academicYear, term],
     enabled: Boolean(institutionId),
@@ -67,6 +77,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
   })
 
   const todayIso = new Date().toISOString().slice(0, 10)
+  const seedAnchor = useMemo(() => previewWeek1Anchor(seedStartDate), [seedStartDate])
   const trackSummaries = useMemo(
     () => summarizeStaggeredTracks(allTermEvents, todayIso),
     [allTermEvents, todayIso]
@@ -113,12 +124,12 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         p_commencement_date: seedStartDate,
       })
       if (error) throw error
-      return data as { created_count: number }
+      return data as { created_count: number; week1_monday?: string; actual_start?: string }
     },
     onSuccess: (res) => {
       setErrorMsg(null)
       setNotice(
-        `Generated ${res.created_count} standard 16-week milestones for ${COHORT_SHORT_LABELS[cohort]} starting ${seedStartDate}.`
+        `Generated ${res.created_count} weekday-aligned 16-week milestones for ${COHORT_SHORT_LABELS[cohort]} (Classes start ${res.actual_start ?? seedStartDate}; weekly windows anchored to Mon ${res.week1_monday ?? seedAnchor.week1MondayIso}).`
       )
       invalidateCal()
     },
@@ -156,6 +167,33 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to add calendar event'),
   })
 
+  const updateEventMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const title = editTitle.trim()
+      if (!title || !editStart) throw new Error('Title and start date are required.')
+      const endDate = editEnd >= editStart ? editEnd : editStart
+      const { error } = await supabase
+        .from('academic_calendar_events')
+        .update({
+          title,
+          planned_start_date: editStart,
+          planned_end_date: endDate,
+          remarks: editRemarks.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', id)
+        .eq('institution_id', institutionId)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      setErrorMsg(null)
+      setEditingId(null)
+      setNotice('Updated calendar dates & particulars — Dashboard, Faculty & Student banners synced automatically.')
+      invalidateCal()
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to update event'),
+  })
+
   const markCompleteMutation = useMutation({
     mutationFn: async ({ id, complete }: { id: string; complete: boolean }) => {
       const { error } = await supabase
@@ -182,9 +220,20 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         .eq('institution_id', institutionId)
       if (error) throw error
     },
-    onSuccess: invalidateCal,
+    onSuccess: () => {
+      if (editingId) setEditingId(null)
+      invalidateCal()
+    },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to delete event'),
   })
+
+  const beginEdit = (ev: AcademicCalendarEventRow) => {
+    setEditingId(ev.id)
+    setEditTitle(ev.title)
+    setEditStart(ev.planned_start_date)
+    setEditEnd(ev.planned_end_date)
+    setEditRemarks(ev.remarks ?? '')
+  }
 
   return (
     <div className="space-y-4 text-xs">
@@ -220,7 +269,10 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
               <button
                 key={t.cohort}
                 type="button"
-                onClick={() => setCohort(t.cohort)}
+                onClick={() => {
+                  setCohort(t.cohort)
+                  setEditingId(null)
+                }}
                 className={cn(
                   'text-left rounded-lg border p-2.5 transition space-y-1',
                   selected
@@ -283,7 +335,10 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
             <label className="block font-semibold text-slate-600 mb-1">Active Cohort Track</label>
             <select
               value={cohort}
-              onChange={(e) => setCohort(e.target.value as CalendarCohortScope)}
+              onChange={(e) => {
+                setCohort(e.target.value as CalendarCohortScope)
+                setEditingId(null)
+              }}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
             >
               {COHORT_OPTIONS.map((c) => (
@@ -373,7 +428,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
             </>
           ) : (
             <p className="text-xs text-slate-500 mt-1">
-              No milestones scheduled for {COHORT_SHORT_LABELS[cohort]} yet — pick its start Monday below.
+              No milestones scheduled for {COHORT_SHORT_LABELS[cohort]} yet — pick its start date below.
             </p>
           )}
         </div>
@@ -392,14 +447,22 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
 
       {canManage && cohort !== 'ALL' && directTrackMilestonesCount === 0 && !isLoading && (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="space-y-1 max-w-2xl">
             <p className="font-bold text-indigo-950 flex items-center gap-1.5">
               <Sparkles className="h-4 w-4 text-indigo-600" />
               Auto-Generate 16-Week Schedule for {COHORT_SHORT_LABELS[cohort]}
             </p>
-            <p className="text-[11px] text-indigo-800 mt-0.5">
-              Pick the exact Commencement Monday for <strong>{COHORT_SHORT_LABELS[cohort]}</strong> (independent of
-              other UG/PG cohorts) to auto-populate IA-1, Week-6 Pulse, Remedial Window, IA-2, LWD, Practicals &amp; SEE.
+            <p className="text-[11px] text-indigo-800">
+              Pick the Commencement Date (First Monday or exact mid-week start) for{' '}
+              <strong>{COHORT_SHORT_LABELS[cohort]}</strong>. Downstream IA-1/IA-2/IA-3, LWD, Practicals &amp; SEE snap
+              cleanly to Mon–Sat working weeks (never Sunday), and any row can be edited inline afterward.
+            </p>
+            <p className="text-[10px] font-mono text-indigo-700">
+              {seedAnchor.wasSundayShifted
+                ? `Sunday shifted to Monday ${seedAnchor.actualStartIso} (Week-1 anchor).`
+                : seedAnchor.isMidWeek
+                  ? `Classes start ${seedAnchor.dayName} ${seedAnchor.actualStartIso} · Weekly milestones anchor to Mon ${seedAnchor.week1MondayIso}.`
+                  : `Week-1 Monday anchor: ${seedAnchor.week1MondayIso}.`}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -531,9 +594,17 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
                   const meta = EVENT_TYPE_META[ev.event_type] ?? EVENT_TYPE_META.OTHER
                   const isDone = ev.status === 'COMPLETED'
                   const isOverdue = !isDone && ev.event_type !== 'HOLIDAY' && ev.planned_end_date < todayIso
+                  const isEditing = editingId === ev.id
                   return (
-                    <tr key={ev.id} className={cn('hover:bg-slate-50', isOverdue && 'bg-rose-50/30')}>
-                      <td className="px-4 py-2.5 whitespace-nowrap">
+                    <tr
+                      key={ev.id}
+                      className={cn(
+                        'hover:bg-slate-50',
+                        isEditing && 'bg-indigo-50/40',
+                        !isEditing && isOverdue && 'bg-rose-50/30'
+                      )}
+                    >
+                      <td className="px-4 py-2.5 whitespace-nowrap align-top">
                         <span className={cn('inline-block rounded-full px-2 py-0.5 text-[10px] font-bold', meta.cls)}>
                           {meta.label}
                         </span>
@@ -541,18 +612,59 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
                           {COHORT_SHORT_LABELS[ev.cohort_scope] ?? ev.cohort_scope}
                         </p>
                       </td>
-                      <td className="px-4 py-2.5">
-                        <p className="font-semibold text-slate-900">{ev.title}</p>
-                        {ev.remarks && <p className="text-[11px] text-slate-500">{ev.remarks}</p>}
+                      <td className="px-4 py-2.5 align-top">
+                        {isEditing ? (
+                          <div className="space-y-1.5 min-w-[220px]">
+                            <input
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              className="w-full rounded border border-indigo-300 bg-white px-2 py-1 font-semibold text-slate-900"
+                            />
+                            <input
+                              value={editRemarks}
+                              onChange={(e) => setEditRemarks(e.target.value)}
+                              placeholder="Optional note..."
+                              className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-600"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <p className="font-semibold text-slate-900">{ev.title}</p>
+                            {ev.remarks && <p className="text-[11px] text-slate-500">{ev.remarks}</p>}
+                          </>
+                        )}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                        {ev.planned_start_date}
-                        {ev.planned_end_date !== ev.planned_start_date ? ` → ${ev.planned_end_date}` : ''}
+                      <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap align-top">
+                        {isEditing ? (
+                          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-1">
+                            <input
+                              type="date"
+                              value={editStart}
+                              onChange={(e) => {
+                                setEditStart(e.target.value)
+                                if (editEnd < e.target.value) setEditEnd(e.target.value)
+                              }}
+                              className="rounded border border-indigo-300 bg-white px-1.5 py-1 text-[11px]"
+                            />
+                            <span className="text-slate-400">→</span>
+                            <input
+                              type="date"
+                              value={editEnd}
+                              onChange={(e) => setEditEnd(e.target.value)}
+                              className="rounded border border-indigo-300 bg-white px-1.5 py-1 text-[11px]"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            {ev.planned_start_date}
+                            {ev.planned_end_date !== ev.planned_start_date ? ` → ${ev.planned_end_date}` : ''}
+                          </>
+                        )}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-600">
+                      <td className="px-4 py-2.5 font-mono text-slate-600 align-top">
                         {ev.actual_completed_date ?? '—'}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-2.5 align-top">
                         <span
                           className={cn(
                             'rounded-full px-2 py-0.5 text-[10px] font-bold',
@@ -567,28 +679,59 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
                         </span>
                       </td>
                       {canManage && (
-                        <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          {ev.event_type !== 'HOLIDAY' && ev.event_type !== 'WORKING_SATURDAY' && (
-                            <button
-                              type="button"
-                              onClick={() => markCompleteMutation.mutate({ id: ev.id, complete: !isDone })}
-                              className={cn(
-                                'rounded px-2 py-1 text-[11px] font-semibold border',
-                                isDone
-                                  ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap align-top">
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={updateEventMutation.isPending}
+                                onClick={() => updateEventMutation.mutate(ev.id)}
+                                className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700"
+                              >
+                                <Check className="h-3.5 w-3.5" /> Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                <X className="h-3.5 w-3.5" /> Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                title="Edit dates or title"
+                                onClick={() => beginEdit(ev)}
+                                className="p-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 inline-flex align-middle"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              {ev.event_type !== 'HOLIDAY' && ev.event_type !== 'WORKING_SATURDAY' && (
+                                <button
+                                  type="button"
+                                  onClick={() => markCompleteMutation.mutate({ id: ev.id, complete: !isDone })}
+                                  className={cn(
+                                    'rounded px-2 py-1 text-[11px] font-semibold border',
+                                    isDone
+                                      ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                                      : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                  )}
+                                >
+                                  {isDone ? 'Reopen' : 'Mark Done'}
+                                </button>
                               )}
-                            >
-                              {isDone ? 'Reopen' : 'Mark Done'}
-                            </button>
+                              <button
+                                type="button"
+                                title="Delete event"
+                                onClick={() => deleteEventMutation.mutate(ev.id)}
+                                className="p-1 rounded border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 inline-flex align-middle"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => deleteEventMutation.mutate(ev.id)}
-                            className="p-1 rounded border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 inline-flex align-middle"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
                         </td>
                       )}
                     </tr>
