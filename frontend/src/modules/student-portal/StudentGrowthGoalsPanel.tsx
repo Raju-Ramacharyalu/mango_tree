@@ -8,6 +8,7 @@ import {
   Save,
   Sparkles,
   Target,
+  TrendingUp,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { cn } from '@/utils/cn'
@@ -47,6 +48,25 @@ interface StudentGrowthContext {
   }>
 }
 
+interface StudentIaCheckpointItem {
+  submission_id: string
+  course_code: string
+  course_title: string
+  academic_year: string
+  term: string
+  status: string
+  is_absent: boolean
+  ia_max: number
+  ia1_score: number | null
+  ia1_pct: number | null
+  ia2_score: number | null
+  ia2_pct: number | null
+  ia3_score: number | null
+  lift_delta: number | null
+  final_cie: number | null
+  max_cie_marks: number
+}
+
 interface Props {
   institutionId: string
   previewUsn: string
@@ -82,6 +102,19 @@ export function StudentGrowthGoalsPanel({ institutionId, previewUsn }: Props) {
       })
       if (error) throw error
       return data as StudentGrowthContext
+    },
+  })
+
+  const { data: iaCheckpoints = [] } = useQuery<StudentIaCheckpointItem[]>({
+    queryKey: ['student_ia_checkpoints', institutionId, previewUsn],
+    enabled: Boolean(institutionId),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_student_ia_checkpoints', {
+        p_institution_id: institutionId,
+        p_preview_usn: previewUsn.trim() || null,
+      })
+      if (error) throw error
+      return (data ?? []) as StudentIaCheckpointItem[]
     },
   })
 
@@ -190,6 +223,91 @@ export function StudentGrowthGoalsPanel({ institutionId, previewUsn }: Props) {
       {errorMsg && (
         <div className="flex items-center gap-2 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-red-700">
           <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" /> {errorMsg}
+        </div>
+      )}
+
+      {iaCheckpoints.length > 0 && (
+        <div className="rounded-xl border border-emerald-200 bg-white p-4 space-y-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <TrendingUp className="h-4 w-4 text-emerald-600" />
+                Live IA Checkpoints &amp; Personal Progress ({iaCheckpoints.length} Courses)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Compare your live IA-1 / IA-2 checkpoints and Lift (Δ) against your personal semester target below.
+              </p>
+            </div>
+            {ctx.goal?.target_sgpa && (
+              <span className="rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 font-bold text-indigo-900">
+                My Target SGPA: {ctx.goal.target_sgpa}
+              </span>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">Course</th>
+                  <th className="px-3 py-2 text-center">IA-1</th>
+                  <th className="px-3 py-2 text-center">IA-2</th>
+                  <th className="px-3 py-2 text-center">Lift Δ</th>
+                  <th className="px-3 py-2 text-center">Final CIE</th>
+                  <th className="px-3 py-2 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {iaCheckpoints.map((c) => {
+                  const isIa1Risk = c.ia1_pct !== null && c.ia1_pct < 40
+                  const isRescued = isIa1Risk && c.ia2_pct !== null && c.ia2_pct >= 40
+                  const isCurrentRisk = c.ia2_pct !== null ? c.ia2_pct < 40 : isIa1Risk
+                  const isTop = (c.ia2_pct ?? c.ia1_pct ?? 0) >= 84
+                  return (
+                    <tr key={c.submission_id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2">
+                        <span className="font-mono font-bold text-indigo-900">{c.course_code}</span>
+                        <p className="text-[10px] text-slate-500 truncate max-w-[200px]">{c.course_title}</p>
+                      </td>
+                      <td className="px-3 py-2 text-center font-mono font-bold">
+                        {c.is_absent ? 'AB' : c.ia1_score !== null ? `${c.ia1_score}/${c.ia_max}` : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-center font-mono font-bold">
+                        {c.is_absent ? 'AB' : c.ia2_score !== null ? `${c.ia2_score}/${c.ia_max}` : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-center font-mono font-extrabold">
+                        {c.lift_delta !== null ? (
+                          <span className={c.lift_delta >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                            {c.lift_delta >= 0 ? `+${c.lift_delta}` : c.lift_delta}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-center font-mono font-bold text-indigo-900">
+                        {c.final_cie !== null ? `${c.final_cie}/${c.max_cie_marks}` : 'Pending'}
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                            isRescued
+                              ? 'bg-emerald-600 text-white'
+                              : isCurrentRisk
+                                ? 'bg-rose-100 text-rose-800'
+                                : isTop
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : 'bg-slate-100 text-slate-700'
+                          )}
+                        >
+                          {isRescued ? 'Rescued!' : isCurrentRisk ? 'Focus Needed' : isTop ? 'Outstanding' : 'On Track'}
+                        </span>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

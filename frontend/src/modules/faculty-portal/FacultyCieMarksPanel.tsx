@@ -16,6 +16,9 @@ import {
   Info,
   Calculator,
   PenLine,
+  TrendingUp,
+  Share2,
+  Filter,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -33,8 +36,12 @@ import {
 } from '@/modules/exams/printBranding'
 import { cn } from '@/utils/cn'
 import {
+  buildCanonicalIaMeta,
   buildRubricCsvColumns,
+  computeClassIaAnalytics,
   computeRubricScore,
+  extractStudentIaProgression,
+  getPrimaryIaRubric,
   inferPresetFromCourseType,
   isMultiSlotRubric,
   matchCsvRecordToRubricComponents,
@@ -42,6 +49,7 @@ import {
   summarizeRubricMarks,
   type BosRubricRow,
   type CieEntryMode,
+  type CieStageFocus,
   type EvalMode,
   type StandardRubricPresetKey,
 } from './cieRubricHelpers'
@@ -54,7 +62,6 @@ interface MarkDraft {
   practical: string
   total: string
   is_absent: boolean
-  /** Keyed by `${rubric.id}` (or `${rubric.id}::1`, `::2`, `::3` for AVERAGE_BEST_2 / AVERAGE_ALL) */
   components: Record<string, string>
 }
 
@@ -67,6 +74,13 @@ interface Props {
   onBack: () => void
   initialAllocation?: FacultySectionAllocationItem | null
 }
+
+const STAGE_TABS: ReadonlyArray<{ id: CieStageFocus; label: string; short: string }> = [
+  { id: 'IA1', label: '1. IA-1 Alone', short: 'IA-1' },
+  { id: 'IA2', label: '2. IA-2 & Lift Δ', short: 'IA-2' },
+  { id: 'IA3', label: '3. IA-3 Makeup', short: 'IA-3' },
+  { id: 'FINAL', label: '4. CCA & Final CIE', short: 'Final CIE' },
+]
 
 export function FacultyCieMarksPanel({
   institutionId,
@@ -81,10 +95,13 @@ export function FacultyCieMarksPanel({
   const [selectedClass, setSelectedClass] = useState<FacultySectionAllocationItem | null>(null)
   const [loadingRoster, setLoadingRoster] = useState(false)
   const [entryMode, setEntryMode] = useState<CieEntryMode>('RUBRIC')
+  const [stageFocus, setStageFocus] = useState<CieStageFocus>('IA1')
+  const [showOnlyAtRiskFilter, setShowOnlyAtRiskFilter] = useState(false)
   const [evalType, setEvalType] = useState<EvalMode>('THEORY')
   const [presetKey, setPresetKey] = useState<StandardRubricPresetKey>('THEORY_25_25')
   const [bosRubrics, setBosRubrics] = useState<BosRubricRow[]>([])
   const [bosRubricSourceLabel, setBosRubricSourceLabel] = useState<string | null>(null)
+  const [publishedCheckpoints, setPublishedCheckpoints] = useState<string[]>([])
   const [submissionStatus, setSubmissionStatus] = useState<'DRAFT' | 'SUBMITTED' | 'APPROVED'>('DRAFT')
   const [rows, setRows] = useState<MarkDraft[]>([])
   const [notice, setNotice] = useState<string | null>(null)
@@ -102,8 +119,10 @@ export function FacultyCieMarksPanel({
     () => (hasBosRubrics ? bosRubrics : STANDARD_RUBRIC_PRESETS[presetKey].rubrics),
     [hasBosRubrics, bosRubrics, presetKey]
   )
+  const primaryIaRubric = useMemo(() => getPrimaryIaRubric(activeRubrics), [activeRubrics])
 
   const isRubricMode = entryMode === 'RUBRIC'
+  const effectiveStage: CieStageFocus = isRubricMode && primaryIaRubric ? stageFocus : 'FINAL'
   const activeTotalMax = isRubricMode
     ? activeRubrics.reduce((s, r) => s + Number(r.scaled_to || 0), 0) || 50
     : evalType === 'NON_CREDIT'
@@ -113,11 +132,17 @@ export function FacultyCieMarksPanel({
   const isLocked = submissionStatus !== 'DRAFT'
   const isIntegratedManual = !isRubricMode && evalType === 'INTEGRATED'
 
+  const classAnalytics = useMemo(
+    () => computeClassIaAnalytics(primaryIaRubric, rows),
+    [primaryIaRubric, rows]
+  )
+
   const handleSelectClass = async (cls: FacultySectionAllocationItem) => {
     setSelectedClass(cls)
     setLoadingRoster(true)
     setNotice(null)
     setErrorMsg(null)
+    setShowOnlyAtRiskFilter(false)
     try {
       const [rosterRes, exactRubricRes] = await Promise.all([
         supabase.rpc('get_faculty_section_roster', {
@@ -178,13 +203,22 @@ export function FacultyCieMarksPanel({
       const savedCompMap = new Map<string, Record<string, string>>()
       let detectedMode: CieEntryMode | null = null
       let detectedPreset: StandardRubricPresetKey | null = null
+      let loadedCheckpoints: string[] = []
 
       if (res.submission?.id) {
-        const { data: cmRows } = await supabase
-          .from('cie_marks')
-          .select('student_id, component_marks_json')
-          .eq('submission_id', res.submission.id)
-        for (const cm of cmRows ?? []) {
+        const [cmRes, subMetaRes] = await Promise.all([
+          supabase
+            .from('cie_marks')
+            .select('student_id, component_marks_json')
+            .eq('submission_id', res.submission.id),
+          supabase
+            .from('cie_submissions')
+            .select('published_checkpoints')
+            .eq('id', res.submission.id)
+            .maybeSingle(),
+        ])
+        loadedCheckpoints = (subMetaRes.data?.published_checkpoints as string[] | null) ?? []
+        for (const cm of cmRes.data ?? []) {
           const obj = cm.component_marks_json as Record<string, unknown> | null
           if (obj && typeof obj === 'object') {
             if (!detectedMode && (obj.__entry_mode === 'MANUAL' || obj.__entry_mode === 'RUBRIC')) {
@@ -207,11 +241,19 @@ export function FacultyCieMarksPanel({
         }
       }
 
+      setPublishedCheckpoints(loadedCheckpoints)
       if (detectedPreset && loadedRubrics.length === 0) {
         setPresetKey(detectedPreset)
       }
-      const hasAnySavedComp = Array.from(savedCompMap.values()).some((m) => Object.keys(m).length > 0)
-      setEntryMode(detectedMode ?? (loadedRubrics.length > 0 || hasAnySavedComp ? 'RUBRIC' : 'MANUAL'))
+      setEntryMode(detectedMode ?? 'RUBRIC')
+
+      if ((res.submission?.status ?? 'DRAFT') !== 'DRAFT' || loadedCheckpoints.includes('IA2')) {
+        setStageFocus('FINAL')
+      } else if (loadedCheckpoints.includes('IA1')) {
+        setStageFocus('IA2')
+      } else {
+        setStageFocus('IA1')
+      }
 
       setRows(
         (res.students ?? []).map((s) => ({
@@ -230,6 +272,7 @@ export function FacultyCieMarksPanel({
       setRows([])
       setBosRubrics([])
       setBosRubricSourceLabel(null)
+      setPublishedCheckpoints([])
     } finally {
       setLoadingRoster(false)
     }
@@ -347,8 +390,18 @@ export function FacultyCieMarksPanel({
     const esc = (s: string) => `"${String(s).replace(/"/g, '""')}"`
     let header = ''
     let bodyLines: string[] = []
+    let suffix = isRubricMode ? effectiveStage : 'Manual'
 
-    if (isRubricMode) {
+    if (isRubricMode && primaryIaRubric && (effectiveStage === 'IA1' || effectiveStage === 'IA2' || effectiveStage === 'IA3')) {
+      const slotNum = effectiveStage === 'IA1' ? 1 : effectiveStage === 'IA2' ? 2 : 3
+      const slotKey = `${primaryIaRubric.id}::${slotNum}`
+      header = ['USN', 'Student Name', `${effectiveStage} (${primaryIaRubric.max_marks})`, 'Status'].map(esc).join(',')
+      bodyLines = rows.map((r) =>
+        [r.usn, r.full_name, r.is_absent ? '' : r.components[slotKey] ?? '', r.is_absent ? 'ABSENT' : 'PRESENT']
+          .map(esc)
+          .join(',')
+      )
+    } else if (isRubricMode) {
       const cols = buildRubricCsvColumns(activeRubrics)
       header = ['USN', 'Student Name', ...cols.map((c) => c.header), `Total CIE (${activeTotalMax})`, 'Status']
         .map(esc)
@@ -360,6 +413,7 @@ export function FacultyCieMarksPanel({
           .join(',')
       })
     } else {
+      suffix = 'Manual'
       header = isIntegratedManual
         ? 'USN,Student Name,Theory Marks (25),Practical Marks (25),Total CIE Marks,Status'
         : `USN,Student Name,Total CIE Marks (${maxPerField}),Status`
@@ -375,7 +429,7 @@ export function FacultyCieMarksPanel({
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `IA_Marks_${selectedClass.course_code}_Sec${selectedClass.section_name}_${isRubricMode ? 'Rubric' : 'Manual'}.csv`
+    a.download = `IA_Marks_${selectedClass.course_code}_Sec${selectedClass.section_name}_${suffix}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -424,7 +478,7 @@ export function FacultyCieMarksPanel({
             }
 
             if (isRubricMode) {
-              const { components, matchedAnyComponent } = matchCsvRecordToRubricComponents(rec, activeRubrics)
+              const { components, matchedAnyComponent } = matchCsvRecordToRubricComponents(rec, activeRubrics, effectiveStage)
               if (matchedAnyComponent) {
                 componentMatches += 1
                 const mergedComp = { ...r.components, ...components }
@@ -457,7 +511,7 @@ export function FacultyCieMarksPanel({
         setErrorMsg(null)
         setNotice(
           isRubricMode && componentMatches > 0
-            ? `Auto-calculated rubric marks for ${componentMatches} of ${matched} student(s). Review and click Save Draft or Submit to HOD.`
+            ? `Mapped ${effectiveStage} marks for ${componentMatches} of ${matched} student(s). Review and Save Draft or Publish Checkpoint.`
             : `Mapped CSV marks onto ${matched} student(s). Review and click Save Draft or Submit to HOD.`
         )
       },
@@ -465,11 +519,19 @@ export function FacultyCieMarksPanel({
   }
 
   const saveMutation = useMutation({
-    mutationFn: async (submitToHod: boolean) => {
+    mutationFn: async (opts: { submitToHod: boolean; publishCheckpoint?: 'IA1' | 'IA2' | 'IA3' | null }) => {
       if (!selectedClass) throw new Error('No class selected.')
       if (rows.length === 0) throw new Error('No students found in this section.')
-      const targetStatus: 'DRAFT' | 'SUBMITTED' = submitToHod ? 'SUBMITTED' : 'DRAFT'
+      const targetStatus: 'DRAFT' | 'SUBMITTED' = opts.submitToHod ? 'SUBMITTED' : 'DRAFT'
       const maxTotal = activeTotalMax || 50
+
+      const nextCheckpoints = Array.from(
+        new Set([
+          ...publishedCheckpoints,
+          ...(opts.publishCheckpoint ? [opts.publishCheckpoint] : []),
+          ...(opts.submitToHod ? ['FINAL'] : []),
+        ])
+      )
 
       const { data: subRow, error: subErr } = await supabase
         .from('cie_submissions')
@@ -490,7 +552,10 @@ export function FacultyCieMarksPanel({
             faculty_code: faculty.employee_code,
             max_cie_marks: maxTotal,
             status: targetStatus,
-            submitted_at: submitToHod ? new Date().toISOString() : null,
+            published_checkpoints: nextCheckpoints,
+            last_checkpoint_published_at:
+              opts.publishCheckpoint || opts.submitToHod ? new Date().toISOString() : undefined,
+            submitted_at: opts.submitToHod ? new Date().toISOString() : null,
             created_by: session?.user.id ?? null,
             updated_by: session?.user.id ?? null,
           },
@@ -522,7 +587,8 @@ export function FacultyCieMarksPanel({
         }
         if (isRubricMode) {
           const sum = summarizeRubricMarks(activeRubrics, r.components)
-          const namedSummary: Record<string, string | number> = { ...r.components, ...meta }
+          const iaMeta = buildCanonicalIaMeta(primaryIaRubric, r.components)
+          const namedSummary: Record<string, string | number> = { ...r.components, ...meta, ...iaMeta }
           for (const rub of activeRubrics) {
             namedSummary[`__scaled::${rub.component_name}`] = computeRubricScore(rub, r.components)
           }
@@ -560,16 +626,21 @@ export function FacultyCieMarksPanel({
         .upsert(payloads, { onConflict: 'submission_id,student_id' })
       if (marksErr) throw marksErr
 
-      return targetStatus
+      return { status: targetStatus, checkpoints: nextCheckpoints, publishedStage: opts.publishCheckpoint ?? null }
     },
-    onSuccess: (status) => {
+    onSuccess: (res) => {
       setErrorMsg(null)
-      setSubmissionStatus(status)
-      setNotice(
-        status === 'SUBMITTED'
-          ? 'Marks locked and submitted to HOD / Dean for verification.'
-          : 'Draft marks saved securely.'
-      )
+      setSubmissionStatus(res.status)
+      setPublishedCheckpoints(res.checkpoints)
+      if (res.status === 'SUBMITTED') {
+        setNotice('Final CIE marks locked and submitted to HOD / Dean for verification.')
+      } else if (res.publishedStage) {
+        setNotice(
+          `${res.publishedStage} Checkpoint published to Student Portal & Early Risk Uplift Desk! Sheet remains UNLOCKED for future IA / CCA entry.`
+        )
+      } else {
+        setNotice('Draft marks saved securely.')
+      }
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Save failed'),
   })
@@ -580,8 +651,48 @@ export function FacultyCieMarksPanel({
 
     let tableHead = ''
     let tableBody = ''
+    let docTitle = 'OFFICIAL INTERNAL ASSESSMENT (CIE) MARKS'
 
-    if (isRubricMode) {
+    if (isRubricMode && primaryIaRubric && (effectiveStage === 'IA1' || effectiveStage === 'IA2' || effectiveStage === 'IA3')) {
+      docTitle = `${effectiveStage} CHECKPOINT MARKS & PROGRESS SHEET`
+      tableHead = `<tr><th style="width:36px;text-align:center">Sl.</th><th style="width:110px">USN</th><th>Student Name</th><th style="width:85px;text-align:center">IA-1 (${primaryIaRubric.max_marks})</th>${
+        effectiveStage !== 'IA1' ? `<th style="width:85px;text-align:center">IA-2 (${primaryIaRubric.max_marks})</th><th style="width:72px;text-align:center">Lift Δ</th>` : ''
+      }${effectiveStage === 'IA3' ? `<th style="width:85px;text-align:center">IA-3 (${primaryIaRubric.max_marks})</th>` : ''}<th style="width:95px;text-align:center">Status</th></tr>`
+
+      tableBody = rows
+        .map((r, i) => {
+          const p = extractStudentIaProgression(primaryIaRubric, r.components)
+          const badge = r.is_absent
+            ? 'ABSENT'
+            : p.isRescued
+              ? 'RESCUED'
+              : effectiveStage === 'IA1'
+                ? p.isIa1AtRisk
+                  ? 'AT-RISK (<40%)'
+                  : p.isIa1Top
+                    ? 'TOP PERFORMER'
+                    : 'ON TRACK'
+                : p.isIa2AtRisk
+                  ? 'AT-RISK (<40%)'
+                  : p.isIa2Top
+                    ? 'TOP PERFORMER'
+                    : 'ON TRACK'
+          return `<tr>
+            <td style="text-align:center">${i + 1}</td>
+            <td style="font-family:monospace;font-weight:700">${escapeHtml(r.usn)}</td>
+            <td>${escapeHtml(r.full_name)}</td>
+            <td style="text-align:center;font-weight:700">${r.is_absent ? 'AB' : p.ia1 ?? '—'}</td>
+            ${
+              effectiveStage !== 'IA1'
+                ? `<td style="text-align:center;font-weight:700">${r.is_absent ? 'AB' : p.ia2 ?? '—'}</td><td style="text-align:center">${p.liftDelta !== null ? (p.liftDelta >= 0 ? `+${p.liftDelta}` : p.liftDelta) : '—'}</td>`
+                : ''
+            }
+            ${effectiveStage === 'IA3' ? `<td style="text-align:center;font-weight:700">${r.is_absent ? 'AB' : p.ia3 ?? '—'}</td>` : ''}
+            <td style="text-align:center;font-size:10px;font-weight:700">${badge}</td>
+          </tr>`
+        })
+        .join('')
+    } else if (isRubricMode) {
       tableHead = `<tr><th style="width:34px;text-align:center">Sl.</th><th style="width:104px">USN</th><th>Student Name</th>${activeRubrics
         .map((r) => `<th style="text-align:center">${escapeHtml(r.component_name)}<br/>(${r.scaled_to})</th>`)
         .join('')}<th style="width:62px;text-align:center">Total<br/>(${activeTotalMax})</th></tr>`
@@ -613,15 +724,15 @@ export function FacultyCieMarksPanel({
     }
 
     openBrandedPrintWindow({
-      title: `IA_Marks_${selectedClass.course_code}_Sec${selectedClass.section_name}`,
-      landscape: isRubricMode && activeRubrics.length >= 4,
+      title: `IA_Marks_${selectedClass.course_code}_Sec${selectedClass.section_name}_${effectiveStage}`,
+      landscape: isRubricMode && effectiveStage === 'FINAL' && activeRubrics.length >= 4,
       branding,
       watermarkMode: 'fixed',
       bodyHtml: `
         ${renderWatermarkHtml(branding, 'per-page')}
         ${renderBrandedHeaderHtml(
           branding,
-          'OFFICIAL INTERNAL ASSESSMENT (CIE) MARKS',
+          docTitle,
           `Department: ${selectedClass.department_name || selectedClass.program_code} | ${selectedClass.program_code} · Sem ${selectedClass.semester_number} · Sec ${selectedClass.section_name}`
         )}
         <div class="meta">
@@ -639,6 +750,20 @@ export function FacultyCieMarksPanel({
     })
   }
 
+  const displayedRows = useMemo(() => {
+    const indexed = rows.map((row, idx) => ({ row, idx }))
+    if (!showOnlyAtRiskFilter || !isRubricMode || !primaryIaRubric) return indexed
+    return indexed.filter(({ row }) => {
+      if (row.is_absent) return true
+      const p = extractStudentIaProgression(primaryIaRubric, row.components)
+      if (effectiveStage === 'IA1') return p.isIa1AtRisk || p.ia1 === null
+      if (effectiveStage === 'IA2') return p.isIa1AtRisk || p.isIa2AtRisk
+      if (effectiveStage === 'IA3') return p.isIa1AtRisk || p.isIa2AtRisk || p.ia1 === null || p.ia2 === null
+      const totNum = parseFloat(row.total)
+      return !Number.isNaN(totNum) && activeTotalMax === 50 && totNum < 20
+    })
+  }, [rows, showOnlyAtRiskFilter, isRubricMode, primaryIaRubric, effectiveStage, activeTotalMax])
+
   if (!selectedClass) {
     return (
       <div className="space-y-4">
@@ -646,7 +771,7 @@ export function FacultyCieMarksPanel({
           <div>
             <h2 className="text-lg font-bold text-slate-900">CIE / IA Marks Entry</h2>
             <p className="text-xs text-slate-500">
-              Select an assigned section to enter component-wise CIE marks (Auto from Rubrics) or direct final CIE marks.
+              Select an assigned section to enter progressive IA-1 / IA-2 / IA-3 checkpoints or direct final CIE marks.
             </p>
           </div>
           <button
@@ -794,7 +919,7 @@ export function FacultyCieMarksPanel({
               onClick={exportCsv}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              <Download className="h-3.5 w-3.5" /> Export CSV
+              <Download className="h-3.5 w-3.5" /> Export {isRubricMode ? effectiveStage : ''} CSV
             </button>
             <span className="font-mono text-xs font-bold text-slate-900">
               {selectedClass.course_code} · Sec {selectedClass.section_name}
@@ -821,19 +946,104 @@ export function FacultyCieMarksPanel({
           </div>
         </div>
 
-        {isRubricMode && (
-          <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 px-3.5 py-2 text-xs text-indigo-950 flex flex-wrap items-center gap-2">
-            <strong>{hasBosRubrics ? 'BOS CIE Breakup:' : 'Active Rubric Preset:'}</strong>
-            {activeRubrics.map((r) => (
-              <span key={r.id} className="rounded bg-white border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold">
-                {r.component_name}: Max {r.max_marks} → <strong>{r.scaled_to}</strong> ({r.calculation_logic.replace(/_/g, ' ')})
+        {isRubricMode && primaryIaRubric && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STAGE_TABS.map((t) => {
+                const isPublished = publishedCheckpoints.includes(t.id)
+                const active = effectiveStage === t.id
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setStageFocus(t.id)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold border transition',
+                      active
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    )}
+                  >
+                    <span>{t.label}</span>
+                    {isPublished && (
+                      <span
+                        className={cn(
+                          'rounded-full px-1.5 py-0.2 text-[9px] font-extrabold',
+                          active ? 'bg-white text-indigo-700' : 'bg-emerald-100 text-emerald-800'
+                        )}
+                      >
+                        LIVE
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowOnlyAtRiskFilter((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold border transition',
+                showOnlyAtRiskFilter
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+              )}
+            >
+              <Filter className="h-3 w-3" />
+              {showOnlyAtRiskFilter ? 'Showing Priority / Missing Only' : 'Filter At-Risk / Absentees'}
+            </button>
+          </div>
+        )}
+
+        {isRubricMode && primaryIaRubric && (
+          <div className="rounded-lg border border-indigo-200 bg-gradient-to-r from-indigo-50/70 via-white to-emerald-50/40 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-bold text-indigo-950 flex items-center gap-1">
+                <TrendingUp className="h-4 w-4 text-indigo-600" />
+                Live {effectiveStage === 'FINAL' ? 'CIE' : effectiveStage} Progress:
               </span>
-            ))}
-            {!hasBosRubrics && (
-              <span className="text-[11px] text-indigo-700">
-                (No BOS rubric saved for this course yet — using selected preset; BOS can customize in Governance → Curriculum)
+              <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+                IA-1 Avg:{' '}
+                <strong>
+                  {classAnalytics.ia1Avg !== null ? `${classAnalytics.ia1Avg}/${primaryIaRubric.max_marks}` : '—'}
+                </strong>{' '}
+                <span className="text-slate-400">({classAnalytics.ia1Entered}/{rows.length})</span>
               </span>
-            )}
+              <span className="rounded bg-rose-50 border border-rose-200 px-2 py-0.5 text-rose-900">
+                IA-1 At-Risk (&lt;40%): <strong>{classAnalytics.ia1AtRisk}</strong>
+              </span>
+              <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-emerald-900">
+                Top Performers (≥84%): <strong>{effectiveStage === 'IA2' ? classAnalytics.ia2Top : classAnalytics.ia1Top}</strong>
+              </span>
+              {classAnalytics.ia2Entered > 0 && (
+                <>
+                  <span className="rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-indigo-950">
+                    IA-2 Avg:{' '}
+                    <strong>
+                      {classAnalytics.ia2Avg}/{primaryIaRubric.max_marks}
+                    </strong>
+                  </span>
+                  {classAnalytics.meanLiftDelta !== null && (
+                    <span
+                      className={cn(
+                        'rounded px-2 py-0.5 font-bold',
+                        classAnalytics.meanLiftDelta >= 0
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-900'
+                      )}
+                    >
+                      Mean Lift Δ: {classAnalytics.meanLiftDelta >= 0 ? `+${classAnalytics.meanLiftDelta}` : classAnalytics.meanLiftDelta}
+                    </span>
+                  )}
+                  {classAnalytics.rescueRatePct !== null && (
+                    <span className="rounded bg-emerald-600 text-white px-2 py-0.5 font-bold">
+                      Rescue Rate: {classAnalytics.rescuedCount}/{classAnalytics.rescuedCount + classAnalytics.persistentRiskCount} ({classAnalytics.rescueRatePct}%)
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -859,31 +1069,78 @@ export function FacultyCieMarksPanel({
 
       {loadingRoster ? (
         <div className="py-10 text-center text-xs text-slate-500">Loading section student roster...</div>
-      ) : rows.length === 0 ? (
+      ) : displayedRows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
-          No enrolled students found for {selectedClass.program_code} Sem {selectedClass.semester_number} Sec{' '}
-          {selectedClass.section_name}.
+          {rows.length === 0
+            ? `No enrolled students found for ${selectedClass.program_code} Sem ${selectedClass.semester_number} Sec ${selectedClass.section_name}.`
+            : 'No students match the active At-Risk / Missing filter.'}
         </div>
       ) : (
-        <div className={cn('grid gap-3', isRubricMode ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3')}>
-          {rows.map((r, idx) => {
+        <div
+          className={cn(
+            'grid gap-3',
+            isRubricMode && effectiveStage === 'FINAL'
+              ? 'grid-cols-1 lg:grid-cols-2'
+              : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+          )}
+        >
+          {displayedRows.map(({ row: r, idx }) => {
+            const p = extractStudentIaProgression(primaryIaRubric, r.components)
             const totNum = parseFloat(r.total)
-            const isCieFail = !r.is_absent && r.total !== '' && !Number.isNaN(totNum) && activeTotalMax === 50 && totNum < 20
+            const showFinalLowCie =
+              effectiveStage === 'FINAL' &&
+              !r.is_absent &&
+              r.total !== '' &&
+              !Number.isNaN(totNum) &&
+              activeTotalMax === 50 &&
+              totNum < 20
+
+            const showIa1AtRisk = isRubricMode && effectiveStage === 'IA1' && !r.is_absent && p.isIa1AtRisk
+            const showIa1Top = isRubricMode && effectiveStage === 'IA1' && !r.is_absent && p.isIa1Top
+            const showRescued = isRubricMode && (effectiveStage === 'IA2' || effectiveStage === 'IA3') && !r.is_absent && p.isRescued
+            const showPersistentRisk =
+              isRubricMode && (effectiveStage === 'IA2' || effectiveStage === 'IA3') && !r.is_absent && p.isIa2AtRisk
+
+            const cardBorderCls = r.is_absent
+              ? 'border-l-red-500 opacity-75'
+              : showRescued || showIa1Top
+                ? 'border-l-emerald-500'
+                : showFinalLowCie || showIa1AtRisk || showPersistentRisk
+                  ? 'border-l-amber-500'
+                  : 'border-l-indigo-600'
+
             return (
               <div
                 key={r.student_id}
-                className={cn(
-                  'rounded-xl border border-slate-200 bg-white p-3.5 space-y-3 border-l-4',
-                  r.is_absent ? 'border-l-red-500 opacity-75' : isCieFail ? 'border-l-amber-500' : 'border-l-indigo-600'
-                )}
+                className={cn('rounded-xl border border-slate-200 bg-white p-3.5 space-y-3 border-l-4', cardBorderCls)}
               >
                 <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-mono font-bold text-slate-900 flex items-center gap-1">
+                    <p className="text-xs font-mono font-bold text-slate-900 flex flex-wrap items-center gap-1">
                       <Hash className="h-3.5 w-3.5 text-slate-400" /> {r.usn}
-                      {isCieFail && (
+                      {showFinalLowCie && (
                         <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-900">
                           LOW CIE (&lt;20)
+                        </span>
+                      )}
+                      {showIa1AtRisk && (
+                        <span className="rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-bold text-rose-800">
+                          IA-1 AT-RISK (&lt;40%)
+                        </span>
+                      )}
+                      {showIa1Top && (
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.2 text-[9px] font-bold text-emerald-900">
+                          TOP PERFORMER
+                        </span>
+                      )}
+                      {showRescued && (
+                        <span className="rounded bg-emerald-600 px-1.5 py-0.2 text-[9px] font-bold text-white">
+                          RESCUED (+{p.liftDelta})
+                        </span>
+                      )}
+                      {showPersistentRisk && !showRescued && (
+                        <span className="rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-bold text-rose-800">
+                          {p.isIa1AtRisk ? 'PERSISTENT RISK' : 'IA-2 AT-RISK (<40%)'}
                         </span>
                       )}
                     </p>
@@ -903,7 +1160,116 @@ export function FacultyCieMarksPanel({
                   </label>
                 </div>
 
-                {isRubricMode ? (
+                {isRubricMode && primaryIaRubric && effectiveStage === 'IA1' ? (
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <label className="block text-[10px] font-bold uppercase text-indigo-800 mb-1">
+                        IA-1 Marks (Max {primaryIaRubric.max_marks})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        disabled={isLocked || r.is_absent}
+                        value={r.components[`${primaryIaRubric.id}::1`] ?? ''}
+                        placeholder={`0–${primaryIaRubric.max_marks}`}
+                        onChange={(e) =>
+                          handleComponentChange(idx, `${primaryIaRubric.id}::1`, primaryIaRubric.max_marks, e.target.value)
+                        }
+                        className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-center text-sm font-bold disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div className="w-24 text-center">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">IA-1 %</label>
+                      <div
+                        className={cn(
+                          'rounded-md border py-1.5 text-xs font-extrabold font-mono',
+                          p.isIa1AtRisk
+                            ? 'bg-rose-50 border-rose-200 text-rose-800'
+                            : p.isIa1Top
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-slate-50 border-slate-200 text-slate-800'
+                        )}
+                      >
+                        {r.is_absent ? 'AB' : p.ia1Pct !== null ? `${p.ia1Pct}%` : '—'}
+                      </div>
+                    </div>
+                  </div>
+                ) : isRubricMode && primaryIaRubric && effectiveStage === 'IA2' ? (
+                  <div className="flex items-end gap-2">
+                    <div className="w-16 text-center">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">IA-1</label>
+                      <div className="rounded-md border border-slate-200 bg-slate-50 py-1.5 text-xs font-mono font-bold text-slate-700">
+                        {p.ia1 ?? '—'}
+                      </div>
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-[10px] font-bold uppercase text-indigo-800 mb-1">
+                        IA-2 Marks (Max {primaryIaRubric.max_marks})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        disabled={isLocked || r.is_absent}
+                        value={r.components[`${primaryIaRubric.id}::2`] ?? ''}
+                        placeholder={`0–${primaryIaRubric.max_marks}`}
+                        onChange={(e) =>
+                          handleComponentChange(idx, `${primaryIaRubric.id}::2`, primaryIaRubric.max_marks, e.target.value)
+                        }
+                        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-center text-sm font-bold disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div className="w-20 text-center">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Lift Δ</label>
+                      <div
+                        className={cn(
+                          'rounded-md border py-1.5 text-xs font-mono font-extrabold',
+                          p.liftDelta === null
+                            ? 'bg-slate-50 border-slate-200 text-slate-400'
+                            : p.liftDelta > 0
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : p.liftDelta < 0
+                                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                : 'bg-slate-50 border-slate-200 text-slate-700'
+                        )}
+                      >
+                        {p.liftDelta === null ? '—' : p.liftDelta >= 0 ? `+${p.liftDelta}` : p.liftDelta}
+                      </div>
+                    </div>
+                  </div>
+                ) : isRubricMode && primaryIaRubric && effectiveStage === 'IA3' ? (
+                  <div className="flex items-end gap-2">
+                    <div className="w-20 text-center">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">IA1 / IA2</label>
+                      <div className="rounded-md border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-mono font-bold text-slate-700">
+                        {p.ia1 ?? '—'} / {p.ia2 ?? '—'}
+                      </div>
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-[10px] font-bold uppercase text-indigo-800 mb-1">
+                        IA-3 Makeup (Max {primaryIaRubric.max_marks})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        disabled={isLocked || r.is_absent}
+                        value={r.components[`${primaryIaRubric.id}::3`] ?? ''}
+                        placeholder={`0–${primaryIaRubric.max_marks}`}
+                        onChange={(e) =>
+                          handleComponentChange(idx, `${primaryIaRubric.id}::3`, primaryIaRubric.max_marks, e.target.value)
+                        }
+                        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-center text-sm font-bold disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div className="w-20 text-center">
+                      <label className="block text-[10px] font-bold uppercase text-indigo-800 mb-1">
+                        Scaled ({primaryIaRubric.scaled_to})
+                      </label>
+                      <div className="rounded-md border border-indigo-200 bg-indigo-50 py-1.5 text-xs font-mono font-extrabold text-indigo-900">
+                        {r.is_absent ? 'AB' : computeRubricScore(primaryIaRubric, r.components)}
+                      </div>
+                    </div>
+                  </div>
+                ) : isRubricMode ? (
                   <div className="space-y-2">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {activeRubrics.map((rub) => {
@@ -1023,27 +1389,46 @@ export function FacultyCieMarksPanel({
       )}
 
       {!isLocked && rows.length > 0 && (
-        <div className="sticky bottom-3 z-20 rounded-xl border border-slate-200 bg-white/95 backdrop-blur px-4 py-3 shadow-md flex justify-end gap-2">
-          <button
-            type="button"
-            disabled={saveMutation.isPending}
-            onClick={() => saveMutation.mutate(false)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200"
-          >
-            <Save className="h-4 w-4" /> {saveMutation.isPending ? 'Saving...' : 'Save Draft'}
-          </button>
-          <button
-            type="button"
-            disabled={saveMutation.isPending}
-            onClick={() => {
-              if (window.confirm('WARNING: Submitting to HOD will lock these CIE marks for verification. Proceed?')) {
-                saveMutation.mutate(true)
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-700"
-          >
-            <Send className="h-4 w-4" /> Submit to HOD
-          </button>
+        <div className="sticky bottom-3 z-20 rounded-xl border border-slate-200 bg-white/95 backdrop-blur px-4 py-3 shadow-md flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-500">
+            {isRubricMode && effectiveStage !== 'FINAL'
+              ? `Publishing ${effectiveStage} shares live scores with Students & Mentors while keeping the sheet UNLOCKED for later stages.`
+              : 'Save Draft anytime, or Submit Final CIE to HOD to lock for SEE eligibility.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={saveMutation.isPending}
+              onClick={() => saveMutation.mutate({ submitToHod: false })}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200"
+            >
+              <Save className="h-4 w-4" /> {saveMutation.isPending ? 'Saving...' : 'Save Draft'}
+            </button>
+
+            {isRubricMode && (effectiveStage === 'IA1' || effectiveStage === 'IA2' || effectiveStage === 'IA3') ? (
+              <button
+                type="button"
+                disabled={saveMutation.isPending}
+                onClick={() => saveMutation.mutate({ submitToHod: false, publishCheckpoint: effectiveStage })}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <Share2 className="h-4 w-4" /> Publish {effectiveStage} Checkpoint (Keep Unlocked)
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={saveMutation.isPending}
+                onClick={() => {
+                  if (window.confirm('WARNING: Submitting Final CIE to HOD will lock these marks for verification. Proceed?')) {
+                    saveMutation.mutate({ submitToHod: true })
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+              >
+                <Send className="h-4 w-4" /> Submit Final CIE to HOD
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

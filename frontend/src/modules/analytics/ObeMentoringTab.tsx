@@ -58,6 +58,10 @@ interface StratifiedStudentRow {
   program_code: string
   enrollment_status: string
   avg_cie_pct: number | null
+  ia1_avg_pct?: number | null
+  ia2_avg_pct?: number | null
+  ia_lift_delta?: number | null
+  rescued_from_ia1?: boolean
   sgpa: number | null
   failed_courses: number
   open_backlogs: number
@@ -84,6 +88,10 @@ interface StratificationPayload {
     outstanding: number
     active_plans: number
     improved_count: number
+    ia1_at_risk_count?: number
+    ia2_rescued_count?: number
+    rescue_rate_pct?: number | null
+    mean_class_lift?: number | null
   }
 }
 
@@ -628,7 +636,7 @@ export function ObeMentoringTab({ institutionId, institutionName, cycle, canMana
               </p>
             </div>
             <span className="rounded-full bg-white border border-orange-200 px-3 py-1 font-bold text-orange-900">
-              Active Plans: {stratData?.summary.active_plans ?? 0} · Improved: {stratData?.summary.improved_count ?? 0}
+              Active Plans: {stratData?.summary.active_plans ?? 0} · Improved: {stratData?.summary.improved_count ?? 0}{stratData?.summary.rescue_rate_pct != null ? ` · IA1→IA2 Rescue: ${stratData.summary.rescue_rate_pct}%` : ''}{stratData?.summary.mean_class_lift != null ? ` (Lift Δ ${stratData.summary.mean_class_lift >= 0 ? '+' : ''}${stratData.summary.mean_class_lift})` : ''}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -684,7 +692,13 @@ export function ObeMentoringTab({ institutionId, institutionName, cycle, canMana
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-center font-mono text-[11px]">
-                        CIE: {s.avg_cie_pct !== null ? `${s.avg_cie_pct}%` : '—'}
+                        {s.ia1_avg_pct != null ? (
+                          <>
+                            IA1: {s.ia1_avg_pct}%{s.ia2_avg_pct != null ? ` → IA2: ${s.ia2_avg_pct}%` : ''}
+                          </>
+                        ) : (
+                          <>CIE: {s.avg_cie_pct !== null ? `${s.avg_cie_pct}%` : '—'}</>
+                        )}
                         <br />
                         Att: {s.attendance_pct !== null ? `${s.attendance_pct}%` : '—'} · SGPA:{' '}
                         {s.sgpa !== null ? s.sgpa.toFixed(2) : '—'}
