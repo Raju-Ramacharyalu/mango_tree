@@ -24,6 +24,8 @@ import { signStudentPhotosWithFallback } from '@/modules/exams/printBranding'
 import { StudentLiveAttendancePanel, type StudentLiveAttendanceResponse } from './StudentLiveAttendancePanel'
 import { StudentChallansPanel, type StudentChallansResponse } from './StudentChallansPanel'
 import { cn } from '@/utils/cn'
+import { AcademicCalendarBanner, type CalendarBannerAction } from '@/modules/academics/AcademicCalendarBanner'
+import { resolveCohortScope } from '@/modules/academics/calendarHelpers'
 import {
   groupConsolidatedResultsBySemester,
   type PortalSection,
@@ -218,6 +220,22 @@ export function StudentPortalPage() {
   const consolidatedResults = snapshot?.consolidated_results ?? []
   const consolidatedSummary = snapshot?.consolidated_summary
   const useMobileLayout = !isDesktopViewport || viewMode === 'MOBILE'
+  const studentCohortScopes = stu
+    ? [
+        resolveCohortScope({
+          programLevel: courseRegCtx?.student?.program_level ?? null,
+          programCode: stu.program_code,
+          semesterNumber: stu.current_sem,
+        }),
+      ]
+    : []
+  const handleStudentCalAction = (action: CalendarBannerAction) => {
+    if (action === 'GOALS_GROWTH') setSection('growth')
+    else if (action === 'ATTENDANCE') setSection('attendance')
+    else if (action === 'EXAMS') setSection('exams')
+    else if (action === 'HALL_TICKET') setSection('hall-ticket')
+  }
+
   const firstName = stu?.full_name?.trim().split(/\s+/)[0] || 'Student'
   const firstInitial = stu?.full_name?.trim().charAt(0).toUpperCase() || 'S'
   const minAttPct = Number(liveAttendance?.min_attendance_pct ?? 85)
@@ -459,6 +477,15 @@ export function StudentPortalPage() {
 
             {section === 'home' ? (
               <>
+                {activeInstitutionId && (
+                  <AcademicCalendarBanner
+                    institutionId={activeInstitutionId}
+                    variant="student"
+                    cohortScopes={studentCohortScopes}
+                    compact
+                    onNavigateAction={handleStudentCalAction}
+                  />
+                )}
                 <div className="rounded-3xl bg-white p-4 shadow-sm border border-slate-100 space-y-4">
                   <div className="flex items-center gap-3.5">
                     <div className="h-14 w-14 rounded-full bg-amber-200 overflow-hidden flex items-center justify-center font-extrabold text-xl text-amber-800 shrink-0">
@@ -733,6 +760,15 @@ export function StudentPortalPage() {
                 Complete Now →
               </span>
             </button>
+          )}
+
+          {activeInstitutionId && (
+            <AcademicCalendarBanner
+              institutionId={activeInstitutionId}
+              variant="student"
+              cohortScopes={studentCohortScopes}
+              onNavigateAction={handleStudentCalAction}
+            />
           )}
 
           <div className="grid grid-cols-3 md:grid-cols-9 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">

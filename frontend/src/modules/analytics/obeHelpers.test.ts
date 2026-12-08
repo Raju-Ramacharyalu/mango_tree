@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { computeInstructionalCalendarMetrics, type AcademicCalendarEventRow } from '../academics/calendarHelpers'
+import {
+  computeInstructionalCalendarMetrics,
+  filterEventsForCohort,
+  resolveCohortScope,
+  summarizeStaggeredTracks,
+  type AcademicCalendarEventRow,
+} from '../academics/calendarHelpers'
 import {
   classifyCieSeeVariance,
   classifyStudentBand,
@@ -85,5 +91,30 @@ describe('academic calendar & OBE CO-PO attainment helpers', () => {
 
     const mid = classifyStudentBand({ avgCiePct: 68, sgpa: 7.4, failedCourses: 0, openBacklogs: 0, attendancePct: 82 })
     expect(mid.band).toBe('CORE_PROGRESSION')
+  })
+
+  it('resolves independent UG 1st/3rd/5th/7th and PG staggered cohorts while sharing ALL holidays', () => {
+    expect(resolveCohortScope({ programLevel: 'UG', programCode: 'EC', semesterNumber: 1 })).toBe('UG_FIRST_YEAR')
+    expect(resolveCohortScope({ programLevel: 'UG', programCode: 'EC', semesterNumber: 3 })).toBe('UG_SECOND_YEAR')
+    expect(resolveCohortScope({ programLevel: 'UG', programCode: 'CS', semesterNumber: 5 })).toBe('UG_THIRD_YEAR')
+    expect(resolveCohortScope({ programLevel: 'UG', programCode: 'CS', semesterNumber: 7 })).toBe('UG_FINAL_YEAR')
+    expect(resolveCohortScope({ programCode: 'SCS', semesterNumber: 1 })).toBe('PG_FIRST_YEAR')
+    expect(resolveCohortScope({ programCode: 'MBA', semesterNumber: 3 })).toBe('PG_SECOND_YEAR')
+
+    const allEvents: AcademicCalendarEventRow[] = [
+      makeCalEvent({ id: 'h1', cohort_scope: 'ALL', event_type: 'HOLIDAY', title: 'Rajyotsava', planned_start_date: '2026-11-01', planned_end_date: '2026-11-01' }),
+      makeCalEvent({ id: 'ug3', cohort_scope: 'UG_SECOND_YEAR', event_type: 'TERM_COMMENCEMENT', planned_start_date: '2026-09-01', planned_end_date: '2026-09-05' }),
+      makeCalEvent({ id: 'pg1', cohort_scope: 'PG_FIRST_YEAR', event_type: 'TERM_COMMENCEMENT', planned_start_date: '2026-10-15', planned_end_date: '2026-10-19' }),
+    ]
+    const ug3Events = filterEventsForCohort(allEvents, 'UG_SECOND_YEAR')
+    expect(ug3Events.map((e) => e.id)).toEqual(['ug3', 'h1'])
+
+    const tracks = summarizeStaggeredTracks(allEvents, '2026-09-10')
+    const ug3Track = tracks.find((t) => t.cohort === 'UG_SECOND_YEAR')
+    const pg1Track = tracks.find((t) => t.cohort === 'PG_FIRST_YEAR')
+    expect(ug3Track?.configured).toBe(true)
+    expect(ug3Track?.termStart).toBe('2026-09-01')
+    expect(pg1Track?.configured).toBe(true)
+    expect(pg1Track?.termStart).toBe('2026-10-15')
   })
 })

@@ -1,4 +1,14 @@
-export type CalendarCohortScope = 'ALL' | 'UG_FIRST_YEAR' | 'UG_HIGHER_SEM' | 'PG'
+export type CalendarCohortScope =
+  | 'ALL'
+  | 'UG_FIRST_YEAR'
+  | 'UG_SECOND_YEAR'
+  | 'UG_THIRD_YEAR'
+  | 'UG_FINAL_YEAR'
+  | 'PG_FIRST_YEAR'
+  | 'PG_SECOND_YEAR'
+  | 'UG_HIGHER_SEM'
+  | 'PG'
+
 export type CalendarEventType =
   | 'TERM_COMMENCEMENT'
   | 'HOLIDAY'
@@ -35,12 +45,27 @@ export interface AcademicCalendarEventRow {
   updated_at: string
 }
 
-export const COHORT_OPTIONS: ReadonlyArray<{ id: CalendarCohortScope; label: string }> = [
-  { id: 'ALL', label: 'All Cohorts (Institution-Wide)' },
-  { id: 'UG_FIRST_YEAR', label: 'UG 1st Year (Staggered KCET/COMEDK)' },
-  { id: 'UG_HIGHER_SEM', label: 'UG Higher Semesters (3rd / 5th / 7th)' },
-  { id: 'PG', label: 'PG Programs (M.Tech / MBA / MCA)' },
+export const COHORT_OPTIONS: ReadonlyArray<{ id: CalendarCohortScope; label: string; shortLabel: string }> = [
+  { id: 'UG_FIRST_YEAR', label: 'UG 1st / 2nd Sem (1st Year — KCET / COMEDK)', shortLabel: 'UG 1st/2nd Sem' },
+  { id: 'UG_SECOND_YEAR', label: 'UG 3rd / 4th Sem (2nd Year — Lateral / DCET)', shortLabel: 'UG 3rd/4th Sem' },
+  { id: 'UG_THIRD_YEAR', label: 'UG 5th / 6th Sem (3rd Year)', shortLabel: 'UG 5th/6th Sem' },
+  { id: 'UG_FINAL_YEAR', label: 'UG 7th / 8th Sem (Final Year / Internship)', shortLabel: 'UG 7th/8th Sem' },
+  { id: 'PG_FIRST_YEAR', label: 'PG 1st / 2nd Sem (PGCET — Staggered +1–2 Mo)', shortLabel: 'PG 1st/2nd Sem' },
+  { id: 'PG_SECOND_YEAR', label: 'PG 3rd / 4th Sem (M.Tech / MBA / MCA Senior)', shortLabel: 'PG 3rd/4th Sem' },
+  { id: 'ALL', label: 'All Cohorts (Common Holidays & Working Saturdays)', shortLabel: 'All Cohorts' },
 ]
+
+export const COHORT_SHORT_LABELS: Record<CalendarCohortScope, string> = {
+  ALL: 'All Cohorts',
+  UG_FIRST_YEAR: 'UG 1st/2nd Sem',
+  UG_SECOND_YEAR: 'UG 3rd/4th Sem',
+  UG_THIRD_YEAR: 'UG 5th/6th Sem',
+  UG_FINAL_YEAR: 'UG 7th/8th Sem',
+  PG_FIRST_YEAR: 'PG 1st/2nd Sem',
+  PG_SECOND_YEAR: 'PG 3rd/4th Sem',
+  UG_HIGHER_SEM: 'UG Higher Sem',
+  PG: 'PG All Sem',
+}
 
 export const EVENT_TYPE_META: Record<CalendarEventType, { label: string; cls: string }> = {
   TERM_COMMENCEMENT: { label: 'Term Start', cls: 'bg-indigo-100 text-indigo-900 border border-indigo-200' },
@@ -58,6 +83,60 @@ export const EVENT_TYPE_META: Record<CalendarEventType, { label: string; cls: st
   OTHER: { label: 'Academic Event', cls: 'bg-slate-100 text-slate-800 border border-slate-200' },
 }
 
+const PG_CODE_RE = /^(MBA|MCA|MTECH|M\.TECH|MSC|MCOM|MA|SCS|SDS|MP|MS)/i
+
+export function resolveCohortScope(params: {
+  programLevel?: string | null
+  programCode?: string | null
+  semesterNumber?: number | null
+}): CalendarCohortScope {
+  const sem = Math.max(1, Number(params.semesterNumber) || 1)
+  const lvl = String(params.programLevel ?? '').trim().toUpperCase()
+  const code = String(params.programCode ?? '').trim().toUpperCase()
+  const isPg = lvl === 'PG' || lvl === 'POSTGRADUATE' || PG_CODE_RE.test(code)
+
+  if (isPg) {
+    return sem <= 2 ? 'PG_FIRST_YEAR' : 'PG_SECOND_YEAR'
+  }
+  if (sem <= 2) return 'UG_FIRST_YEAR'
+  if (sem <= 4) return 'UG_SECOND_YEAR'
+  if (sem <= 6) return 'UG_THIRD_YEAR'
+  return 'UG_FINAL_YEAR'
+}
+
+export function filterEventsForCohort(
+  allEvents: AcademicCalendarEventRow[],
+  targetCohort: CalendarCohortScope
+): AcademicCalendarEventRow[] {
+  const active = allEvents.filter((e) => e.status !== 'CANCELLED')
+  if (targetCohort === 'ALL') {
+    return active.filter((e) => e.cohort_scope === 'ALL')
+  }
+
+  const common = active.filter((e) => e.cohort_scope === 'ALL')
+  const direct = active.filter((e) => e.cohort_scope === targetCohort)
+  if (direct.length > 0) {
+    return [...common, ...direct].sort((a, b) => a.planned_start_date.localeCompare(b.planned_start_date))
+  }
+
+  const fallbackScope: CalendarCohortScope | null =
+    targetCohort === 'UG_SECOND_YEAR' || targetCohort === 'UG_THIRD_YEAR' || targetCohort === 'UG_FINAL_YEAR'
+      ? 'UG_HIGHER_SEM'
+      : targetCohort === 'PG_FIRST_YEAR' || targetCohort === 'PG_SECOND_YEAR'
+        ? 'PG'
+        : null
+
+  const fallback = fallbackScope ? active.filter((e) => e.cohort_scope === fallbackScope) : []
+  return [...common, ...fallback].sort((a, b) => a.planned_start_date.localeCompare(b.planned_start_date))
+}
+
+export function diffDaysIso(fromIso: string, toIso: string): number {
+  const a = new Date(`${fromIso}T00:00:00Z`).getTime()
+  const b = new Date(`${toIso}T00:00:00Z`).getTime()
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0
+  return Math.round((b - a) / 86400000)
+}
+
 export function computeInstructionalCalendarMetrics(
   events: AcademicCalendarEventRow[],
   todayIso: string
@@ -72,7 +151,10 @@ export function computeInstructionalCalendarMetrics(
   milestonesCompleted: number
   milestonesOnTime: number
   adherencePct: number
+  activeMilestone: AcademicCalendarEventRow | null
+  overdueCount: number
   nextMilestone: AcademicCalendarEventRow | null
+  nextHolidayOrWorkingSat: AcademicCalendarEventRow | null
 } {
   const active = events.filter((e) => e.status !== 'CANCELLED')
   const startEv = active.find((e) => e.event_type === 'TERM_COMMENCEMENT') ?? null
@@ -134,9 +216,24 @@ export function computeInstructionalCalendarMetrics(
   const adherencePct =
     dueOrCompleted.length > 0 ? Math.round((onTime.length / dueOrCompleted.length) * 100) : 100
 
-  const upcoming = milestones
-    .filter((e) => e.status !== 'COMPLETED' && !e.actual_completed_date && e.planned_end_date >= todayIso)
+  const openMilestones = milestones
+    .filter((e) => e.status !== 'COMPLETED' && !e.actual_completed_date)
     .sort((a, b) => a.planned_start_date.localeCompare(b.planned_start_date))
+
+  const activeMilestone =
+    openMilestones.find((e) => e.planned_start_date <= todayIso && e.planned_end_date >= todayIso) ?? null
+
+  const overdueCount = openMilestones.filter((e) => e.planned_end_date < todayIso).length
+
+  const nextMilestone =
+    openMilestones.find((e) => e.planned_start_date > todayIso) ??
+    openMilestones.find((e) => e.planned_end_date >= todayIso) ??
+    null
+
+  const nextHolidayOrWorkingSat =
+    active
+      .filter((e) => (e.event_type === 'HOLIDAY' || e.event_type === 'WORKING_SATURDAY') && e.planned_end_date >= todayIso)
+      .sort((a, b) => a.planned_start_date.localeCompare(b.planned_start_date))[0] ?? null
 
   return {
     termStart: startEv?.planned_start_date ?? null,
@@ -149,6 +246,62 @@ export function computeInstructionalCalendarMetrics(
     milestonesCompleted: completed.length,
     milestonesOnTime: onTime.length,
     adherencePct,
-    nextMilestone: upcoming[0] ?? null,
+    activeMilestone,
+    overdueCount,
+    nextMilestone,
+    nextHolidayOrWorkingSat,
   }
+}
+
+export interface StaggeredTrackSummary {
+  cohort: CalendarCohortScope
+  shortLabel: string
+  configured: boolean
+  termStart: string | null
+  lastWorkingDay: string | null
+  plannedWorkingDays: number
+  elapsedWorkingDays: number
+  adherencePct: number
+  overdueCount: number
+  activeMilestone: AcademicCalendarEventRow | null
+  nextMilestone: AcademicCalendarEventRow | null
+}
+
+export const PRIMARY_STAGGERED_TRACKS: ReadonlyArray<CalendarCohortScope> = [
+  'UG_FIRST_YEAR',
+  'UG_SECOND_YEAR',
+  'UG_THIRD_YEAR',
+  'UG_FINAL_YEAR',
+  'PG_FIRST_YEAR',
+  'PG_SECOND_YEAR',
+]
+
+export function summarizeStaggeredTracks(
+  allEvents: AcademicCalendarEventRow[],
+  todayIso: string
+): StaggeredTrackSummary[] {
+  const active = allEvents.filter((e) => e.status !== 'CANCELLED')
+  const extraLegacy: CalendarCohortScope[] = []
+  if (active.some((e) => e.cohort_scope === 'UG_HIGHER_SEM')) extraLegacy.push('UG_HIGHER_SEM')
+  if (active.some((e) => e.cohort_scope === 'PG')) extraLegacy.push('PG')
+
+  const tracks: CalendarCohortScope[] = [...PRIMARY_STAGGERED_TRACKS, ...extraLegacy]
+  return tracks.map((cohort) => {
+    const direct = active.filter((e) => e.cohort_scope === cohort)
+    const merged = [...active.filter((e) => e.cohort_scope === 'ALL'), ...direct]
+    const m = computeInstructionalCalendarMetrics(merged, todayIso)
+    return {
+      cohort,
+      shortLabel: COHORT_SHORT_LABELS[cohort],
+      configured: direct.length > 0,
+      termStart: m.termStart,
+      lastWorkingDay: m.lastWorkingDay,
+      plannedWorkingDays: m.plannedInstructionalDays,
+      elapsedWorkingDays: m.elapsedInstructionalDays,
+      adherencePct: m.adherencePct,
+      overdueCount: m.overdueCount,
+      activeMilestone: m.activeMilestone,
+      nextMilestone: m.nextMilestone,
+    }
+  })
 }

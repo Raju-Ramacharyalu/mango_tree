@@ -23,6 +23,7 @@ import {
   type DashboardActionMetrics,
 } from './dashboardWidgets'
 import { RoleActionCenter } from './RoleActionCenter'
+import { AcademicCalendarBanner } from '@/modules/academics/AcademicCalendarBanner'
 
 interface InstitutionRow {
   id: string
@@ -519,6 +520,7 @@ export function DashboardPage() {
           )}
         </div>
       </div>
+      {activeInstitutionId && <AcademicCalendarBanner institutionId={activeInstitutionId} variant="dashboard" />}
 
       <RoleActionCenter items={actionItems} isLoading={loadingQueues} />
 

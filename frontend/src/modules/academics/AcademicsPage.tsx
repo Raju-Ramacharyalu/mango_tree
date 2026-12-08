@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -13,7 +14,15 @@ export function AcademicsPage() {
   const isPlatformAdmin = platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN')
 
   const [selectedPlatformInstId, setSelectedPlatformInstId] = useState('')
-  const [activeTab, setActiveTab] = useState<'UNITS_PROGRAMS' | 'PERIODS_BATCHES' | 'CATALOG_CURRICULA' | 'ACADEMIC_CALENDAR'>('UNITS_PROGRAMS')
+  const [searchParams] = useSearchParams()
+  const [activeTab, setActiveTab] = useState<'UNITS_PROGRAMS' | 'PERIODS_BATCHES' | 'CATALOG_CURRICULA' | 'ACADEMIC_CALENDAR'>(() =>
+    searchParams.get('tab') === 'ACADEMIC_CALENDAR' ? 'ACADEMIC_CALENDAR' : 'UNITS_PROGRAMS'
+  )
+  useEffect(() => {
+    if (searchParams.get('tab') === 'ACADEMIC_CALENDAR') {
+      setActiveTab('ACADEMIC_CALENDAR')
+    }
+  }, [searchParams])
 
   const { data: allInstitutions = [] } = useQuery({
     queryKey: ['institutions-min'],

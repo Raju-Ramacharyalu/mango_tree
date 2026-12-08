@@ -48,6 +48,8 @@ function FacultyPanelFallback() {
   )
 }
 import { cn } from '@/utils/cn'
+import { AcademicCalendarBanner, type CalendarBannerAction } from '@/modules/academics/AcademicCalendarBanner'
+import { resolveCohortScope } from '@/modules/academics/calendarHelpers'
 
 type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements'
 
@@ -259,6 +261,19 @@ export function FacultyPortalPage() {
       status: ev.status,
       onClick: () => setView('evaluation'),
     })
+  }
+
+  const facultyCohortScopes = Array.from(
+    new Set(
+      (snapshot?.allocations ?? []).map((a) =>
+        resolveCohortScope({ programCode: a.program_code, semesterNumber: a.semester_number })
+      )
+    )
+  )
+  const handleFacultyCalAction = (action: CalendarBannerAction) => {
+    if (action === 'CHARTER') setView('agreements')
+    else if (action === 'IA_MARKS') setView('ia_marks')
+    else if (action === 'COURSE_BOOK') setView('course_book')
   }
 
   const pendingIaCount = iaAllocations.filter((i) => i.status !== 'SUBMITTED').length
@@ -859,6 +874,14 @@ export function FacultyPortalPage() {
                 </div>
               )}
 
+              <AcademicCalendarBanner
+                institutionId={activeInstitutionId}
+                variant="faculty"
+                cohortScopes={facultyCohortScopes}
+                compact
+                onNavigateAction={handleFacultyCalAction}
+              />
+
               <div className="rounded-2xl bg-slate-200 p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <p className="text-sm font-extrabold text-slate-900">Actions Required</p>
@@ -926,6 +949,12 @@ export function FacultyPortalPage() {
       ) : (
         /* DESKTOP WORKSPACE VIEW (>= 768px) */
         <div className="space-y-5">
+          <AcademicCalendarBanner
+            institutionId={activeInstitutionId}
+            variant="faculty"
+            cohortScopes={facultyCohortScopes}
+            onNavigateAction={handleFacultyCalAction}
+          />
           {/* Top Greeting Banner */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
             <div className="flex items-center gap-3.5">
