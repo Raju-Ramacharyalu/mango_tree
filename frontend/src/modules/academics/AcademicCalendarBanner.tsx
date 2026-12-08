@@ -14,15 +14,18 @@ import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { cn } from '@/utils/cn'
 import {
-  COHORT_SHORT_LABELS,
+  buildTenantCohortTracks,
   computeInstructionalCalendarMetrics,
   diffDaysIso,
   EVENT_TYPE_META,
   filterEventsForCohort,
+  formatCohortLabel,
   summarizeStaggeredTracks,
   type AcademicCalendarEventRow,
   type CalendarCohortScope,
   type CalendarEventType,
+  type CalendarTermCode,
+  type TenantProgramMeta,
 } from './calendarHelpers'
 
 export type CalendarBannerAction =
@@ -38,6 +41,7 @@ interface Props {
   institutionId: string
   variant: 'dashboard' | 'faculty' | 'student'
   cohortScopes?: CalendarCohortScope[]
+  programCodes?: string[]
   compact?: boolean
   onNavigateAction?: (action: CalendarBannerAction) => void
 }
@@ -86,16 +90,39 @@ export function AcademicCalendarBanner({
   institutionId,
   variant,
   cohortScopes = [],
+  programCodes = [],
   compact = false,
   onNavigateAction,
 }: Props) {
   const { activeAcademicYear, activeTerm } = useAppStore()
   const ay = activeAcademicYear || '2026-27'
-  const term = activeTerm || 'ODD'
+  const preferredTerm = (activeTerm as CalendarTermCode) || 'ODD'
   const todayIso = new Date().toISOString().slice(0, 10)
 
-  const { data: allEvents = [], isLoading } = useQuery<AcademicCalendarEventRow[]>({
-    queryKey: ['academic_calendar_banner', institutionId, ay, term],
+  const { data: tenantPrograms = [] } = useQuery<TenantProgramMeta[]>({
+    queryKey: ['calendar_tenant_programs', institutionId],
+    enabled: Boolean(institutionId),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('programs')
+        .select('id, code, name, program_level, duration_years')
+        .eq('institution_id', institutionId)
+        .eq('is_active', true)
+        .is('deleted_at', null)
+      if (error) throw error
+      return (data ?? []).map((p) => ({
+        id: String(p.id),
+        code: String(p.code),
+        name: String(p.name),
+        program_level: String(p.program_level ?? 'UG'),
+        duration_years: Number(p.duration_years ?? 4),
+      }))
+    },
+  })
+
+  const { data: allAyEvents = [], isLoading } = useQuery<AcademicCalendarEventRow[]>({
+    queryKey: ['academic_calendar_banner', institutionId, ay, preferredTerm],
     enabled: Boolean(institutionId),
     staleTime: 60_000,
     queryFn: async () => {
@@ -104,7 +131,6 @@ export function AcademicCalendarBanner({
         .select('*')
         .eq('institution_id', institutionId)
         .eq('academic_year', ay)
-        .eq('term', term)
         .neq('status', 'CANCELLED')
         .order('planned_start_date', { ascending: true })
       if (error) throw error
@@ -112,40 +138,64 @@ export function AcademicCalendarBanner({
     },
   })
 
+  const { activeEvents, effectiveTerm } = useMemo(() => {
+    const exact = allAyEvents.filter((e) => e.term === preferredTerm)
+    if (exact.length > 0) return { activeEvents: exact, effectiveTerm: preferredTerm }
+    const annual = allAyEvents.filter((e) => e.term === 'ANNUAL')
+    if (annual.length > 0) return { activeEvents: annual, effectiveTerm: 'ANNUAL' as CalendarTermCode }
+    if (allAyEvents.length > 0) {
+      const firstTerm = allAyEvents[0].term
+      return {
+        activeEvents: allAyEvents.filter((e) => e.term === firstTerm),
+        effectiveTerm: firstTerm,
+      }
+    }
+    return { activeEvents: [] as AcademicCalendarEventRow[], effectiveTerm: preferredTerm }
+  }, [allAyEvents, preferredTerm])
+
+  const tenantTracks = useMemo(
+    () => buildTenantCohortTracks(tenantPrograms, activeEvents, effectiveTerm),
+    [tenantPrograms, activeEvents, effectiveTerm]
+  )
+
   const dashboardTracks = useMemo(
-    () => summarizeStaggeredTracks(allEvents, todayIso).filter((t) => t.configured),
-    [allEvents, todayIso]
+    () => summarizeStaggeredTracks(activeEvents, todayIso, tenantTracks, effectiveTerm).filter((t) => t.configured),
+    [activeEvents, todayIso, tenantTracks, effectiveTerm]
   )
 
   const uniqueScopes = useMemo(() => {
-    const clean = Array.from(new Set(cohortScopes.filter((s) => s !== 'ALL')))
+    const available = new Set(activeEvents.map((e) => e.cohort_scope))
+    const resolvedOverrides = programCodes
+      .map((c) => `PROG:${c.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '')}`)
+      .filter((k) => available.has(k))
+    const clean = Array.from(new Set([...resolvedOverrides, ...cohortScopes.filter((s) => s !== 'ALL')]))
     if (clean.length > 0) return clean
     if (dashboardTracks.length > 0) return dashboardTracks.slice(0, 3).map((t) => t.cohort)
     return [] as CalendarCohortScope[]
-  }, [cohortScopes, dashboardTracks])
+  }, [activeEvents, programCodes, cohortScopes, dashboardTracks])
 
   const cohortSummaries = useMemo(
     () =>
       uniqueScopes
         .map((scope) => {
-          const evs = filterEventsForCohort(allEvents, scope)
+          const evs = filterEventsForCohort(activeEvents, scope)
           const hasTrackMilestone = evs.some((e) => e.event_type !== 'HOLIDAY' && e.event_type !== 'WORKING_SATURDAY')
           return {
             scope,
-            label: COHORT_SHORT_LABELS[scope],
+            label: formatCohortLabel(scope, effectiveTerm, true),
             hasTrackMilestone,
             metrics: computeInstructionalCalendarMetrics(evs, todayIso),
           }
         })
         .filter((s) => s.hasTrackMilestone),
-    [uniqueScopes, allEvents, todayIso]
+    [uniqueScopes, activeEvents, effectiveTerm, todayIso]
   )
 
   if (isLoading) return null
 
   if (variant === 'dashboard') {
     const nextCommonHoliday =
-      allEvents
+      activeEvents
         .filter(
           (e) =>
             (e.event_type === 'HOLIDAY' || e.event_type === 'WORKING_SATURDAY') &&
@@ -159,8 +209,9 @@ export function AcademicCalendarBanner({
           <div className="flex items-center gap-2.5 text-amber-950">
             <CalendarIcon className="h-4 w-4 text-amber-600 shrink-0" />
             <span>
-              <strong>Academic Calendar Not Configured for AY {ay} ({term}):</strong> Set staggered schedules for UG
-              1st/3rd/5th/7th Sem &amp; PG cohorts so Faculty and Student portals display live milestone alerts.
+              <strong>Academic Calendar Not Configured for AY {ay} ({effectiveTerm.replace('_', ' ')}):</strong> Set
+              staggered schedules for your institution&apos;s program tracks so Faculty and Student portals display live
+              milestone alerts.
             </span>
           </div>
           <Link
@@ -184,7 +235,7 @@ export function AcademicCalendarBanner({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-900 text-sm">
               <CalendarDays className="h-4 w-4 text-indigo-600" />
-              Live Academic Calendar — AY {ay} ({term})
+              Live Academic Calendar — AY {ay} ({effectiveTerm.replace('_', ' ')})
             </span>
             <span className="rounded-full bg-emerald-100 text-emerald-900 px-2.5 py-0.5 text-[11px] font-bold">
               Adherence {avgAdherence}%
@@ -324,7 +375,7 @@ export function AcademicCalendarBanner({
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-950 text-white px-2.5 py-0.5 text-[10px] font-bold">
             <Clock className="h-3 w-3 text-amber-300" />
-            {primary.label} · AY {ay} ({term})
+            {primary.label} · AY {ay} ({effectiveTerm.replace('_', ' ')})
           </span>
           {focus && (
             <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold', meta?.cls)}>

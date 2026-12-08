@@ -482,6 +482,7 @@ export function StudentPortalPage() {
                     institutionId={activeInstitutionId}
                     variant="student"
                     cohortScopes={studentCohortScopes}
+                    programCodes={stu?.program_code ? [stu.program_code] : []}
                     compact
                     onNavigateAction={handleStudentCalAction}
                   />
@@ -767,6 +768,7 @@ export function StudentPortalPage() {
               institutionId={activeInstitutionId}
               variant="student"
               cohortScopes={studentCohortScopes}
+                    programCodes={stu?.program_code ? [stu.program_code] : []}
               onNavigateAction={handleStudentCalAction}
             />
           )}

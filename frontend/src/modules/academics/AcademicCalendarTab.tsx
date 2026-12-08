@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -17,16 +17,22 @@ import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { cn } from '@/utils/cn'
 import {
-  COHORT_OPTIONS,
-  COHORT_SHORT_LABELS,
+  buildTenantCohortTracks,
+  CALENDAR_TEMPLATES,
+  CALENDAR_TERM_GROUPS,
   computeInstructionalCalendarMetrics,
+  defaultTemplateForTerm,
   EVENT_TYPE_META,
   filterEventsForCohort,
+  formatCohortLabel,
   previewWeek1Anchor,
   summarizeStaggeredTracks,
   type AcademicCalendarEventRow,
   type CalendarCohortScope,
   type CalendarEventType,
+  type CalendarTemplateCode,
+  type CalendarTermCode,
+  type TenantProgramMeta,
 } from './calendarHelpers'
 import { printAcademicCalendarPdf } from './obeCalendarPrint'
 
@@ -40,8 +46,9 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
   const queryClient = useQueryClient()
   const { activeAcademicYear, activeTerm } = useAppStore()
   const [academicYear, setAcademicYear] = useState(activeAcademicYear || '2026-27')
-  const [term, setTerm] = useState<'ODD' | 'EVEN' | 'SUMMER'>(activeTerm || 'ODD')
-  const [cohort, setCohort] = useState<CalendarCohortScope>('UG_SECOND_YEAR')
+  const [term, setTerm] = useState<CalendarTermCode>((activeTerm as CalendarTermCode) || 'ODD')
+  const [cohort, setCohort] = useState<CalendarCohortScope>('')
+  const [templateCode, setTemplateCode] = useState<CalendarTemplateCode>('SEMESTER_16W')
   const [seedStartDate, setSeedStartDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [showAddForm, setShowAddForm] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -58,6 +65,30 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
   const [editStart, setEditStart] = useState('')
   const [editEnd, setEditEnd] = useState('')
   const [editRemarks, setEditRemarks] = useState('')
+
+  const { data: tenantPrograms = [] } = useQuery<TenantProgramMeta[]>({
+    queryKey: ['calendar_tenant_programs', institutionId],
+    enabled: Boolean(institutionId),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('programs')
+        .select('id, code, name, program_level, duration_years')
+        .eq('institution_id', institutionId)
+        .eq('is_active', true)
+        .is('deleted_at', null)
+        .order('program_level', { ascending: true })
+        .order('code', { ascending: true })
+      if (error) throw error
+      return (data ?? []).map((p) => ({
+        id: String(p.id),
+        code: String(p.code),
+        name: String(p.name),
+        program_level: String(p.program_level ?? 'UG'),
+        duration_years: Number(p.duration_years ?? 4),
+      }))
+    },
+  })
 
   const { data: allTermEvents = [], isLoading } = useQuery<AcademicCalendarEventRow[]>({
     queryKey: ['academic_calendar_events', institutionId, academicYear, term],
@@ -76,26 +107,43 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
     },
   })
 
+  const tenantTracks = useMemo(
+    () => buildTenantCohortTracks(tenantPrograms, allTermEvents, term),
+    [tenantPrograms, allTermEvents, term]
+  )
+
+  const activeCohort: CalendarCohortScope = cohort || tenantTracks[0]?.id || 'UG_FIRST_YEAR'
+
+  useEffect(() => {
+    setTemplateCode(defaultTemplateForTerm(term, tenantPrograms))
+  }, [term, tenantPrograms])
+
+  useEffect(() => {
+    if (!cohort && tenantTracks.length > 0) {
+      setCohort(tenantTracks[0].id)
+    }
+  }, [cohort, tenantTracks])
+
   const todayIso = new Date().toISOString().slice(0, 10)
   const seedAnchor = useMemo(() => previewWeek1Anchor(seedStartDate), [seedStartDate])
   const trackSummaries = useMemo(
-    () => summarizeStaggeredTracks(allTermEvents, todayIso),
-    [allTermEvents, todayIso]
+    () => summarizeStaggeredTracks(allTermEvents, todayIso, tenantTracks, term),
+    [allTermEvents, todayIso, tenantTracks, term]
   )
   const events = useMemo(
-    () => filterEventsForCohort(allTermEvents, cohort),
-    [allTermEvents, cohort]
+    () => filterEventsForCohort(allTermEvents, activeCohort),
+    [allTermEvents, activeCohort]
   )
   const directTrackMilestonesCount = useMemo(
     () =>
       allTermEvents.filter(
         (e) =>
           e.status !== 'CANCELLED' &&
-          e.cohort_scope === cohort &&
+          e.cohort_scope === activeCohort &&
           e.event_type !== 'HOLIDAY' &&
           e.event_type !== 'WORKING_SATURDAY'
       ).length,
-    [allTermEvents, cohort]
+    [allTermEvents, activeCohort]
   )
   const metrics = useMemo(() => computeInstructionalCalendarMetrics(events, todayIso), [events, todayIso])
   const commonHolidaysCount = useMemo(
@@ -108,6 +156,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
       ).length,
     [allTermEvents]
   )
+  const activeCohortLabel = formatCohortLabel(activeCohort, term, true)
 
   const invalidateCal = () => {
     queryClient.invalidateQueries({ queryKey: ['academic_calendar_events', institutionId] })
@@ -120,8 +169,9 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         p_institution_id: institutionId,
         p_academic_year: academicYear,
         p_term: term,
-        p_cohort_scope: cohort,
+        p_cohort_scope: activeCohort,
         p_commencement_date: seedStartDate,
+        p_template_code: templateCode,
       })
       if (error) throw error
       return data as { created_count: number; week1_monday?: string; actual_start?: string }
@@ -129,7 +179,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
     onSuccess: (res) => {
       setErrorMsg(null)
       setNotice(
-        `Generated ${res.created_count} weekday-aligned 16-week milestones for ${COHORT_SHORT_LABELS[cohort]} (Classes start ${res.actual_start ?? seedStartDate}; weekly windows anchored to Mon ${res.week1_monday ?? seedAnchor.week1MondayIso}).`
+        `Generated ${res.created_count} weekday-aligned milestones (${templateCode.replace(/_/g, ' ')}) for ${activeCohortLabel} — classes start ${res.actual_start ?? seedStartDate}; weekly windows anchored to Mon ${res.week1_monday ?? seedAnchor.week1MondayIso}.`
       )
       invalidateCal()
     },
@@ -142,7 +192,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         institution_id: institutionId,
         academic_year: academicYear,
         term,
-        cohort_scope: evType === 'HOLIDAY' || evType === 'WORKING_SATURDAY' ? 'ALL' : cohort,
+        cohort_scope: evType === 'HOLIDAY' || evType === 'WORKING_SATURDAY' ? 'ALL' : activeCohort,
         event_type: evType,
         title: evTitle.trim(),
         planned_start_date: evStart,
@@ -156,8 +206,8 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
       setErrorMsg(null)
       setNotice(
         evType === 'HOLIDAY' || evType === 'WORKING_SATURDAY'
-          ? 'Saved institution-wide Holiday / Working Saturday (auto-applied to all UG & PG tracks).'
-          : `Added milestone to ${COHORT_SHORT_LABELS[cohort]}.`
+          ? 'Saved institution-wide Holiday / Working Saturday (auto-applied to every program & year track).'
+          : `Added milestone to ${activeCohortLabel}.`
       )
       setEvTitle('')
       setEvRemarks('')
@@ -241,19 +291,23 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Staggered Cohort Schedules — AY {academicYear} ({term})
+              Staggered Cohort Schedules — AY {academicYear} ({term.replace('_', ' ')})
             </h2>
             <p className="text-[11px] text-slate-500">
-              Set independent start dates for UG 1st, 3rd, 5th, 7th Sem and PG cohorts (e.g., 1+ month gap). Common
-              Holidays &amp; Working Saturdays ({commonHolidaysCount}) apply across all tracks automatically.
+              Auto-derived from this institution&apos;s active programs ({tenantPrograms.length} program
+              {tenantPrograms.length === 1 ? '' : 's'} — supports 1–6 yr UG, PG, Diploma, Integrated &amp; Program
+              Overrides). Common Holidays &amp; Working Saturdays ({commonHolidaysCount}) apply across all tracks.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setCohort('ALL')}
+            onClick={() => {
+              setCohort('ALL')
+              setEditingId(null)
+            }}
             className={cn(
               'rounded-full px-3 py-1 font-bold border transition',
-              cohort === 'ALL'
+              activeCohort === 'ALL'
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
             )}
@@ -264,7 +318,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
 
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
           {trackSummaries.map((t) => {
-            const selected = cohort === t.cohort
+            const selected = activeCohort === t.cohort
             return (
               <button
                 key={t.cohort}
@@ -320,34 +374,53 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-600 mb-1">Term</label>
+            <label className="block font-semibold text-slate-600 mb-1">Term / Period Format</label>
             <select
               value={term}
-              onChange={(e) => setTerm(e.target.value as 'ODD' | 'EVEN' | 'SUMMER')}
+              onChange={(e) => setTerm(e.target.value as CalendarTermCode)}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
             >
-              <option value="ODD">ODD</option>
-              <option value="EVEN">EVEN</option>
-              <option value="SUMMER">SUMMER</option>
+              {CALENDAR_TERM_GROUPS.map((g) => (
+                <optgroup key={g.groupLabel} label={g.groupLabel}>
+                  {g.options.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
             </select>
           </div>
           <div>
-            <label className="block font-semibold text-slate-600 mb-1">Active Cohort Track</label>
+            <label className="block font-semibold text-slate-600 mb-1">Active Cohort / Program Track</label>
             <select
-              value={cohort}
+              value={activeCohort}
               onChange={(e) => {
                 setCohort(e.target.value as CalendarCohortScope)
                 setEditingId(null)
               }}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-medium max-w-[300px]"
             >
-              {COHORT_OPTIONS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-              {cohort === 'UG_HIGHER_SEM' && <option value="UG_HIGHER_SEM">UG Higher Semesters (Legacy)</option>}
-              {cohort === 'PG' && <option value="PG">PG Programs (Legacy)</option>}
+              <optgroup label="Institution Year Tracks">
+                {tenantTracks.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+                <option value="ALL">All Cohorts (Common Holidays &amp; Working Saturdays)</option>
+              </optgroup>
+              {tenantPrograms.length > 0 && (
+                <optgroup label="Program-Specific Schedule Override">
+                  {tenantPrograms.map((p) => {
+                    const scopeKey = `PROG:${p.code.toUpperCase().replace(/[^A-Z0-9_-]/g, '')}`
+                    return (
+                      <option key={p.id} value={scopeKey}>
+                        Override: {p.code} — {p.name} ({p.duration_years} Yr)
+                      </option>
+                    )
+                  })}
+                </optgroup>
+              )}
             </select>
           </div>
         </div>
@@ -361,7 +434,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
                 institutionName,
                 academicYear,
                 term,
-                cohort,
+                cohort: activeCohortLabel,
                 plannedWorkingDays: metrics.plannedInstructionalDays,
                 adherencePct: metrics.adherencePct,
                 events,
@@ -369,7 +442,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
             }
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Printer className="h-3.5 w-3.5" /> Print {COHORT_SHORT_LABELS[cohort]} PDF
+            <Printer className="h-3.5 w-3.5" /> Print {activeCohortLabel} PDF
           </button>
           {canManage && (
             <button
@@ -411,7 +484,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         </div>
         <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 col-span-2">
           <p className="text-indigo-800 flex items-center gap-1 font-semibold">
-            <Clock className="h-3.5 w-3.5" /> Active / Next Milestone ({COHORT_SHORT_LABELS[cohort]})
+            <Clock className="h-3.5 w-3.5" /> Active / Next Milestone ({activeCohortLabel})
           </p>
           {metrics.activeMilestone || metrics.nextMilestone ? (
             <>
@@ -428,7 +501,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
             </>
           ) : (
             <p className="text-xs text-slate-500 mt-1">
-              No milestones scheduled for {COHORT_SHORT_LABELS[cohort]} yet — pick its start date below.
+              No milestones scheduled for {activeCohortLabel} yet — pick its start date &amp; template below.
             </p>
           )}
         </div>
@@ -445,43 +518,60 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
         </div>
       )}
 
-      {canManage && cohort !== 'ALL' && directTrackMilestonesCount === 0 && !isLoading && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1 max-w-2xl">
-            <p className="font-bold text-indigo-950 flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-indigo-600" />
-              Auto-Generate 16-Week Schedule for {COHORT_SHORT_LABELS[cohort]}
-            </p>
-            <p className="text-[11px] text-indigo-800">
-              Pick the Commencement Date (First Monday or exact mid-week start) for{' '}
-              <strong>{COHORT_SHORT_LABELS[cohort]}</strong>. Downstream IA-1/IA-2/IA-3, LWD, Practicals &amp; SEE snap
-              cleanly to Mon–Sat working weeks (never Sunday), and any row can be edited inline afterward.
-            </p>
-            <p className="text-[10px] font-mono text-indigo-700">
-              {seedAnchor.wasSundayShifted
-                ? `Sunday shifted to Monday ${seedAnchor.actualStartIso} (Week-1 anchor).`
-                : seedAnchor.isMidWeek
-                  ? `Classes start ${seedAnchor.dayName} ${seedAnchor.actualStartIso} · Weekly milestones anchor to Mon ${seedAnchor.week1MondayIso}.`
-                  : `Week-1 Monday anchor: ${seedAnchor.week1MondayIso}.`}
-            </p>
+      {canManage && activeCohort !== 'ALL' && directTrackMilestonesCount === 0 && !isLoading && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-2xl">
+              <p className="font-bold text-indigo-950 flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-indigo-600" />
+                Auto-Generate Schedule for {activeCohortLabel}
+              </p>
+              <p className="text-[11px] text-indigo-800">
+                Choose the calendar structure (16-Wk Autonomous, 15-Wk Degree, 12-Wk Trimester, or 34-Wk Annual) and
+                Commencement Date. All weekly exam/review windows snap cleanly to Mon–Sat (never Sunday) and can be
+                edited inline afterward.
+              </p>
+              <p className="text-[10px] font-mono text-indigo-700">
+                {seedAnchor.wasSundayShifted
+                  ? `Sunday shifted to Monday ${seedAnchor.actualStartIso} (Week-1 anchor).`
+                  : seedAnchor.isMidWeek
+                    ? `Classes start ${seedAnchor.dayName} ${seedAnchor.actualStartIso} · Weekly milestones anchor to Mon ${seedAnchor.week1MondayIso}.`
+                    : `Week-1 Monday anchor: ${seedAnchor.week1MondayIso}.`}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={templateCode}
+                onChange={(e) => setTemplateCode(e.target.value as CalendarTemplateCode)}
+                className="rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold text-indigo-950"
+              >
+                {CALENDAR_TEMPLATES.map((tpl) => (
+                  <option key={tpl.code} value={tpl.code}>
+                    {tpl.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={seedStartDate}
+                onChange={(e) => setSeedStartDate(e.target.value)}
+                className="rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 font-mono"
+              />
+              <button
+                type="button"
+                disabled={seedMutation.isPending}
+                onClick={() => seedMutation.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <CalendarIcon className="h-3.5 w-3.5" />
+                {seedMutation.isPending ? 'Generating...' : `Generate ${activeCohortLabel}`}
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="date"
-              value={seedStartDate}
-              onChange={(e) => setSeedStartDate(e.target.value)}
-              className="rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 font-mono"
-            />
-            <button
-              type="button"
-              disabled={seedMutation.isPending}
-              onClick={() => seedMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              <CalendarIcon className="h-3.5 w-3.5" />
-              {seedMutation.isPending ? 'Generating...' : `Generate ${COHORT_SHORT_LABELS[cohort]}`}
-            </button>
-          </div>
+          <p className="text-[10px] text-indigo-700/90 border-t border-indigo-200/70 pt-2">
+            <strong>Template Blueprint:</strong>{' '}
+            {CALENDAR_TEMPLATES.find((t) => t.code === templateCode)?.hint}
+          </p>
         </div>
       )}
 
@@ -494,7 +584,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
           className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3"
         >
           <p className="font-bold text-indigo-950">
-            Add Calendar Milestone ({COHORT_SHORT_LABELS[cohort]}) or Common Holiday / Working Saturday
+            Add Calendar Milestone ({activeCohortLabel}) or Common Holiday / Working Saturday
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
             <div className="sm:col-span-2">
@@ -517,7 +607,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
                 required
                 value={evTitle}
                 onChange={(e) => setEvTitle(e.target.value)}
-                placeholder="e.g. Karnataka Rajyotsava / IA-1 Test Window"
+                placeholder="e.g. Karnataka Rajyotsava / Mid-Term Exam Window"
                 className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
               />
             </div>
@@ -586,7 +676,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
               ) : events.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                    No events scheduled for AY {academicYear} ({term}) · {COHORT_SHORT_LABELS[cohort]}.
+                    No events scheduled for AY {academicYear} ({term.replace('_', ' ')}) · {activeCohortLabel}.
                   </td>
                 </tr>
               ) : (
@@ -609,7 +699,7 @@ export function AcademicCalendarTab({ institutionId, institutionName, canManage 
                           {meta.label}
                         </span>
                         <p className="text-[10px] text-slate-400 mt-0.5">
-                          {COHORT_SHORT_LABELS[ev.cohort_scope] ?? ev.cohort_scope}
+                          {formatCohortLabel(ev.cohort_scope, term, true)}
                         </p>
                       </td>
                       <td className="px-4 py-2.5 align-top">

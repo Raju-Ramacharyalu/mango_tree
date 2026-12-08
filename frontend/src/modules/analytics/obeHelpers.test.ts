@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildTenantCohortTracks,
   computeInstructionalCalendarMetrics,
+  formatCohortLabel,
   filterEventsForCohort,
   previewWeek1Anchor,
   resolveCohortScope,
@@ -135,5 +137,47 @@ describe('academic calendar & OBE CO-PO attainment helpers', () => {
     expect(sun.wasSundayShifted).toBe(true)
     expect(sun.actualStartIso).toBe('2026-08-10')
     expect(sun.week1MondayIso).toBe('2026-08-10')
+  })
+
+  it('derives dynamic calendar tracks for 3-year degree, 5-year UG/Integrated, Annual, Trimester, and program overrides', () => {
+    const degreeTracks = buildTenantCohortTracks(
+      [
+        { id: '1', code: 'BCOM', name: 'B.Com', program_level: 'UG', duration_years: 3 },
+        { id: '2', code: 'BBA', name: 'BBA', program_level: 'UG', duration_years: 3 },
+      ],
+      [],
+      'ODD'
+    )
+    expect(degreeTracks.map((t) => t.id)).toEqual(['UG_FIRST_YEAR', 'UG_SECOND_YEAR', 'UG_THIRD_YEAR'])
+
+    const fiveYrTracks = buildTenantCohortTracks(
+      [
+        { id: '1', code: 'BARCH', name: 'B.Arch', program_level: 'UG', duration_years: 5 },
+        { id: '2', code: 'DIPCS', name: 'Diploma CS', program_level: 'DIPLOMA', duration_years: 3 },
+      ],
+      [],
+      'ANNUAL'
+    )
+    expect(fiveYrTracks.map((t) => t.id)).toContain('UG_Y5')
+    expect(fiveYrTracks.map((t) => t.id)).toContain('DIPLOMA_Y3')
+    expect(formatCohortLabel('UG_Y5', 'ODD', false)).toBe('UG Year 5 (Sem 9 / 10)')
+    expect(formatCohortLabel('UG_Y5', 'ANNUAL', false)).toBe('UG Year 5 (Annual)')
+    expect(formatCohortLabel('PG_FIRST_YEAR', 'TRIMESTER_1', false)).toBe('PG Year 1 (Trimester 1–3)')
+
+    expect(
+      resolveCohortScope({
+        programLevel: 'UG',
+        programCode: 'BARCH',
+        semesterNumber: 9,
+        availableScopes: ['UG_Y5', 'PROG:BARCH'],
+      })
+    ).toBe('PROG:BARCH')
+    expect(
+      resolveCohortScope({
+        programLevel: 'UG',
+        programCode: 'BARCH',
+        semesterNumber: 9,
+      })
+    ).toBe('UG_Y5')
   })
 })

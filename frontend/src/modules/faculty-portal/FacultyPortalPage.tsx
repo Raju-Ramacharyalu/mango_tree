@@ -878,6 +878,7 @@ export function FacultyPortalPage() {
                 institutionId={activeInstitutionId}
                 variant="faculty"
                 cohortScopes={facultyCohortScopes}
+            programCodes={Array.from(new Set((snapshot?.allocations ?? []).map((a) => a.program_code)))}
                 compact
                 onNavigateAction={handleFacultyCalAction}
               />
@@ -953,6 +954,7 @@ export function FacultyPortalPage() {
             institutionId={activeInstitutionId}
             variant="faculty"
             cohortScopes={facultyCohortScopes}
+            programCodes={Array.from(new Set((snapshot?.allocations ?? []).map((a) => a.program_code)))}
             onNavigateAction={handleFacultyCalAction}
           />
           {/* Top Greeting Banner */}
