@@ -8,7 +8,10 @@ import {
   computeDutyLineTotal,
   computeNetPayable,
   defaultTabForAudience,
+  buildBankNeftBulkAdviceCsv,
+  isValidIndianIfsc,
   summarizeRemunerationBills,
+  validateBankReadiness,
 } from './helpers'
 
 function makeBill(overrides: Partial<RemunerationBillRow>): RemunerationBillRow {
@@ -142,5 +145,56 @@ describe('remuneration billing helpers', () => {
     expect(csv).toContain('"REM-AMCEC-26-0001","ODD-2026","INTERNAL","CS01","Prof. ""A"" Kumar"')
     expect(csv).toContain('2500.00,"FINANCE_APPROVED"')
     expect(csv).not.toContain('REM-AMCEC-26-0002')
+  })
+
+  it('validates Indian IFSC codes and exports bank-ready NEFT bulk advice rows only', () => {
+    expect(isValidIndianIfsc('HDFC0001234')).toBe(true)
+    expect(isValidIndianIfsc('SBIN0040123')).toBe(true)
+    expect(isValidIndianIfsc('INVALID123')).toBe(false)
+
+    const sampleBills = [
+      {
+        id: 'b1',
+        bill_number: 'REM-2026-0001',
+        payee_name: 'Dr. Ananya Rao',
+        bank_name: 'SBI',
+        bank_account_no: '12345678901',
+        bank_ifsc: 'SBIN0040123',
+        net_payable: 4500,
+        status: 'FINANCE_APPROVED',
+      },
+      {
+        id: 'b2',
+        bill_number: 'REM-2026-0002',
+        payee_name: 'Prof. Missing Bank',
+        bank_name: null,
+        bank_account_no: null,
+        bank_ifsc: null,
+        net_payable: 2000,
+        status: 'FINANCE_APPROVED',
+      },
+      {
+        id: 'b3',
+        bill_number: 'REM-2026-0003',
+        payee_name: 'Prof. Bad IFSC',
+        bank_name: 'HDFC',
+        bank_account_no: '9988776655',
+        bank_ifsc: 'HDFC123',
+        net_payable: 1500,
+        status: 'FINANCE_APPROVED',
+      },
+    ] as Parameters<typeof validateBankReadiness>[0]
+
+    const audit = validateBankReadiness(sampleBills)
+    expect(audit.ready).toHaveLength(1)
+    expect(audit.missingBank).toHaveLength(1)
+    expect(audit.invalidIfsc).toHaveLength(1)
+    expect(audit.totalReadyAmount).toBe(4500)
+
+    const csv = buildBankNeftBulkAdviceCsv(sampleBills, 'ODD-2026', 'NEFT-20261208')
+    expect(csv).toContain('Dr. Ananya Rao')
+    expect(csv).toContain('SBIN0040123')
+    expect(csv).not.toContain('Prof. Missing Bank')
+    expect(csv).not.toContain('Prof. Bad IFSC')
   })
 })

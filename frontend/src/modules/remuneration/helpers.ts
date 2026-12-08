@@ -208,3 +208,72 @@ export function buildNeftPayoutCsv(bills: RemunerationBillRow[], cycleCode: stri
 
   return '\uFEFF' + [header, ...rows].join('\r\n')
 }
+
+const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/
+
+export function isValidIndianIfsc(ifsc: string | null | undefined): boolean {
+  const clean = String(ifsc ?? '').trim().toUpperCase()
+  return IFSC_REGEX.test(clean)
+}
+
+export function validateBankReadiness(bills: RemunerationBillRow[]): {
+  ready: RemunerationBillRow[]
+  missingBank: RemunerationBillRow[]
+  invalidIfsc: RemunerationBillRow[]
+  totalReadyAmount: number
+} {
+  const ready: RemunerationBillRow[] = []
+  const missingBank: RemunerationBillRow[] = []
+  const invalidIfsc: RemunerationBillRow[] = []
+  let totalReadyAmount = 0
+
+  for (const b of bills) {
+    if (b.status === 'CANCELLED') continue
+    const acc = (b.bank_account_no ?? '').trim()
+    const ifsc = (b.bank_ifsc ?? '').trim().toUpperCase()
+    if (!acc || !ifsc) {
+      missingBank.push(b)
+    } else if (!isValidIndianIfsc(ifsc)) {
+      invalidIfsc.push(b)
+    } else {
+      ready.push(b)
+      totalReadyAmount += Number(b.net_payable || 0)
+    }
+  }
+
+  return {
+    ready,
+    missingBank,
+    invalidIfsc,
+    totalReadyAmount: Number(totalReadyAmount.toFixed(2)),
+  }
+}
+
+export function buildBankNeftBulkAdviceCsv(
+  bills: RemunerationBillRow[],
+  cycleCode: string,
+  batchCode: string
+): string {
+  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const header =
+    'Sl_No,Payment_Type,Beneficiary_Name,Beneficiary_Account_No,IFSC_Code,Bank_Name,Amount_INR,Bill_No,Batch_Ref,Narration,PAN,Email,Mobile'
+  const { ready } = validateBankReadiness(bills)
+  const rows = ready.map((b, idx) =>
+    [
+      idx + 1,
+      esc(b.payment_mode || 'NEFT'),
+      esc(b.payee_name),
+      esc((b.bank_account_no ?? '').trim()),
+      esc((b.bank_ifsc ?? '').trim().toUpperCase()),
+      esc(b.bank_name ?? ''),
+      Number(b.net_payable || 0).toFixed(2),
+      esc(b.bill_number),
+      esc(batchCode),
+      esc(`Exam Remuneration ${cycleCode} - ${b.bill_number}`),
+      esc(b.pan_number ?? ''),
+      esc(b.email ?? ''),
+      esc(b.phone ?? ''),
+    ].join(',')
+  )
+  return '\uFEFF' + [header, ...rows].join('\r\n')
+}

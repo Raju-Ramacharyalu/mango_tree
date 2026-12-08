@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BellRing,
   Building2,
+  Calculator,
   CheckCircle2,
   ClipboardList,
   Eye,
@@ -29,6 +30,7 @@ import { KIOSK_LANE_META, type KioskVisitLane } from './kioskHelpers'
 import { NewEnquiryModal, type CreateApplicationFormPayload } from './NewEnquiryModal'
 import { ApplicationDetailDrawer } from './ApplicationDetailDrawer'
 import { KioskStandeeModal } from './KioskStandeeModal'
+import { CutoffBandsModal } from './CutoffBandsModal'
 
 function extractErr(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message
@@ -62,6 +64,7 @@ export function AdmissionsPage() {
   const [activeCounter, setActiveCounter] = useState('Counter 1')
   const [showNewModal, setShowNewModal] = useState(false)
   const [showStandeeModal, setShowStandeeModal] = useState(false)
+  const [showCutoffsModal, setShowCutoffsModal] = useState(false)
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -343,6 +346,7 @@ export function AdmissionsPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {scope && (
+            <>
             <button
               type="button"
               onClick={() => setShowStandeeModal(true)}
@@ -350,6 +354,14 @@ export function AdmissionsPage() {
             >
               <QrCode className="h-4 w-4" /> QR Kiosk &amp; Lobby TV
             </button>
+            <button
+              type="button"
+              onClick={() => setShowCutoffsModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              <Calculator className="h-3.5 w-3.5" /> Cutoff &amp; Fee Bands
+            </button>
+          </>
           )}
           {canCreateEnquiry && scope && (
             <button
@@ -685,6 +697,16 @@ export function AdmissionsPage() {
           errorMsg={errorMsg}
           onClose={() => setShowNewModal(false)}
           onSubmit={(payload) => createApplicationMutation.mutate(payload)}
+        />
+      )}
+
+      {showCutoffsModal && activeInstitutionId && (
+        <CutoffBandsModal
+          institutionId={activeInstitutionId}
+          institutionName={scope?.institutions.find((i) => i.id === activeInstitutionId)?.name ?? 'Institution'}
+          academicYear={activeAcademicYear || '2026-27'}
+          canManage={access.canAccessRoute('/admissions')}
+          onClose={() => setShowCutoffsModal(false)}
         />
       )}
 

@@ -116,6 +116,7 @@ export interface RemunerationBillRow {
   paid_at: string | null
   payment_mode: string | null
   payment_reference: string | null
+  settlement_batch_code?: string | null
   remarks: string | null
   created_at: string
   updated_at: string

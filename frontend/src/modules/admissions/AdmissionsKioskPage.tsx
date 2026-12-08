@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   BellRing,
   Building2,
+  Calculator,
   CheckCircle2,
   Clock,
   GraduationCap,
@@ -30,6 +31,7 @@ import {
   normalizeAdmittingPrograms,
 } from './programDisplay'
 import { renderQrSvgString } from './qrSvg'
+import { KioskCutoffEstimatorPanel } from './KioskCutoffEstimatorPanel'
 
 interface PublicKioskContext {
   organization: { id: string; code: string; name: string } | null
@@ -76,7 +78,7 @@ export function AdmissionsKioskPage() {
   const instParam = searchParams.get('inst')?.trim() || null
   const roundParam = (searchParams.get('round')?.trim().toUpperCase() || null) as KioskCounsellingRound | null
 
-  const [step, setStep] = useState<'LANE' | 'FORM' | 'PASS'>('LANE')
+  const [step, setStep] = useState<'LANE' | 'ESTIMATOR' | 'FORM' | 'PASS'>('LANE')
   const [lane, setLane] = useState<KioskVisitLane>('BLUE_EXPLORE')
   const [counsellingRound, setCounsellingRound] = useState<KioskCounsellingRound>(
     roundParam && COUNSELLING_ROUND_OPTIONS.some((r) => r.id === roundParam) ? roundParam : 'ROUND_1'
@@ -355,10 +357,50 @@ export function AdmissionsKioskPage() {
               })}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setStep('ESTIMATOR')}
+              className="w-full rounded-xl border-2 border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100/70 px-4 py-3 text-left flex items-center justify-between gap-3 transition"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-9 w-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                  <Calculator className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-indigo-950">
+                    KCET / COMEDK / PGCET Cutoff &amp; Fee Estimator
+                  </p>
+                  <p className="text-[11px] text-indigo-800/80">
+                    Enter your rank to check eligible branches &amp; Year-1 annual fees instantly
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-extrabold text-indigo-700 shrink-0">Check →</span>
+            </button>
+
             <p className="text-[11px] text-center text-slate-400">
               Takes under 60 seconds · Your token updates live on your phone and the Lobby TV.
             </p>
           </div>
+        )}
+
+        {!loadingCtx && ctx && selectedInst && step === 'ESTIMATOR' && (
+          <KioskCutoffEstimatorPanel
+            institutionId={selectedInst.id}
+            institutionName={selectedInst.short_name || selectedInst.name}
+            defaultAcademicYear={ctx.default_academic_year}
+            onBack={() => setStep('LANE')}
+            onProceedWithSelection={({ examType, quotaValue, rank, branchCode, isManagementRoute }) => {
+              setLane(isManagementRoute ? 'AMBER_MANAGEMENT' : 'BLUE_EXPLORE')
+              if (examType === 'PGCET') setEntryLevel('PG_DEGREE')
+              else if (examType === 'DCET') setEntryLevel('UG_DIPLOMA')
+              else setEntryLevel('UG_PUC')
+              setAdmissionQuota(quotaValue)
+              setEntranceRank(rank)
+              setPreferredBranches([branchCode])
+              setStep('FORM')
+            }}
+          />
         )}
 
         {!loadingCtx && ctx && step === 'FORM' && (
