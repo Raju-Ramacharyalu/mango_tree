@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   TrendingUp,
@@ -8,6 +8,7 @@ import {
   GraduationCap,
   Calendar,
   Archive,
+  Target,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -16,9 +17,13 @@ import { InstitutionalOverviewTab } from './InstitutionalOverviewTab'
 import { CycleAnalyticsTab } from './CycleAnalyticsTab'
 import { Student360Tab } from './Student360Tab'
 import { FacultyPerformanceTab } from './FacultyPerformanceTab'
+
+const ObeMentoringTab = lazy(() =>
+  import('./ObeMentoringTab').then((m) => ({ default: m.ObeMentoringTab }))
+)
 import { cn } from '@/utils/cn'
 
-type AnalyticsTab = 'overview' | 'cycle' | 'student360' | 'faculty'
+type AnalyticsTab = 'overview' | 'cycle' | 'student360' | 'faculty' | 'obe_mentoring'
 
 function isArchivedCycle(cycle: ExamCycle): boolean {
   return cycle.status === 'ARCHIVED' || cycle.status === 'COMPLETED'
@@ -30,7 +35,15 @@ export function AnalyticsPage() {
     activeInstitutionId,
     activeExamCycleId,
     setActiveExamCycle,
+    platformRoles,
+    memberships,
   } = useAppStore()
+  const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
+  const canManageObe =
+    platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN') ||
+    (activeMembership?.roles ?? []).some((r) =>
+      ['INSTITUTION_ADMIN', 'PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL', 'EXAM_CONTROLLER', 'DEAN_ACADEMICS', 'HOD', 'BOS_CHAIR', 'FACULTY'].includes(r)
+    )
 
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview')
 
@@ -54,7 +67,7 @@ export function AnalyticsPage() {
   const activeCycles = useMemo(() => cycles.filter((c) => !isArchivedCycle(c)), [cycles])
   const archivedCycles = useMemo(() => cycles.filter((c) => isArchivedCycle(c)), [cycles])
   const isCycleArchived = Boolean(activeCycle && isArchivedCycle(activeCycle))
-  const needsCycleSelector = activeTab === 'cycle' || activeTab === 'faculty'
+  const needsCycleSelector = activeTab === 'cycle' || activeTab === 'faculty' || activeTab === 'obe_mentoring'
 
   if (!activeInstitutionId || context === 'PLATFORM') {
     return (
@@ -73,6 +86,7 @@ export function AnalyticsPage() {
     { id: 'cycle', label: 'Exam Cycle Analytics', icon: BarChart3 },
     { id: 'student360', label: 'Student 360°', icon: UserSearch },
     { id: 'faculty', label: 'Faculty Performance', icon: GraduationCap },
+    { id: 'obe_mentoring', label: 'OBE CO–PO & Student Uplift', icon: Target },
   ]
 
   return (
@@ -152,6 +166,16 @@ export function AnalyticsPage() {
       {activeTab === 'cycle' && <CycleAnalyticsTab institutionId={activeInstitutionId} cycle={activeCycle} />}
       {activeTab === 'student360' && <Student360Tab institutionId={activeInstitutionId} />}
       {activeTab === 'faculty' && <FacultyPerformanceTab institutionId={activeInstitutionId} cycle={activeCycle} />}
+      {activeTab === 'obe_mentoring' && (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading OBE CO–PO &amp; Uplift Desk...</div>}>
+          <ObeMentoringTab
+            institutionId={activeInstitutionId}
+            institutionName={activeMembership?.institution.name ?? 'Institution'}
+            cycle={activeCycle}
+            canManage={canManageObe}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }
