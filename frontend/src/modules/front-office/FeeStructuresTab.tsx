@@ -10,12 +10,14 @@ import {
   FileSpreadsheet,
   Users,
   CreditCard,
+  CalendarClock,
   Search,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { cn } from '@/utils/cn'
+import { FeeAllocationTenureDrawer } from './FeeAllocationTenureDrawer'
 
 type AdmissionRoute =
   | 'KCET'
@@ -97,7 +99,8 @@ const defaultHeads = (): FeeHead[] => [
 
 export function FeeStructuresTab({ institutionId, students, programs, canManage, mode = 'BOTH' }: Props) {
   const queryClient = useQueryClient()
-  const { session, activeAcademicYear } = useAppStore()
+  const { session, activeAcademicYear, memberships } = useAppStore()
+  const institutionName = memberships.find((m) => m.institution_id === institutionId)?.institution.name ?? 'Institution'
 
   const [subTab, setSubTab] = useState<'LEDGER' | 'TEMPLATES'>(mode === 'LEDGER_ONLY' ? 'LEDGER' : 'TEMPLATES')
   const [ay, setAy] = useState(activeAcademicYear)
@@ -118,6 +121,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
   const [concessionAmt, setConcessionAmt] = useState('0')
   const [concessionReason, setConcessionReason] = useState('')
   const [ledgerSearch, setLedgerSearch] = useState('')
+  const [drawerAlloc, setDrawerAlloc] = useState<FeeAllocationRow | null>(null)
 
   const { data: structures = [], isLoading: loadingStructures } = useQuery<FeeStructureRow[]>({
     queryKey: ['student_fee_structures', institutionId, ay],
@@ -662,7 +666,14 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                           {a.last_payment_ref && <p className="font-mono text-[10px] text-slate-400 mt-0.5">{a.last_payment_ref}</p>}
                         </td>
                         {canManage && (
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setDrawerAlloc(a)}
+                              className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100"
+                            >
+                              <CalendarClock className="h-3 w-3" /> Tenure / Loans
+                            </button>
                             {a.balance_due > 0 && (
                               <button
                                 type="button"
@@ -692,6 +703,18 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
             </div>
           </div>
         </div>
+      )}
+
+      {drawerAlloc && (
+        <FeeAllocationTenureDrawer
+          institutionId={institutionId}
+          institutionName={institutionName}
+          allocationId={drawerAlloc.id}
+          studentId={drawerAlloc.student_id}
+          academicYear={drawerAlloc.academic_year}
+          canManage={canManage}
+          onClose={() => setDrawerAlloc(null)}
+        />
       )}
     </div>
   )

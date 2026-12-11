@@ -9,6 +9,7 @@ import {
   type PublicPaymentConfig,
 } from '@/modules/front-office/challanPrint'
 import { cn } from '@/utils/cn'
+import { StudentTuitionLedgerSection } from './StudentTuitionLedgerSection'
 
 export type StudentChallanItem = ChallanPrintRecord & {
   id: string
@@ -23,11 +24,15 @@ export interface StudentChallansResponse {
 export function StudentChallansPanel({
   institutionId,
   institutionName,
+  studentId,
+  previewUsn,
   data,
   isLoading,
 }: {
   institutionId: string
   institutionName: string
+  studentId?: string
+  previewUsn?: string
   data: StudentChallansResponse | undefined
   isLoading: boolean
 }) {
@@ -70,6 +75,12 @@ export function StudentChallansPanel({
 
   return (
     <div className="space-y-3 text-xs">
+      <StudentTuitionLedgerSection
+        institutionId={institutionId}
+        institutionName={institutionName}
+        studentId={studentId}
+        previewUsn={previewUsn}
+      />
       {notice && (
         <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" /> {notice}

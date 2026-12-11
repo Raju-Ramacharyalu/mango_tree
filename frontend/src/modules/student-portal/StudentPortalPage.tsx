@@ -263,6 +263,8 @@ export function StudentPortalPage() {
     if (targetSection === 'challans') {
       return (
         <StudentChallansPanel
+          studentId={stu?.id}
+          previewUsn={activePreviewUsn}
           institutionId={activeInstitutionId}
           institutionName={institutionName}
           data={studentChallans}
