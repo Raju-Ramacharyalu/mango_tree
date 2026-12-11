@@ -19,6 +19,7 @@ import { supabase } from '@/services/supabase'
 import { cn } from '@/utils/cn'
 import type { PublicPaymentConfig } from './challanPrint'
 import { printBankFeeDemandLetterPdf, type DemandLetterAllocation } from './bankDemandLetterPrint'
+import { resolveInstitutionFeeMasters, type InstitutionFeeMasters } from './feeMasterHelpers'
 import {
   computeLayeredFeeSummary,
   generateTenureSchedule,
@@ -89,13 +90,32 @@ export function FeeAllocationTenureDrawer({
   const [loanExpDate, setLoanExpDate] = useState('')
   const [loanStatus, setLoanStatus] = useState<EducationLoanStatus>('SANCTIONED_AWAITING_DISBURSEMENT')
 
-  const [subScheme, setSubScheme] = useState(SUBSIDY_SCHEME_PRESETS[0])
+  const [subScheme, setSubScheme] = useState('')
   const [subMode, setSubMode] = useState<SubsidyAccountingMode>('COLLEGE_OFFSET')
   const [subRef, setSubRef] = useState('')
   const [subClaimed, setSubClaimed] = useState('')
   const [subSanctioned, setSubSanctioned] = useState('')
   const [subStatus, setSubStatus] = useState<SubsidyStatus>('SANCTIONED')
   const [subDeferDate, setSubDeferDate] = useState('')
+
+  const { data: rawMasters } = useQuery<Partial<InstitutionFeeMasters> | null>({
+    queryKey: ['institution_fee_masters', institutionId],
+    enabled: Boolean(institutionId),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('institution_fee_masters')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .maybeSingle()
+      if (error) return null
+      return (data as Partial<InstitutionFeeMasters> | null) ?? null
+    },
+  })
+  const tenantSubsidyPresets = useMemo(
+    () => resolveInstitutionFeeMasters(rawMasters).subsidy_schemes_json.map((s) => s.name),
+    [rawMasters]
+  )
 
   const { data: ledger, isLoading } = useQuery<TuitionLedgerRpcPayload>({
     queryKey: ['student_tuition_fee_ledger_drawer', institutionId, studentId, academicYear],
@@ -828,7 +848,7 @@ export function FeeAllocationTenureDrawer({
                           className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
                         />
                         <datalist id="subsidy-presets">
-                          {SUBSIDY_SCHEME_PRESETS.map((s) => (
+                          {(tenantSubsidyPresets.length > 0 ? tenantSubsidyPresets : SUBSIDY_SCHEME_PRESETS).map((s) => (
                             <option key={s} value={s} />
                           ))}
                         </datalist>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Wallet,
@@ -13,6 +13,7 @@ import {
   CalendarClock,
   Landmark,
   Layers,
+  Sliders,
   Search,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
@@ -21,30 +22,30 @@ import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { cn } from '@/utils/cn'
 import { FeeAllocationTenureDrawer } from './FeeAllocationTenureDrawer'
 import { generateTenureSchedule, TENURE_PLAN_OPTIONS, type FeeTenurePlanType } from './feeTenureHelpers'
+import { FeeMastersConfigPanel } from './FeeMastersConfigPanel'
+import {
+  FEE_FREQUENCY_OPTIONS,
+  getStudyYearOptionsForLevel,
+  normalizeRouteCode,
+  resolveInstitutionFeeMasters,
+  type FeeHeadFrequency,
+  type InstitutionFeeMasters,
+} from './feeMasterHelpers'
 
-type AdmissionRoute =
-  | 'KCET'
-  | 'COMEDK'
-  | 'MANAGEMENT'
-  | 'SNQ'
-  | 'PGCET'
-  | 'LATERAL'
-  | 'NRI'
-  | 'REPEATER'
-  | 'DETAINED_READMISSION'
+type AdmissionRoute = string
 
 interface FeeHead {
   head_name: string
   amount: number
   ledger_code: string
-  frequency: 'ANNUAL' | 'ONE_TIME' | 'REFUNDABLE'
+  frequency: FeeHeadFrequency
 }
 
 interface FeeStructureRow {
   id: string
   academic_year: string
   program_id: string | null
-  program_level: 'UG' | 'PG' | 'DIPLOMA' | 'ALL'
+  program_level: string
   admission_route: AdmissionRoute
   study_year: number
   template_name: string
@@ -82,25 +83,6 @@ interface Props {
   mode?: 'TEMPLATES_ONLY' | 'LEDGER_ONLY' | 'BOTH'
 }
 
-const ROUTES: AdmissionRoute[] = [
-  'KCET',
-  'COMEDK',
-  'MANAGEMENT',
-  'SNQ',
-  'PGCET',
-  'LATERAL',
-  'NRI',
-  'REPEATER',
-  'DETAINED_READMISSION',
-]
-
-const defaultHeads = (): FeeHead[] => [
-  { head_name: 'Tuition Fee', amount: 75000, ledger_code: 'FEE-TUITION', frequency: 'ANNUAL' },
-  { head_name: 'VTU / University Registration Fee', amount: 10610, ledger_code: 'FEE-UNIVERSITY', frequency: 'ANNUAL' },
-  { head_name: 'Autonomous Exam & Skill Fee', amount: 8500, ledger_code: 'FEE-EXAM-ANNUAL', frequency: 'ANNUAL' },
-  { head_name: 'Library & Lab Development Fee', amount: 6000, ledger_code: 'FEE-LAB-LIB', frequency: 'ANNUAL' },
-]
-
 
 function readStuField(s: StudentFrontOfficeRecord, key: string): unknown {
   return (s as unknown as Record<string, unknown>)[key]
@@ -124,18 +106,20 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
   const { session, activeAcademicYear, memberships } = useAppStore()
   const institutionName = memberships.find((m) => m.institution_id === institutionId)?.institution.name ?? 'Institution'
 
-  const [subTab, setSubTab] = useState<'LEDGER' | 'TEMPLATES'>(mode === 'LEDGER_ONLY' ? 'LEDGER' : 'TEMPLATES')
+  const [subTab, setSubTab] = useState<'LEDGER' | 'TEMPLATES' | 'MASTERS'>(mode === 'LEDGER_ONLY' ? 'LEDGER' : 'TEMPLATES')
   const [ay, setAy] = useState(activeAcademicYear)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  // Template Builder state
+  // Template Builder state (hydrated dynamically from Institution Fee Masters)
   const [tplName, setTplName] = useState('')
-  const [tplLevel, setTplLevel] = useState<'UG' | 'PG' | 'DIPLOMA' | 'ALL'>('UG')
+  const [tplLevel, setTplLevel] = useState<string>('UG')
   const [tplProgId, setTplProgId] = useState('')
-  const [tplRoute, setTplRoute] = useState<AdmissionRoute>('KCET')
+  const [tplRoute, setTplRoute] = useState<string>('')
+  const [customRouteInput, setCustomRouteInput] = useState('')
   const [tplYear, setTplYear] = useState('1')
-  const [heads, setHeads] = useState<FeeHead[]>(defaultHeads)
+  const [heads, setHeads] = useState<FeeHead[]>([])
+  const [headsDirty, setHeadsDirty] = useState(false)
 
   // Assign Student / Cohort state
   const [assignTplId, setAssignTplId] = useState('')
@@ -150,6 +134,54 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
   const [bulkStudyYear, setBulkStudyYear] = useState('ALL')
   const [bulkSkipExisting, setBulkSkipExisting] = useState(true)
   const [drawerAlloc, setDrawerAlloc] = useState<FeeAllocationRow | null>(null)
+
+  const { data: rawMasters } = useQuery<Partial<InstitutionFeeMasters> | null>({
+    queryKey: ['institution_fee_masters', institutionId],
+    enabled: Boolean(institutionId),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('institution_fee_masters')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .maybeSingle()
+      if (error) return null
+      return (data as Partial<InstitutionFeeMasters> | null) ?? null
+    },
+  })
+
+  const feeMasters = useMemo(() => resolveInstitutionFeeMasters(rawMasters), [rawMasters])
+  const isMastersPersisted = Boolean(rawMasters?.institution_id)
+  const studyYearOptions = useMemo(
+    () => getStudyYearOptionsForLevel(feeMasters, tplLevel),
+    [feeMasters, tplLevel]
+  )
+
+  useEffect(() => {
+    const routeCodes = feeMasters.admission_routes_json.map((r) => r.code)
+    if (routeCodes.length > 0 && (!tplRoute || (tplRoute !== '__CUSTOM__' && !routeCodes.includes(tplRoute)))) {
+      setTplRoute(routeCodes[0])
+    }
+    const levelCodes = feeMasters.program_levels_json.map((l) => l.code)
+    if (levelCodes.length > 0 && tplLevel !== 'ALL' && !levelCodes.includes(tplLevel)) {
+      setTplLevel(levelCodes[0])
+    }
+    if (!headsDirty && feeMasters.fee_heads_catalog_json.length > 0) {
+      setHeads(
+        feeMasters.fee_heads_catalog_json.map((h) => ({
+          head_name: h.head_name,
+          amount: Number(h.default_amount) || 0,
+          ledger_code: h.ledger_code,
+          frequency: h.frequency,
+        }))
+      )
+    }
+  }, [feeMasters, headsDirty, tplLevel, tplRoute])
+
+  useEffect(() => {
+    const maxY = studyYearOptions[studyYearOptions.length - 1] ?? 4
+    if (Number(tplYear) > maxY) setTplYear('1')
+  }, [studyYearOptions, tplYear])
 
   const { data: structures = [], isLoading: loadingStructures } = useQuery<FeeStructureRow[]>({
     queryKey: ['student_fee_structures', institutionId, ay],
@@ -188,15 +220,18 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
     mutationFn: async () => {
       const cleanHeads = heads.filter((h) => h.head_name.trim() !== '')
       if (cleanHeads.length === 0) throw new Error('Add at least one fee head.')
+      const resolvedRoute =
+        tplRoute === '__CUSTOM__' ? normalizeRouteCode(customRouteInput) : normalizeRouteCode(tplRoute)
+      if (resolvedRoute.length < 2) throw new Error('Select or enter a valid Admission Route / Quota.')
       const name =
         tplName.trim() ||
-        `${tplLevel} ${tplRoute} — Year ${tplYear} (${ay})`
+        `${tplLevel} ${resolvedRoute} — Year ${tplYear} (${ay})`
       const { error } = await supabase.from('student_fee_structures').insert({
         institution_id: institutionId,
         academic_year: ay,
         program_id: tplProgId || null,
         program_level: tplLevel,
-        admission_route: tplRoute,
+        admission_route: resolvedRoute,
         study_year: Math.max(1, Number(tplYear) || 1),
         template_name: name,
         fee_heads_json: cleanHeads,
@@ -482,7 +517,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {mode === 'BOTH' ? (
-          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
+          <div className="inline-flex flex-wrap rounded-md border border-slate-300 bg-white p-0.5">
             <button
               type="button"
               onClick={() => setSubTab('TEMPLATES')}
@@ -495,6 +530,16 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
             </button>
             <button
               type="button"
+              onClick={() => setSubTab('MASTERS')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-3 py-1.5 font-bold transition',
+                subTab === 'MASTERS' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <Sliders className="h-3.5 w-3.5" /> Fee Masters ({feeMasters.admission_routes_json.length} Routes)
+            </button>
+            <button
+              type="button"
               onClick={() => setSubTab('LEDGER')}
               className={cn(
                 'rounded px-3 py-1.5 font-bold transition',
@@ -504,17 +549,48 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
               Student Fee Cards &amp; Due Ledger ({allocations.length})
             </button>
           </div>
+        ) : mode === 'TEMPLATES_ONLY' ? (
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('TEMPLATES')}
+                  className={cn(
+                    'rounded px-3 py-1.5 font-bold transition',
+                    subTab === 'TEMPLATES' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  Fee Structure Templates ({structures.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('MASTERS')}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded px-3 py-1.5 font-bold transition',
+                    subTab === 'MASTERS' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  <Sliders className="h-3.5 w-3.5" /> Institution Fee Masters (Routes · Heads · Subsidies)
+                </button>
+              </div>
+              {!isMastersPersisted && (
+                <span className="rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                  Starter Preset Active — Customize in Fee Masters
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Multi-tenant configuration controlled by Institution Head / Principal / Finance Controller. Zero hardcoded quotas or fee heads.
+            </p>
+          </div>
         ) : (
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              {mode === 'TEMPLATES_ONLY'
-                ? `Institution Fee Structure Templates (${structures.length} active)`
-                : `Student Onboarding / Annual Fee Cards & Due Ledger (${allocations.length})`}
+              Student Onboarding / Annual Fee Cards &amp; Due Ledger ({allocations.length})
             </h3>
             <p className="text-[11px] text-slate-500">
-              {mode === 'TEMPLATES_ONLY'
-                ? 'Configured strictly by Institution Head / Principal / Finance Controller. Front Office clerks assign these locked templates.'
-                : 'Templates are locked by Institution Setup. Assign an approved route template to students and post installments below.'}
+              Templates &amp; quotas are configured by Institution Setup. Assign an approved route template to students and manage tenures, loans, and subsidies below.
             </p>
           </div>
         )}
@@ -549,7 +625,15 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
         </div>
       )}
 
-      {subTab === 'TEMPLATES' ? (
+      {subTab === 'MASTERS' ? (
+        <FeeMastersConfigPanel
+          institutionId={institutionId}
+          masters={feeMasters}
+          isPersisted={isMastersPersisted}
+          canManage={canManage}
+          onSaved={() => setHeadsDirty(false)}
+        />
+      ) : subTab === 'TEMPLATES' ? (
         <div className="space-y-4">
           {canManage && (
             <div className="rounded-lg border border-indigo-200 bg-white p-4 space-y-3">
@@ -562,7 +646,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                 <div className="md:col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">Template Name</label>
                   <input
-                    placeholder="e.g. UG KCET 1st Year 2026-27"
+                    placeholder={`e.g. ${tplLevel} ${tplRoute === '__CUSTOM__' ? customRouteInput || 'QUOTA' : tplRoute || 'MERIT'} Year ${tplYear} (${ay})`}
                     value={tplName}
                     onChange={(e) => setTplName(e.target.value)}
                     className="w-full rounded border border-slate-300 px-2.5 py-1.5"
@@ -572,31 +656,44 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                   <label className="block font-semibold text-slate-700 mb-1">Admission Route *</label>
                   <select
                     value={tplRoute}
-                    onChange={(e) => setTplRoute(e.target.value as AdmissionRoute)}
+                    onChange={(e) => setTplRoute(e.target.value)}
                     className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-semibold"
                   >
-                    {ROUTES.map((r) => (
-                      <option key={r} value={r}>{r.replace('_', ' ')}</option>
+                    {feeMasters.admission_routes_json.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label} ({r.code})
+                      </option>
                     ))}
+                    <option value="__CUSTOM__">+ Custom Route...</option>
                   </select>
+                  {tplRoute === '__CUSTOM__' && (
+                    <input
+                      value={customRouteInput}
+                      onChange={(e) => setCustomRouteInput(e.target.value.toUpperCase())}
+                      placeholder="Enter custom route code..."
+                      className="mt-1 w-full rounded border border-indigo-300 px-2 py-1 font-mono uppercase text-[11px]"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Level</label>
                   <select
                     value={tplLevel}
-                    onChange={(e) => setTplLevel(e.target.value as 'UG' | 'PG' | 'DIPLOMA' | 'ALL')}
+                    onChange={(e) => setTplLevel(e.target.value)}
                     className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                   >
-                    <option value="UG">UG</option>
-                    <option value="PG">PG</option>
-                    <option value="DIPLOMA">Diploma</option>
-                    <option value="ALL">All</option>
+                    {feeMasters.program_levels_json.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
+                    <option value="ALL">All Levels</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Branch (Optional)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Program / Branch (Opt)</label>
                   <select value={tplProgId} onChange={(e) => setTplProgId(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
-                    <option value="">All Branches</option>
+                    <option value="">All Programs</option>
                     {programs.map((p) => (
                       <option key={p.id} value={p.id}>{p.code}</option>
                     ))}
@@ -605,7 +702,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Study Year</label>
                   <select value={tplYear} onChange={(e) => setTplYear(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
-                    {[1, 2, 3, 4].map((y) => (
+                    {studyYearOptions.map((y) => (
                       <option key={y} value={String(y)}>Year {y}</option>
                     ))}
                   </select>
@@ -616,60 +713,84 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
               <div className="space-y-1.5 pt-2 border-t border-slate-100">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-700">Expenditure / Fee Head Breakup (with Tally Ledger Codes)</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setHeads((prev) => [
-                        ...prev,
-                        { head_name: '', amount: 0, ledger_code: 'FEE-MISC', frequency: 'ANNUAL' },
-                      ])
-                    }
-                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
-                  >
-                    <Plus className="h-3 w-3" /> Add Head
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeadsDirty(false)
+                        setHeads(
+                          feeMasters.fee_heads_catalog_json.map((h) => ({
+                            head_name: h.head_name,
+                            amount: Number(h.default_amount) || 0,
+                            ledger_code: h.ledger_code,
+                            frequency: h.frequency,
+                          }))
+                        )
+                      }}
+                      className="rounded border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Load Master Heads
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeadsDirty(true)
+                        setHeads((prev) => [
+                          ...prev,
+                          { head_name: '', amount: 0, ledger_code: 'FEE-MISC', frequency: 'ANNUAL' },
+                        ])
+                      }}
+                      className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                    >
+                      <Plus className="h-3 w-3" /> Add Head
+                    </button>
+                  </div>
                 </div>
                 {heads.map((h, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
                     <input
                       placeholder="Fee head name..."
                       value={h.head_name}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setHeadsDirty(true)
                         setHeads((p) => p.map((x, i) => (i === idx ? { ...x, head_name: e.target.value } : x)))
-                      }
+                      }}
                       className="col-span-5 rounded border border-slate-300 px-2 py-1"
                     />
                     <input
                       type="number"
                       min={0}
                       value={h.amount}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setHeadsDirty(true)
                         setHeads((p) => p.map((x, i) => (i === idx ? { ...x, amount: Number(e.target.value) || 0 } : x)))
-                      }
+                      }}
                       className="col-span-2 rounded border border-slate-300 px-2 py-1 font-bold"
                     />
                     <input
                       placeholder="Ledger Code"
                       value={h.ledger_code}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setHeadsDirty(true)
                         setHeads((p) => p.map((x, i) => (i === idx ? { ...x, ledger_code: e.target.value.toUpperCase() } : x)))
-                      }
+                      }}
                       className="col-span-2 rounded border border-slate-300 px-2 py-1 font-mono uppercase"
                     />
                     <select
                       value={h.frequency}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setHeadsDirty(true)
                         setHeads((p) => p.map((x, i) => (i === idx ? { ...x, frequency: e.target.value as FeeHead['frequency'] } : x)))
-                      }
+                      }}
                       className="col-span-2 rounded border border-slate-300 bg-white px-1.5 py-1"
                     >
-                      <option value="ANNUAL">Annual</option>
-                      <option value="ONE_TIME">One-Time</option>
-                      <option value="REFUNDABLE">Refundable</option>
+                      {FEE_FREQUENCY_OPTIONS.map((f) => (
+                        <option key={f.value} value={f.value}>{f.label}</option>
+                      ))}
                     </select>
                     <button
                       type="button"
-                      onClick={() => setHeads((p) => p.filter((_, i) => i !== idx))}
+                      onClick={() => { setHeadsDirty(true); setHeads((p) => p.filter((_, i) => i !== idx)) }}
                       className="col-span-1 text-red-500 flex justify-center"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -895,10 +1016,9 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                     <label className="block font-semibold text-slate-700 mb-1">Study Year</label>
                     <select value={bulkStudyYear} onChange={(e) => setBulkStudyYear(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
                       <option value="ALL">All Years</option>
-                      <option value="1">Year 1 (Sem 1–2)</option>
-                      <option value="2">Year 2 (Sem 3–4)</option>
-                      <option value="3">Year 3 (Sem 5–6)</option>
-                      <option value="4">Year 4 (Sem 7–8)</option>
+                      {getStudyYearOptionsForLevel(feeMasters, 'ALL').map((y) => (
+                        <option key={y} value={String(y)}>Year {y}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="md:col-span-2 flex items-center gap-2 pb-1.5">

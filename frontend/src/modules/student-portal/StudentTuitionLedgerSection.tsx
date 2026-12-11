@@ -13,6 +13,7 @@ import {
 import { supabase } from '@/services/supabase'
 import { cn } from '@/utils/cn'
 import type { PublicPaymentConfig } from '@/modules/front-office/challanPrint'
+import { resolveInstitutionFeeMasters, type InstitutionFeeMasters } from '@/modules/front-office/feeMasterHelpers'
 import {
   printBankFeeDemandLetterPdf,
   type DemandLetterAllocation,
@@ -64,6 +65,25 @@ export function StudentTuitionLedgerSection({
   const [accMode, setAccMode] = useState<SubsidyAccountingMode>('COLLEGE_OFFSET')
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const { data: rawMasters } = useQuery<Partial<InstitutionFeeMasters> | null>({
+    queryKey: ['institution_fee_masters', institutionId],
+    enabled: Boolean(institutionId),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('institution_fee_masters')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .maybeSingle()
+      if (error) return null
+      return (data as Partial<InstitutionFeeMasters> | null) ?? null
+    },
+  })
+  const tenantSubsidySchemes = useMemo(
+    () => resolveInstitutionFeeMasters(rawMasters).subsidy_schemes_json,
+    [rawMasters]
+  )
 
   const { data: ledger, isLoading } = useQuery<StudentTuitionLedgerResponse | null>({
     queryKey: ['student_tuition_fee_ledger', institutionId, studentId || '', previewUsn || ''],
@@ -327,7 +347,7 @@ export function StudentTuitionLedgerSection({
           type="button"
           onClick={() => {
             setClaimFormMode((m) => (m === 'SUBSIDY' ? 'NONE' : 'SUBSIDY'))
-            setProviderName(SUBSIDY_SCHEME_PRESETS[0])
+            setProviderName(tenantSubsidySchemes[0]?.name ?? SUBSIDY_SCHEME_PRESETS[0])
           }}
           className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
         >
