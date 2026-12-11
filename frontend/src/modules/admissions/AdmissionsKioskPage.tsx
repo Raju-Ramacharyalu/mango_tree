@@ -90,7 +90,7 @@ export function AdmissionsKioskPage() {
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [parentPhone, setParentPhone] = useState('')
-  const [city, setCity] = useState('Bengaluru')
+  const [city, setCity] = useState('')
   const [admissionQuota, setAdmissionQuota] = useState('CET')
   const [qualifyingPct, setQualifyingPct] = useState('')
   const [entranceRank, setEntranceRank] = useState('')
@@ -134,8 +134,9 @@ export function AdmissionsKioskPage() {
   useEffect(() => {
     if (ctx && ctx.institutions.length > 0 && !targetInstitutionId) {
       setTargetInstitutionId(ctx.institutions[0].id)
+      if (!city && ctx.institutions[0].city) setCity(ctx.institutions[0].city)
     }
-  }, [ctx, targetInstitutionId])
+  }, [ctx, targetInstitutionId, city])
 
   const selectedInst = useMemo(
     () => ctx?.institutions.find((i) => i.id === targetInstitutionId) ?? ctx?.institutions[0] ?? null,
@@ -369,7 +370,7 @@ export function AdmissionsKioskPage() {
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-indigo-950">
-                    KCET / COMEDK / PGCET Cutoff &amp; Fee Estimator
+                    Entrance Cutoff &amp; Fee Estimator
                   </p>
                   <p className="text-[11px] text-indigo-800/80">
                     Enter your rank to check eligible branches &amp; Year-1 annual fees instantly
@@ -391,9 +392,10 @@ export function AdmissionsKioskPage() {
             institutionName={selectedInst.short_name || selectedInst.name}
             defaultAcademicYear={ctx.default_academic_year}
             onBack={() => setStep('LANE')}
-            onProceedWithSelection={({ examType, quotaValue, rank, branchCode, isManagementRoute }) => {
+            onProceedWithSelection={({ examType, quotaValue, rank, branchCode, isManagementRoute, entryLevel: selectedEntry }) => {
               setLane(isManagementRoute ? 'AMBER_MANAGEMENT' : 'BLUE_EXPLORE')
-              if (examType === 'PGCET') setEntryLevel('PG_DEGREE')
+              if (selectedEntry) setEntryLevel(selectedEntry)
+                else if (examType === 'PGCET' || examType === 'GATE_PG' || examType === 'CAT_MAT') setEntryLevel('PG_DEGREE')
               else if (examType === 'DCET') setEntryLevel('UG_DIPLOMA')
               else setEntryLevel('UG_PUC')
               setAdmissionQuota(quotaValue)
@@ -560,7 +562,7 @@ export function AdmissionsKioskPage() {
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  {entryLevel === 'PG_DEGREE' ? 'PGCET / KMAT / MAT Rank' : entryLevel === 'UG_DIPLOMA' ? 'DCET Rank' : 'KCET / COMEDK Rank'}
+                  Entrance Exam Rank / Score
                 </label>
                 <input
                   value={entranceRank}

@@ -34,7 +34,7 @@ export const DOCUMENT_ITEMS: ReadonlyArray<{ key: keyof AdmissionDocumentsCheckl
   { key: 'puc_or_diploma', label: '12th / PUC / Diploma Marks', required: true },
   { key: 'tc', label: 'Transfer Certificate (TC)' },
   { key: 'migration', label: 'Migration / Study Cert.' },
-  { key: 'allotment_order', label: 'CET / COMEDK / Merit Order' },
+  { key: 'allotment_order', label: 'Counselling / Entrance Allotment Order' },
   { key: 'caste_income', label: 'Caste / Income Cert.' },
   { key: 'photos', label: 'Passport Photos', required: true },
   { key: 'id_proof', label: 'Photo ID Proof', required: true },

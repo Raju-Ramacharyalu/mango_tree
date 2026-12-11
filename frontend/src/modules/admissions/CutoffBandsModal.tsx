@@ -1,23 +1,28 @@
 import { getDefaultAcademicYear } from '@/utils/academicYear'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Calculator,
   CheckCircle2,
   Plus,
+  Sliders,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import {
-  CUTOFF_CATEGORY_OPTIONS,
-  CUTOFF_EXAM_OPTIONS,
   type CutoffBandRow,
   type CutoffCategoryCode,
   type CutoffExamType,
 } from './cutoffEstimatorHelpers'
+import { AdmissionsMastersPanel } from './AdmissionsMastersPanel'
+import {
+  normalizeAdmissionCode,
+  resolveInstitutionAdmissionsMasters,
+  type InstitutionAdmissionsMasters,
+} from './admissionsMasterHelpers'
 
 interface ProgramOption {
   id: string
@@ -43,11 +48,12 @@ export function CutoffBandsModal({
 }: Props) {
   const queryClient = useQueryClient()
   const [ay, setAy] = useState(academicYear || getDefaultAcademicYear())
-  const [examFilter, setExamFilter] = useState<'ALL' | CutoffExamType>('ALL')
+  const [modalTab, setModalTab] = useState<'CUTOFFS' | 'MASTERS'>('CUTOFFS')
+  const [examFilter, setExamFilter] = useState<string>('ALL')
   const [showAdd, setShowAdd] = useState(false)
   const [progId, setProgId] = useState('')
-  const [examType, setExamType] = useState<CutoffExamType>('KCET')
-  const [category, setCategory] = useState<CutoffCategoryCode>('GM')
+  const [examType, setExamType] = useState<CutoffExamType>('')
+  const [category, setCategory] = useState<CutoffCategoryCode>('')
   const [roundLabel, setRoundLabel] = useState('R2 Closing')
   const [openRank, setOpenRank] = useState('')
   const [closeRank, setCloseRank] = useState('')
@@ -55,6 +61,46 @@ export function CutoffBandsModal({
   const [otherFee, setOtherFee] = useState('0')
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const { data: rawMasters } = useQuery<Partial<InstitutionAdmissionsMasters> | null>({
+    queryKey: ['institution_admissions_masters', institutionId],
+    enabled: Boolean(institutionId),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('institution_admissions_masters')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .maybeSingle()
+      if (error) return null
+      return (data as Partial<InstitutionAdmissionsMasters> | null) ?? null
+    },
+  })
+
+  const admissionsMasters = useMemo(() => resolveInstitutionAdmissionsMasters(rawMasters), [rawMasters])
+  const isMastersPersisted = Boolean(rawMasters?.institution_id)
+  const examOptions = useMemo(
+    () =>
+      admissionsMasters.entrance_exams_json.map((e) => ({
+        id: e.code,
+        label: e.label,
+        quotaValue: e.quota_value,
+      })),
+    [admissionsMasters.entrance_exams_json]
+  )
+  const categoryOptions = useMemo(
+    () => admissionsMasters.seat_categories_json.map((c) => ({ id: c.code, label: c.label })),
+    [admissionsMasters.seat_categories_json]
+  )
+
+  useEffect(() => {
+    if (examOptions.length > 0 && (!examType || (examType !== '__CUSTOM__' && !examOptions.some((o) => o.id === examType)))) {
+      setExamType(examOptions[0].id)
+    }
+    if (categoryOptions.length > 0 && (!category || (category !== '__CUSTOM__' && !categoryOptions.some((c) => c.id === category)))) {
+      setCategory(categoryOptions[0].id)
+    }
+  }, [examOptions, categoryOptions, examType, category])
 
   const { data: programs = [] } = useQuery<ProgramOption[]>({
     queryKey: ['cutoff_modal_programs', institutionId],
@@ -102,7 +148,7 @@ export function CutoffBandsModal({
     },
     onSuccess: (res) => {
       setErrorMsg(null)
-      setNotice(`Seeded ${res.inserted_count} Karnataka KCET / COMEDK / PGCET reference cutoff bands for AY ${ay}.`)
+      setNotice(`Seeded ${res.inserted_count} reference cutoff band(s) for AY ${ay} using your active institution preset.`)
       invalidate()
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to seed cutoffs'),
@@ -115,14 +161,18 @@ export function CutoffBandsModal({
       const closing = parseInt(closeRank, 10)
       if (!Number.isFinite(closing) || closing <= 0) throw new Error('Enter a valid positive closing rank.')
       const opening = openRank.trim() ? parseInt(openRank, 10) : null
+      const resolvedEx = normalizeAdmissionCode(examType)
+      const resolvedCat = normalizeAdmissionCode(category)
+      if (resolvedEx.length < 2) throw new Error('Select or enter a valid Entrance Exam code.')
+      if (resolvedCat.length < 1) throw new Error('Select or enter a valid Category code.')
 
       const { error } = await supabase.from('admission_cutoff_bands').upsert(
         {
           institution_id: institutionId,
           academic_year: ay,
           program_id: targetProg,
-          exam_type: examType,
-          category_code: category,
+          exam_type: normalizeAdmissionCode(examType),
+          category_code: normalizeAdmissionCode(category),
           round_label: roundLabel.trim() || 'R2 Closing',
           opening_rank: opening && opening > 0 ? opening : null,
           closing_rank: closing,
@@ -171,7 +221,7 @@ export function CutoffBandsModal({
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
               <Calculator className="h-4 w-4 text-indigo-600" />
-              KCET / COMEDK / PGCET Cutoff Bands — {institutionName}
+              Entrance Cutoff & Fee Bands — {institutionName}
             </h3>
             <p className="text-xs text-slate-500">
               Drives the live Self-Service Kiosk Rank &amp; Fee Estimator (pulls official Year-1 fees from Fee
@@ -182,6 +232,46 @@ export function CutoffBandsModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <div className="px-5 pt-3 pb-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setModalTab('CUTOFFS')}
+              className={`rounded px-3 py-1.5 font-bold transition ${
+                modalTab === 'CUTOFFS' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Cutoff Bands ({rows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab('MASTERS')}
+              className={`inline-flex items-center gap-1 rounded px-3 py-1.5 font-bold transition ${
+                modalTab === 'MASTERS' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" /> Admissions &amp; Kiosk Masters ({examOptions.length} Exams)
+            </button>
+          </div>
+          {!isMastersPersisted && (
+            <span className="rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+              Starter Preset Active — Customize in Masters Tab
+            </span>
+          )}
+        </div>
+
+        {modalTab === 'MASTERS' ? (
+          <div className="p-5 overflow-y-auto flex-1">
+            <AdmissionsMastersPanel
+              institutionId={institutionId}
+              masters={admissionsMasters}
+              isPersisted={isMastersPersisted}
+              canManage={canManage}
+            />
+          </div>
+        ) : (
+
 
         <div className="p-4 space-y-3 overflow-y-auto flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -197,7 +287,7 @@ export function CutoffBandsModal({
                 className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
               >
                 <option value="ALL">All Exams ({rows.length})</option>
-                {CUTOFF_EXAM_OPTIONS.map((o) => (
+                {examOptions.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.id}
                   </option>
@@ -214,7 +304,7 @@ export function CutoffBandsModal({
                   className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {seedMutation.isPending ? 'Seeding...' : 'Auto-Seed KA Reference Cutoffs'}
+                  {seedMutation.isPending ? 'Seeding...' : 'Auto-Seed Reference Cutoffs'}
                 </button>
                 <button
                   type="button"
@@ -267,7 +357,7 @@ export function CutoffBandsModal({
                   onChange={(e) => setExamType(e.target.value as CutoffExamType)}
                   className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                 >
-                  {CUTOFF_EXAM_OPTIONS.map((o) => (
+                  {examOptions.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.id}
                     </option>
@@ -281,7 +371,7 @@ export function CutoffBandsModal({
                   onChange={(e) => setCategory(e.target.value as CutoffCategoryCode)}
                   className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                 >
-                  {CUTOFF_CATEGORY_OPTIONS.map((c) => (
+                  {categoryOptions.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.id}
                     </option>
@@ -363,7 +453,7 @@ export function CutoffBandsModal({
                   ) : filtered.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                        No cutoff bands saved for AY {ay} yet. Click <strong>Auto-Seed KA Reference Cutoffs</strong>{' '}
+                        No cutoff bands saved for AY {ay} yet. Click <strong>Auto-Seed Reference Cutoffs</strong>{' '}
                         above to populate all open branches in one click.
                       </td>
                     </tr>
@@ -410,6 +500,7 @@ export function CutoffBandsModal({
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   )

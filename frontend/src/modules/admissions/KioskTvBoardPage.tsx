@@ -169,7 +169,7 @@ export function KioskTvBoardPage() {
 
           <div className="w-full space-y-2 text-left text-xs">
             <div className="rounded-lg bg-emerald-950/70 border border-emerald-500/40 px-3 py-2">
-              <strong className="text-emerald-300">Green Lane (G):</strong> KEA / COMEDK / PGCET / Merit Seat Allotted —
+              <strong className="text-emerald-300">Green Lane (G):</strong> Counselling / Entrance / Merit Seat Allotted —
               Priority Verification
             </div>
             <div className="rounded-lg bg-sky-950/70 border border-sky-500/40 px-3 py-2">

@@ -1,4 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { supabase } from '@/services/supabase'
+import { resolveInstitutionAdmissionsMasters, type InstitutionAdmissionsMasters } from './admissionsMasterHelpers'
 import { Check, Copy, ExternalLink, Monitor, Printer, QrCode, X } from 'lucide-react'
 import type { AdmissionsGroupScope } from './types'
 import {
@@ -23,9 +26,36 @@ export function KioskStandeeModal({ scope, activeInstitutionId, onClose }: Props
   const [selectedInstId, setSelectedInstId] = useState(activeInstitutionId || scope.institutions[0]?.id || '')
   const [defaultRound, setDefaultRound] = useState<KioskCounsellingRound>('ROUND_1')
   const [headline, setHeadline] = useState('ZERO-WAIT ADMISSIONS SELF-REGISTRATION')
-  const [subheadline, setSubheadline] = useState('KCET / COMEDK / PGCET / Degree Admissions — Scan & Get Instant Token')
+  const [subheadline, setSubheadline] = useState('Admissions Open — Scan QR to Check Cutoffs, Fees & Get Instant Token')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [printing, setPrinting] = useState(false)
+
+  const { data: rawAdmMasters } = useQuery<Partial<InstitutionAdmissionsMasters> | null>({
+    queryKey: ['institution_admissions_masters', selectedInstId],
+    enabled: Boolean(selectedInstId),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('institution_admissions_masters')
+        .select('*')
+        .eq('institution_id', selectedInstId)
+        .maybeSingle()
+      if (error) return null
+      return (data as Partial<InstitutionAdmissionsMasters> | null) ?? null
+    },
+  })
+
+  useEffect(() => {
+    if (rawAdmMasters) {
+      const resolved = resolveInstitutionAdmissionsMasters(rawAdmMasters)
+      if (resolved.kiosk_branding_json.standee_headline) {
+        setHeadline(resolved.kiosk_branding_json.standee_headline)
+      }
+      if (resolved.kiosk_branding_json.standee_subheadline) {
+        setSubheadline(resolved.kiosk_branding_json.standee_subheadline)
+      }
+    }
+  }, [rawAdmMasters])
 
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const selectedInst = scope.institutions.find((i) => i.id === selectedInstId) ?? scope.institutions[0]

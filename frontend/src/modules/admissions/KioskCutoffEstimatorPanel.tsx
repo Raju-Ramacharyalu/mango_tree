@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -22,11 +22,16 @@ import {
   type EstimatedBranchMatch,
   type KioskFeeStructureLite,
 } from './cutoffEstimatorHelpers'
+import {
+  resolveInstitutionAdmissionsMasters,
+  type InstitutionAdmissionsMasters,
+} from './admissionsMasterHelpers'
 
 interface EstimatorApiResponse {
   academic_year: string
   cutoffs: CutoffBandRow[]
   fee_structures: KioskFeeStructureLite[]
+  admissions_masters?: Partial<InstitutionAdmissionsMasters> | null
 }
 
 interface Props {
@@ -40,6 +45,7 @@ interface Props {
     rank: string
     branchCode: string
     isManagementRoute: boolean
+    entryLevel?: 'UG_PUC' | 'UG_DIPLOMA' | 'PG_DEGREE'
   }) => void
 }
 
@@ -50,8 +56,8 @@ export function KioskCutoffEstimatorPanel({
   onBack,
   onProceedWithSelection,
 }: Props) {
-  const [examType, setExamType] = useState<CutoffExamType>('KCET')
-  const [categoryCode, setCategoryCode] = useState<CutoffCategoryCode>('GM')
+  const [examType, setExamType] = useState<CutoffExamType>('')
+  const [categoryCode, setCategoryCode] = useState<CutoffCategoryCode>('')
   const [rankInput, setRankInput] = useState('')
 
   const { data, isLoading, error } = useQuery<EstimatorApiResponse>({
@@ -74,20 +80,67 @@ export function KioskCutoffEstimatorPanel({
     return Number.isFinite(n) && n > 0 ? n : null
   }, [rankInput])
 
+  const masters = useMemo(
+    () => resolveInstitutionAdmissionsMasters(data?.admissions_masters),
+    [data?.admissions_masters]
+  )
+
+  const examOptions = useMemo(() => {
+    const list = masters.entrance_exams_json.map((e) => ({
+      id: e.code,
+      label: e.label,
+      quotaValue: e.quota_value || e.code,
+      entryLevel: e.entry_level,
+    }))
+    for (const c of data?.cutoffs ?? []) {
+      if (c.exam_type && !list.some((x) => x.id === c.exam_type)) {
+        list.push({ id: c.exam_type, label: c.exam_type, quotaValue: c.exam_type, entryLevel: 'UG_PUC' })
+      }
+    }
+    return list.length > 0
+      ? list
+      : CUTOFF_EXAM_OPTIONS.map((o) => ({ ...o, entryLevel: 'UG_PUC' as const }))
+  }, [masters.entrance_exams_json, data?.cutoffs])
+
+  const categoryOptions = useMemo(() => {
+    const list = masters.seat_categories_json.map((c) => ({ id: c.code, label: c.label }))
+    for (const c of data?.cutoffs ?? []) {
+      if (c.category_code && !list.some((x) => x.id === c.category_code)) {
+        list.push({ id: c.category_code, label: c.category_code })
+      }
+    }
+    return list.length > 0 ? list : CUTOFF_CATEGORY_OPTIONS.map((c) => ({ ...c }))
+  }, [masters.seat_categories_json, data?.cutoffs])
+
+  useEffect(() => {
+    if (examOptions.length > 0 && !examOptions.some((o) => o.id === examType)) {
+      const withCutoffs = examOptions.find((o) => (data?.cutoffs ?? []).some((c) => c.exam_type === o.id))
+      setExamType((withCutoffs ?? examOptions[0]).id)
+    }
+  }, [examOptions, examType, data?.cutoffs])
+
+  useEffect(() => {
+    if (categoryOptions.length > 0 && !categoryOptions.some((c) => c.id === categoryCode)) {
+      setCategoryCode(categoryOptions[0].id)
+    }
+  }, [categoryOptions, categoryCode])
+
   const matches = useMemo<EstimatedBranchMatch[]>(() => {
-    if (!data) return []
+    if (!data || !examType) return []
     return evaluateRankMatches({
       rank: parsedRank,
       examType,
-      categoryCode,
+      categoryCode: categoryCode || categoryOptions[0]?.id || 'ALL',
       cutoffs: data.cutoffs ?? [],
       feeStructures: data.fee_structures ?? [],
+      examOptions: masters.entrance_exams_json,
+      categoryOptions: masters.seat_categories_json,
     })
-  }, [data, parsedRank, examType, categoryCode])
+  }, [data, parsedRank, examType, categoryCode, categoryOptions, masters])
 
   const strongCount = matches.filter((m) => m.band === 'HIGH').length
   const borderlineCount = matches.filter((m) => m.band === 'BORDERLINE').length
-  const examMeta = CUTOFF_EXAM_OPTIONS.find((e) => e.id === examType) ?? CUTOFF_EXAM_OPTIONS[0]
+  const examMeta = examOptions.find((e) => e.id === examType) ?? examOptions[0]
 
   return (
     <div className="rounded-2xl bg-white shadow-xl p-5 space-y-4 text-xs">
@@ -122,7 +175,7 @@ export function KioskCutoffEstimatorPanel({
             onChange={(e) => setExamType(e.target.value as CutoffExamType)}
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-900"
           >
-            {CUTOFF_EXAM_OPTIONS.map((opt) => (
+            {examOptions.map((opt) => (
               <option key={opt.id} value={opt.id}>
                 {opt.label}
               </option>
@@ -137,7 +190,7 @@ export function KioskCutoffEstimatorPanel({
             onChange={(e) => setCategoryCode(e.target.value as CutoffCategoryCode)}
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-900"
           >
-            {CUTOFF_CATEGORY_OPTIONS.map((c) => (
+            {categoryOptions.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.label}
               </option>
@@ -252,6 +305,7 @@ export function KioskCutoffEstimatorPanel({
                           rank: rankInput,
                           branchCode: m.program_code,
                           isManagementRoute: m.band === 'DIRECT_OPTION',
+                          entryLevel: examMeta?.entryLevel,
                         })
                       }
                       className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
@@ -267,8 +321,7 @@ export function KioskCutoffEstimatorPanel({
           </div>
 
           <p className="text-[10px] text-slate-400 leading-snug">
-            Note: Cutoff bands are indicative references based on prior counselling rounds; actual allotment depends on
-            KEA / COMEDK official counselling. Year-1 fee estimates exclude optional hostel/transport.
+            Note: {masters.kiosk_branding_json.estimator_disclaimer}
           </p>
         </div>
       )}

@@ -359,7 +359,7 @@ export function NewEnquiryModal({
             </div>
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Entrance Rank (CET/COMEDK/PGCET)</label>
+            <label className="block font-semibold text-slate-700 mb-1">Entrance Exam Rank / Score</label>
             <input
               value={entranceRank}
               onChange={(e) => setEntranceRank(e.target.value)}

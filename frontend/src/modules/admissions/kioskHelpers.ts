@@ -17,7 +17,7 @@ export const KIOSK_LANE_META: Record<
   GREEN_ALLOTTED: {
     prefix: 'G',
     shortLabel: 'Green · Seat Allotted',
-    title: 'Seat Allotted (KEA / COMEDK / PGCET / Merit)',
+    title: 'Seat Allotted (Counselling / Entrance / Merit)',
     subtitle: 'Fast-track document verification, fee payment & instant Temporary ID card',
     badgeCls: 'bg-emerald-100 text-emerald-900 border border-emerald-300',
     cardCls: 'border-emerald-400 bg-emerald-50/70 hover:bg-emerald-50 text-emerald-950',
@@ -44,10 +44,10 @@ export const KIOSK_LANE_META: Record<
 }
 
 export const COUNSELLING_ROUND_OPTIONS: ReadonlyArray<{ id: KioskCounsellingRound; label: string }> = [
-  { id: 'ROUND_1', label: 'KA Counselling — Round 1' },
-  { id: 'ROUND_2', label: 'KA Counselling — Round 2' },
-  { id: 'ROUND_3_EXTENDED', label: 'KA Counselling — Round 3 / Extended' },
-  { id: 'DIRECT', label: 'Direct / Management / BU Merit' },
+  { id: 'ROUND_1', label: 'Counselling — Round 1' },
+  { id: 'ROUND_2', label: 'Counselling — Round 2' },
+  { id: 'ROUND_3_EXTENDED', label: 'Counselling — Round 3 / Extended' },
+  { id: 'DIRECT', label: 'Direct / Management / Merit' },
   { id: 'WALK_IN', label: 'General Campus Walk-In' },
 ]
 

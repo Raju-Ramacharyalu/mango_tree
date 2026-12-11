@@ -1,6 +1,8 @@
-export type CutoffExamType = 'KCET' | 'COMEDK' | 'PGCET' | 'DCET' | 'MANAGEMENT'
+import type { EntranceExamOption, SeatCategoryOption } from './admissionsMasterHelpers'
 
-export type CutoffCategoryCode = 'GM' | '1G' | '2AG' | '2BG' | '3AG' | '3BG' | 'SCG' | 'STG' | 'SNQ' | 'ALL'
+export type CutoffExamType = string
+
+export type CutoffCategoryCode = string
 
 export type RankMatchBand = 'HIGH' | 'BORDERLINE' | 'STRETCH' | 'DIRECT_OPTION'
 
@@ -102,13 +104,29 @@ export const MATCH_BAND_META: Record<RankMatchBand, { label: string; badgeCls: s
   },
 }
 
-function mapExamAndCategoryToRoute(examType: CutoffExamType, category: CutoffCategoryCode): string[] {
-  if (category === 'SNQ') return ['SNQ', 'KCET']
-  if (examType === 'KCET') return ['KCET']
-  if (examType === 'COMEDK') return ['COMEDK']
-  if (examType === 'PGCET') return ['PGCET']
-  if (examType === 'DCET') return ['LATERAL', 'KCET']
-  return ['MANAGEMENT']
+function mapExamAndCategoryToRoute(
+  examType: CutoffExamType,
+  category: CutoffCategoryCode,
+  examFeeRoutes?: string[],
+  categoryRouteOverride?: string
+): string[] {
+  const out: string[] = []
+  const pushUnique = (v?: string) => {
+    const clean = (v ?? '').trim().toUpperCase()
+    if (clean && !out.includes(clean)) out.push(clean)
+  }
+  pushUnique(categoryRouteOverride)
+  if (category.toUpperCase() === 'SNQ') pushUnique('SNQ')
+  for (const r of examFeeRoutes ?? []) pushUnique(r)
+  const ex = examType.toUpperCase()
+  if (ex === 'DCET') {
+    pushUnique('LATERAL')
+    pushUnique('KCET')
+  } else {
+    pushUnique(ex)
+  }
+  if (out.length === 0) pushUnique('MANAGEMENT')
+  return out
 }
 
 export function resolveAnnualFeeEstimate(params: {
@@ -119,8 +137,10 @@ export function resolveAnnualFeeEstimate(params: {
   cutoffTuitionFee: number | null
   cutoffOtherFee: number
   feeStructures: KioskFeeStructureLite[]
+  examFeeRoutes?: string[]
+  categoryRouteOverride?: string
 }): { total: number | null; sourceLabel: string; heads: Array<{ label: string; amount: number }> } {
-  const routes = mapExamAndCategoryToRoute(params.examType, params.category)
+  const routes = mapExamAndCategoryToRoute(params.examType, params.category, params.examFeeRoutes, params.categoryRouteOverride)
   const lvl = params.programLevel.toUpperCase()
 
   for (const route of routes) {
@@ -180,6 +200,8 @@ export function evaluateRankMatches(params: {
   categoryCode: CutoffCategoryCode
   cutoffs: CutoffBandRow[]
   feeStructures: KioskFeeStructureLite[]
+  examOptions?: EntranceExamOption[]
+  categoryOptions?: SeatCategoryOption[]
 }): EstimatedBranchMatch[] {
   const activeForExam = params.cutoffs.filter((c) => c.is_active && c.exam_type === params.examType)
   const byProgram = new Map<string, CutoffBandRow[]>()
@@ -193,13 +215,17 @@ export function evaluateRankMatches(params: {
   for (const [programId, rows] of byProgram.entries()) {
     const exactCat = rows.find((r) => r.category_code === params.categoryCode)
     const chosen =
-      exactCat ?? rows.find((r) => r.category_code === 'GM') ?? rows.find((r) => r.category_code === 'ALL') ?? rows[0]
+      exactCat ??
+      rows.find((r) => ['GM', 'GEN', 'OPEN', 'OC', 'ALL'].includes(r.category_code.toUpperCase())) ??
+      rows[0]
     if (!chosen) continue
 
     const usedFallback = !exactCat && chosen.category_code !== params.categoryCode
     const band: RankMatchBand =
       params.rank && params.rank > 0 ? classifyRankChance(params.rank, chosen.closing_rank) : 'HIGH'
 
+    const examCfg = (params.examOptions ?? []).find((e) => e.code.toUpperCase() === params.examType.toUpperCase())
+    const catCfg = (params.categoryOptions ?? []).find((c) => c.code.toUpperCase() === params.categoryCode.toUpperCase())
     const fee = resolveAnnualFeeEstimate({
       programId,
       programLevel: chosen.program_level,
@@ -208,6 +234,8 @@ export function evaluateRankMatches(params: {
       cutoffTuitionFee: chosen.annual_tuition_fee,
       cutoffOtherFee: chosen.annual_other_fee,
       feeStructures: params.feeStructures,
+      examFeeRoutes: examCfg?.fee_routes,
+      categoryRouteOverride: catCfg?.fee_route_override,
     })
 
     results.push({
