@@ -307,6 +307,8 @@ export function SemesterPromotionTab({
       setOverrideReason('')
       queryClient.invalidateQueries({ queryKey: ['student_promotion_logs', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['front_office_students', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['bos_readmission_candidates', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_progression_and_equivalences', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Promotion commit failed'),
   })

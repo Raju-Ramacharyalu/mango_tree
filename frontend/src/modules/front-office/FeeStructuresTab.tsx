@@ -286,6 +286,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
       setConcessionReason('')
       setNotice(`Assigned fee card: ${summary}.`)
       queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+      queryClient.invalidateQueries({ queryKey: ['student_tuition_fee_ledger', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Assignment failed'),
   })
@@ -388,6 +389,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
         `Bulk assigned "${res.tplName}" (${TENURE_BADGE_LABELS[assignTenurePlan] ?? assignTenurePlan}) to ${res.totalAssigned} student(s) with ${res.totalInstallments} scheduled installment(s).`
       )
       queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+      queryClient.invalidateQueries({ queryKey: ['student_tuition_fee_ledger', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Bulk cohort assignment failed'),
   })
@@ -411,6 +413,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
       setErrorMsg(null)
       setNotice(`FIFO payment posted (${res.status} · Total Paid: ₹${Number(res.amount_paid_total).toLocaleString('en-IN')}).`)
       queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+      queryClient.invalidateQueries({ queryKey: ['student_tuition_fee_ledger', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['student_tuition_fee_ledger_drawer', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Payment recording failed'),

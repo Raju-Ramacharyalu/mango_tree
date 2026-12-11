@@ -134,7 +134,7 @@ export function DataManagementPage() {
       setCommitResult(res)
       queryClient.invalidateQueries({ queryKey: ['migration-jobs', targetInstitutionId] })
       queryClient.invalidateQueries({ queryKey: ['reconciliation-stats', targetInstitutionId] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-institution'] })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : (typeof err === 'object' && err !== null && 'message' in err ? String((err as { message: unknown }).message) : 'Commit failed'))
     } finally {

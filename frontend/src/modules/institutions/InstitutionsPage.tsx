@@ -186,7 +186,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
       setSaveNotice('Institutional profile saved.')
       queryClient.invalidateQueries({ queryKey: ['institution-detail', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['institutions'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-institution'] })
     },
   })
 
@@ -206,7 +206,7 @@ function InstitutionSettingsView({ institutionId }: { institutionId: string }) {
     onSuccess: () => {
       setDefaultsNotice('Academic defaults updated.')
       queryClient.invalidateQueries({ queryKey: ['institution-settings', institutionId] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-institution'] })
     },
   })
 
@@ -644,7 +644,7 @@ export function InstitutionsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['institutions'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-institution'] })
       setModalOpen(false)
     },
     onError: (err) => setFormError(err instanceof Error ? err.message : 'Failed to save institution'),
@@ -658,7 +658,7 @@ export function InstitutionsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['institutions'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-institution'] })
     },
   })
 

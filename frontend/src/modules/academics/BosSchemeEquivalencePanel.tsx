@@ -334,6 +334,8 @@ export function BosSchemeEquivalencePanel({
       queryClient.invalidateQueries({ queryKey: ['bos_readmission_candidates', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['student_promotion_logs', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['front_office_students', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_progression_and_equivalences', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_portal_snapshot', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Cross-scheme readmission failed'),
   })
