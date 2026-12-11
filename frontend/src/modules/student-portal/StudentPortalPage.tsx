@@ -37,6 +37,7 @@ import {
   printStudentHallTicket,
 } from './portal/studentPortalPrint'
 import { StudentResultsPanel } from './portal/StudentResultsPanel'
+import { StudentProgressionCard } from './StudentProgressionCard'
 
 const StudentGrowthGoalsPanel = lazy(() =>
   import('./StudentGrowthGoalsPanel').then((m) => ({ default: m.StudentGrowthGoalsPanel }))
@@ -487,6 +488,9 @@ export function StudentPortalPage() {
                     onNavigateAction={handleStudentCalAction}
                   />
                 )}
+                {activeInstitutionId && stu?.id && (
+                  <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} compact />
+                )}
                 <div className="rounded-3xl bg-white p-4 shadow-sm border border-slate-100 space-y-4">
                   <div className="flex items-center gap-3.5">
                     <div className="h-14 w-14 rounded-full bg-amber-200 overflow-hidden flex items-center justify-center font-extrabold text-xl text-amber-800 shrink-0">
@@ -771,6 +775,10 @@ export function StudentPortalPage() {
                     programCodes={stu?.program_code ? [stu.program_code] : []}
               onNavigateAction={handleStudentCalAction}
             />
+          )}
+
+          {activeInstitutionId && stu?.id && (
+            <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} />
           )}
 
           <div className="grid grid-cols-3 md:grid-cols-9 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">

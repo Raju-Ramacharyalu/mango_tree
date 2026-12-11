@@ -690,6 +690,11 @@ export function ObeMentoringTab({ institutionId, institutionName, cycle, canMana
                             Focus: {s.failed_course_codes.join(', ')}
                           </p>
                         )}
+                        {(s.open_backlogs >= 3 || s.failed_courses >= 3) && (
+                          <span className="inline-block mt-1 rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[9px] font-extrabold text-red-900">
+                            VTU Year-Back Risk ({Math.max(s.open_backlogs, s.failed_courses)} Backlogs · Watch 16-Cr Cap)
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-center font-mono text-[11px]">
                         {s.ia1_avg_pct != null ? (

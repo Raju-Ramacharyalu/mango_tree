@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRightCircle,
+  ArrowRightLeft,
+  Sparkles,
   CheckCircle2,
   AlertTriangle,
   ShieldAlert,
@@ -17,6 +19,7 @@ import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { AcademicPeriod, Program } from '@/types/academics'
 import { cn } from '@/utils/cn'
+import { BosSchemeEquivalencePanel } from './BosSchemeEquivalencePanel'
 
 interface PromotionRuleRow {
   id: string
@@ -127,7 +130,7 @@ export function SemesterPromotionTab({
   const queryClient = useQueryClient()
   const { activeAcademicYear, session } = useAppStore()
 
-  const [subTab, setSubTab] = useState<'RUN' | 'RULES'>('RUN')
+  const [subTab, setSubTab] = useState<'RUN' | 'RULES' | 'BOS_EQUIV'>('RUN')
 
   // Promotion Run state
   const [programId, setProgramId] = useState('')
@@ -308,6 +311,27 @@ export function SemesterPromotionTab({
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Promotion commit failed'),
   })
 
+  const seedVtuRulesMutation = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.rpc('seed_vtu_progression_rules_atomic', {
+        p_institution_id: institutionId,
+        p_scheme_batch: 2025,
+      })
+      if (error) throw error
+      return data as { inserted_count: number; scheme_batch: number }
+    },
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      setNotice(
+        res.inserted_count > 0
+          ? `Seeded ${res.inserted_count} standard VTU ${res.scheme_batch} Autonomous 16-credit vertical progression rule(s).`
+          : 'Standard VTU 16-credit vertical progression rules are already active.'
+      )
+      queryClient.invalidateQueries({ queryKey: ['promotion_rules', institutionId] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to seed VTU rules'),
+  })
+
   const saveRuleMutation = useMutation({
     mutationFn: async () => {
       if (!ruleForm.rule_name.trim()) throw new Error('Rule name is required.')
@@ -437,6 +461,17 @@ export function SemesterPromotionTab({
             <Sliders className="h-3.5 w-3.5" />
             Configure Vertical Rules ({rules.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('BOS_EQUIV')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium',
+              subTab === 'BOS_EQUIV' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            BOS Equivalence &amp; Readmission
+          </button>
         </div>
       </div>
 
@@ -451,6 +486,16 @@ export function SemesterPromotionTab({
         </div>
       )}
 
+      {subTab === 'BOS_EQUIV' && (
+        <BosSchemeEquivalencePanel
+          institutionId={institutionId}
+          academicYear={targetAy.trim() || activeAcademicYear || '2026-27'}
+          programs={programs}
+          periods={periods}
+          canManage={canManage}
+        />
+      )}
+
       {/* SUB-TAB 2: CONFIGURABLE VERTICAL PROGRESSION RULES */}
       {subTab === 'RULES' && (
         <div className="space-y-4">
@@ -461,6 +506,16 @@ export function SemesterPromotionTab({
               max failed credits, min credits / %, and mandatory prior-year clearance).
             </p>
             {canManage && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={seedVtuRulesMutation.isPending}
+                  onClick={() => seedVtuRulesMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {seedVtuRulesMutation.isPending ? 'Seeding...' : 'Seed VTU 16-Cr Rules'}
+                </button>
               <button
                 type="button"
                 onClick={() => {
@@ -472,6 +527,7 @@ export function SemesterPromotionTab({
               >
                 <Plus className="h-3.5 w-3.5" /> Add Progression Rule
               </button>
+              </div>
             )}
           </div>
 
