@@ -11,6 +11,8 @@ import {
   Users,
   CreditCard,
   CalendarClock,
+  Landmark,
+  Layers,
   Search,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
@@ -18,6 +20,7 @@ import { useAppStore } from '@/app/useAppStore'
 import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { cn } from '@/utils/cn'
 import { FeeAllocationTenureDrawer } from './FeeAllocationTenureDrawer'
+import { generateTenureSchedule, TENURE_PLAN_OPTIONS, type FeeTenurePlanType } from './feeTenureHelpers'
 
 type AdmissionRoute =
   | 'KCET'
@@ -67,6 +70,7 @@ interface FeeAllocationRow {
   balance_due: number
   last_payment_ref: string | null
   last_payment_mode: string | null
+  tenure_plan_type?: FeeTenurePlanType
   status: 'ASSIGNED' | 'PARTIAL' | 'PAID' | 'HOLD'
 }
 
@@ -97,6 +101,24 @@ const defaultHeads = (): FeeHead[] => [
   { head_name: 'Library & Lab Development Fee', amount: 6000, ledger_code: 'FEE-LAB-LIB', frequency: 'ANNUAL' },
 ]
 
+
+function readStuField(s: StudentFrontOfficeRecord, key: string): unknown {
+  return (s as unknown as Record<string, unknown>)[key]
+}
+
+function inferStudyYearFromStudent(s: StudentFrontOfficeRecord): number {
+  const semRaw = Number(readStuField(s, 'current_sem') ?? readStuField(s, 'semester_number') ?? 0)
+  if (Number.isFinite(semRaw) && semRaw >= 1) return Math.ceil(semRaw / 2)
+  return 1
+}
+
+const TENURE_BADGE_LABELS: Record<string, string> = {
+  ANNUAL_1: '1-Term Annual',
+  TWO_TERM: '2-Term (60/40)',
+  THREE_TERM: '3-Term (40/30/30)',
+  CUSTOM: 'Custom Tenure',
+}
+
 export function FeeStructuresTab({ institutionId, students, programs, canManage, mode = 'BOTH' }: Props) {
   const queryClient = useQueryClient()
   const { session, activeAcademicYear, memberships } = useAppStore()
@@ -121,6 +143,12 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
   const [concessionAmt, setConcessionAmt] = useState('0')
   const [concessionReason, setConcessionReason] = useState('')
   const [ledgerSearch, setLedgerSearch] = useState('')
+  const [assignMode, setAssignMode] = useState<'SINGLE' | 'BULK'>('SINGLE')
+  const [assignTenurePlan, setAssignTenurePlan] = useState<FeeTenurePlanType>('TWO_TERM')
+  const [assignFirstDueDate, setAssignFirstDueDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [bulkBranch, setBulkBranch] = useState('ALL')
+  const [bulkStudyYear, setBulkStudyYear] = useState('ALL')
+  const [bulkSkipExisting, setBulkSkipExisting] = useState(true)
   const [drawerAlloc, setDrawerAlloc] = useState<FeeAllocationRow | null>(null)
 
   const { data: structures = [], isLoading: loadingStructures } = useQuery<FeeStructureRow[]>({
@@ -148,7 +176,7 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
         .eq('institution_id', institutionId)
         .eq('academic_year', ay)
         .order('created_at', { ascending: false })
-        .limit(500)
+        .limit(3000)
       if (error) throw error
       return (data ?? []) as FeeAllocationRow[]
     },
@@ -206,29 +234,50 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
       )
       if (!stu) throw new Error(`No student found for USN / Admission No "${q}".`)
 
-      const { error } = await supabase.from('student_fee_allocations').upsert(
-        {
-          institution_id: institutionId,
-          academic_year: ay,
-          student_id: stu.id,
-          usn: stu.registration_number,
-          student_name: stu.full_name,
-          program_code: stu.program_code,
-          fee_structure_id: tpl.id,
-          admission_route: tpl.admission_route,
-          study_year: tpl.study_year,
-          gross_amount: tpl.total_amount,
-          concession_amount: Math.max(0, Number(concessionAmt) || 0),
-          concession_reason: concessionReason.trim() || null,
-          fee_heads_snapshot_json: tpl.fee_heads_json,
-          status: 'ASSIGNED',
-          created_by: session?.user.id ?? null,
-          updated_by: session?.user.id ?? null,
-        },
-        { onConflict: 'institution_id,academic_year,student_id' }
-      )
+      const concession = Math.max(0, Number(concessionAmt) || 0)
+      const { data: savedAlloc, error } = await supabase
+        .from('student_fee_allocations')
+        .upsert(
+          {
+            institution_id: institutionId,
+            academic_year: ay,
+            student_id: stu.id,
+            usn: stu.registration_number,
+            student_name: stu.full_name,
+            program_code: stu.program_code,
+            fee_structure_id: tpl.id,
+            admission_route: tpl.admission_route,
+            study_year: tpl.study_year,
+            gross_amount: tpl.total_amount,
+            concession_amount: concession,
+            concession_reason: concessionReason.trim() || null,
+            fee_heads_snapshot_json: tpl.fee_heads_json,
+            tenure_plan_type: assignTenurePlan,
+            status: 'ASSIGNED',
+            created_by: session?.user.id ?? null,
+            updated_by: session?.user.id ?? null,
+          },
+          { onConflict: 'institution_id,academic_year,student_id' }
+        )
+        .select('id, net_payable')
+        .single()
       if (error) throw error
-      return `${stu.registration_number} → ${tpl.template_name}`
+
+      const schedule = generateTenureSchedule({
+        targetAmount: Number(savedAlloc?.net_payable ?? Math.max(0, tpl.total_amount - concession)),
+        planType: assignTenurePlan,
+        firstDueDateIso: assignFirstDueDate,
+      })
+      if (savedAlloc?.id && schedule.length > 0) {
+        const { error: instErr } = await supabase.rpc('configure_student_fee_installments_atomic', {
+          p_institution_id: institutionId,
+          p_allocation_id: savedAlloc.id,
+          p_plan_type: assignTenurePlan,
+          p_installments: schedule,
+        })
+        if (instErr) throw instErr
+      }
+      return `${stu.registration_number} → ${tpl.template_name} (${TENURE_BADGE_LABELS[assignTenurePlan] ?? assignTenurePlan})`
     },
     onSuccess: (summary) => {
       setErrorMsg(null)
@@ -241,22 +290,128 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Assignment failed'),
   })
 
+  const existingAllocatedStudentIds = useMemo(() => new Set(allocations.map((a) => a.student_id)), [allocations])
+
+  const bulkCohortTargets = useMemo(() => {
+    return students.filter((s) => {
+      const st = String(readStuField(s, 'enrollment_status') ?? 'ACTIVE').toUpperCase()
+      if (st.includes('DISCONTIN') || st.includes('GRADUAT') || st.includes('WITHDRAW')) return false
+      if (bulkBranch !== 'ALL' && s.program_code !== bulkBranch) return false
+      if (bulkStudyYear !== 'ALL' && inferStudyYearFromStudent(s) !== Number(bulkStudyYear)) return false
+      if (bulkSkipExisting && existingAllocatedStudentIds.has(s.id)) return false
+      return true
+    })
+  }, [students, bulkBranch, bulkStudyYear, bulkSkipExisting, existingAllocatedStudentIds])
+
+  const bulkAssignCohortMutation = useMutation({
+    mutationFn: async () => {
+      const tpl = structures.find((s) => s.id === assignTplId)
+      if (!tpl) throw new Error('Select a Fee Structure Template first.')
+      if (bulkCohortTargets.length === 0) throw new Error('No eligible students match the selected branch/year filter.')
+
+      const concession = Math.max(0, Number(concessionAmt) || 0)
+      const nowIso = new Date().toISOString()
+      let totalAssigned = 0
+      let totalInstallments = 0
+
+      for (let i = 0; i < bulkCohortTargets.length; i += 100) {
+        const slice = bulkCohortTargets.slice(i, i + 100)
+        const allocRows = slice.map((stu) => ({
+          institution_id: institutionId,
+          academic_year: ay,
+          student_id: stu.id,
+          usn: stu.registration_number,
+          student_name: stu.full_name,
+          program_code: stu.program_code,
+          fee_structure_id: tpl.id,
+          admission_route: tpl.admission_route,
+          study_year: tpl.study_year,
+          gross_amount: tpl.total_amount,
+          concession_amount: concession,
+          concession_reason: concessionReason.trim() || null,
+          fee_heads_snapshot_json: tpl.fee_heads_json,
+          tenure_plan_type: assignTenurePlan,
+          status: 'ASSIGNED',
+          created_by: session?.user.id ?? null,
+          updated_by: session?.user.id ?? null,
+          updated_at: nowIso,
+        }))
+
+        const { data: savedRows, error: allocErr } = await supabase
+          .from('student_fee_allocations')
+          .upsert(allocRows, { onConflict: 'institution_id,academic_year,student_id' })
+          .select('id, student_id, academic_year, net_payable')
+        if (allocErr) throw allocErr
+
+        const saved = (savedRows ?? []) as Array<{ id: string; student_id: string; academic_year: string; net_payable: number }>
+        totalAssigned += saved.length
+
+        const instRows: Array<Record<string, unknown>> = []
+        for (const row of saved) {
+          const sched = generateTenureSchedule({
+            targetAmount: Number(row.net_payable ?? Math.max(0, tpl.total_amount - concession)),
+            planType: assignTenurePlan,
+            firstDueDateIso: assignFirstDueDate,
+          })
+          for (const d of sched) {
+            instRows.push({
+              institution_id: institutionId,
+              allocation_id: row.id,
+              student_id: row.student_id,
+              academic_year: row.academic_year,
+              installment_no: d.installment_no,
+              label: d.label,
+              due_date: d.due_date,
+              due_amount: d.due_amount,
+              paid_amount: 0,
+              status: 'UNPAID',
+              created_by: session?.user.id ?? null,
+              updated_by: session?.user.id ?? null,
+            })
+          }
+        }
+
+        for (let j = 0; j < instRows.length; j += 200) {
+          const { error: iErr } = await supabase
+            .from('student_fee_installments')
+            .upsert(instRows.slice(j, j + 200), { onConflict: 'allocation_id,installment_no' })
+          if (iErr) throw iErr
+          totalInstallments += Math.min(200, instRows.length - j)
+        }
+      }
+
+      return { totalAssigned, totalInstallments, tplName: tpl.template_name }
+    },
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      setNotice(
+        `Bulk assigned "${res.tplName}" (${TENURE_BADGE_LABELS[assignTenurePlan] ?? assignTenurePlan}) to ${res.totalAssigned} student(s) with ${res.totalInstallments} scheduled installment(s).`
+      )
+      queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Bulk cohort assignment failed'),
+  })
+
   const recordPaymentMutation = useMutation({
     mutationFn: async ({ id, amt, mode, ref }: { id: string; amt: number; mode: string; ref: string }) => {
-      const { data, error } = await supabase.rpc('record_student_fee_payment', {
+      const { data, error } = await supabase.rpc('post_student_fee_payment_fifo_atomic', {
         p_institution_id: institutionId,
         p_allocation_id: id,
         p_amount: amt,
         p_payment_mode: mode,
-        p_payment_ref: ref,
+        p_payment_ref: ref || null,
+        p_source_type: 'SELF',
+        p_source_id: null,
+        p_remarks: null,
       })
       if (error) throw error
-      return data as { usn: string; balance_due: number; status: string }
+      return data as { allocation_id: string; amount_paid_total: number; status: string }
     },
     onSuccess: (res) => {
       setErrorMsg(null)
-      setNotice(`Payment posted for ${res.usn} (${res.status} · Balance Due: ₹${Number(res.balance_due).toLocaleString('en-IN')}).`)
+      setNotice(`FIFO payment posted (${res.status} · Total Paid: ₹${Number(res.amount_paid_total).toLocaleString('en-IN')}).`)
       queryClient.invalidateQueries({ queryKey: ['student_fee_allocations', institutionId, ay] })
+      queryClient.invalidateQueries({ queryKey: ['student_tuition_fee_ledger_drawer', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Payment recording failed'),
   })
@@ -307,6 +462,18 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
         .includes(q)
     )
   }, [allocations, ledgerSearch])
+
+  const ledgerSummary = useMemo(() => {
+    let totalDemand = 0
+    let totalPaid = 0
+    let totalBalance = 0
+    for (const a of filteredAllocations) {
+      totalDemand += Number(a.net_payable || 0)
+      totalPaid += Number(a.amount_paid || 0)
+      totalBalance += Number(a.balance_due || 0)
+    }
+    return { totalDemand, totalPaid, totalBalance }
+  }, [filteredAllocations])
 
   return (
     <div className="space-y-4 text-xs">
@@ -566,12 +733,88 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
       ) : (
         /* STUDENT FEE CARDS & DUE LEDGER */
         <div className="space-y-4">
+          {/* KPI Summary & 0067 Capabilities Ribbon */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-[11px] text-slate-500">Assigned Fee Cards ({ay})</p>
+              <p className="text-lg font-extrabold text-slate-900 mt-0.5">{filteredAllocations.length}</p>
+              <p className="text-[10px] text-slate-500">{structures.length} active route template(s)</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-[11px] text-slate-500">Total Annual Demand</p>
+              <p className="text-lg font-extrabold font-mono text-slate-900 mt-0.5">
+                ₹{ledgerSummary.totalDemand.toLocaleString('en-IN')}
+              </p>
+              <p className="text-[10px] text-slate-500">Net payable across ledger</p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+              <p className="text-[11px] text-emerald-800">Collected (FIFO / Loan / SSP)</p>
+              <p className="text-lg font-extrabold font-mono text-emerald-900 mt-0.5">
+                ₹{ledgerSummary.totalPaid.toLocaleString('en-IN')}
+              </p>
+              <p className="text-[10px] text-emerald-700">Reconciled receipts</p>
+            </div>
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3">
+              <p className="text-[11px] text-indigo-800">Balance Due</p>
+              <p className="text-lg font-extrabold font-mono text-indigo-950 mt-0.5">
+                ₹{ledgerSummary.totalBalance.toLocaleString('en-IN')}
+              </p>
+              <p className="text-[10px] text-indigo-700">Click Tenure / Loans per student</p>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-950">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <Landmark className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+              Active Ledger Capabilities: 1 / 2 / 3-Term &amp; Custom Payment Tenures · FIFO Installment Settlement · Education Loan Grace Shield · SSP / Govt Subsidy Accounting · 1-Click Bank Fee Demand Letter PDF
+            </span>
+          </div>
+
+          {structures.length === 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">No Fee Structure Templates defined for AY {ay} yet.</p>
+                <p className="text-[11px] text-amber-800">
+                  Go to <strong>Administration &amp; Setup → Institution Setup → Fees</strong> tab to create route templates
+                  (KCET / COMEDK / Management / SNQ / PGCET) for <strong>{ay}</strong>, then assign them individually or in
+                  bulk below.
+                </p>
+              </div>
+            </div>
+          )}
+
           {canManage && (
-            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-indigo-600" />
-                Assign Onboarding / Annual Fee Structure to Student ({ay})
-              </h3>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Users className="h-4 w-4 text-indigo-600" />
+                  Assign Fee Card &amp; Payment Tenure ({ay})
+                </h3>
+                <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setAssignMode('SINGLE')}
+                    className={cn(
+                      'rounded px-2.5 py-1 font-bold transition',
+                      assignMode === 'SINGLE' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                    )}
+                  >
+                    Single Student USN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAssignMode('BULK')}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-2.5 py-1 font-bold transition',
+                      assignMode === 'BULK' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                    )}
+                  >
+                    <Layers className="h-3 w-3" /> Bulk Cohort Assign
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5 items-end">
                 <div className="md:col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">Fee Template *</label>
@@ -584,27 +827,107 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                     ))}
                   </select>
                 </div>
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Default Payment Tenure *</label>
+                  <select
+                    value={assignTenurePlan}
+                    onChange={(e) => setAssignTenurePlan(e.target.value as FeeTenurePlanType)}
+                    className="w-full rounded border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 font-semibold text-indigo-950"
+                  >
+                    {TENURE_PLAN_OPTIONS.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Student USN / Adm No *</label>
-                  <input value={assignUsn} onChange={(e) => setAssignUsn(e.target.value.toUpperCase())} placeholder="1AM26CS001" className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+                  <label className="block font-semibold text-slate-700 mb-1">Term-1 Due Date</label>
+                  <input
+                    type="date"
+                    value={assignFirstDueDate}
+                    onChange={(e) => setAssignFirstDueDate(e.target.value)}
+                    className="w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
+                  />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Concession (₹)</label>
                   <input type="number" min={0} value={concessionAmt} onChange={(e) => setConcessionAmt(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1.5" />
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Scholarship / Note</label>
-                  <input value={concessionReason} onChange={(e) => setConcessionReason(e.target.value)} placeholder="SSP / Merit" className="w-full rounded border border-slate-300 px-2 py-1.5" />
-                </div>
-                <button
-                  type="button"
-                  disabled={assignStudentMutation.isPending}
-                  onClick={() => assignStudentMutation.mutate()}
-                  className="rounded-md bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700"
-                >
-                  Assign Fee Card
-                </button>
               </div>
+
+              {assignMode === 'SINGLE' ? (
+                <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5 items-end">
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Student USN / Adm No *</label>
+                    <input value={assignUsn} onChange={(e) => setAssignUsn(e.target.value.toUpperCase())} placeholder="1AM26CS001" className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Scholarship / Note</label>
+                    <input value={concessionReason} onChange={(e) => setConcessionReason(e.target.value)} placeholder="SSP / Merit / Loan" className="w-full rounded border border-slate-300 px-2 py-1.5" />
+                  </div>
+                  <div className="md:col-span-2">
+                    <button
+                      type="button"
+                      disabled={assignStudentMutation.isPending}
+                      onClick={() => assignStudentMutation.mutate()}
+                      className="w-full rounded-md bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {assignStudentMutation.isPending ? 'Assigning...' : 'Assign Fee Card + Tenure'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5 items-end rounded-lg bg-slate-50 border border-slate-200 p-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Branch</label>
+                    <select value={bulkBranch} onChange={(e) => setBulkBranch(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
+                      <option value="ALL">All Branches</option>
+                      {programs.map((p) => (
+                        <option key={p.id} value={p.code}>{p.code}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Study Year</label>
+                    <select value={bulkStudyYear} onChange={(e) => setBulkStudyYear(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5">
+                      <option value="ALL">All Years</option>
+                      <option value="1">Year 1 (Sem 1–2)</option>
+                      <option value="2">Year 2 (Sem 3–4)</option>
+                      <option value="3">Year 3 (Sem 5–6)</option>
+                      <option value="4">Year 4 (Sem 7–8)</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-2 flex items-center gap-2 pb-1.5">
+                    <input
+                      id="bulk-skip-existing"
+                      type="checkbox"
+                      checked={bulkSkipExisting}
+                      onChange={(e) => setBulkSkipExisting(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    <label htmlFor="bulk-skip-existing" className="text-[11px] text-slate-700 font-medium">
+                      Skip students already assigned for {ay}
+                    </label>
+                  </div>
+                  <div className="md:col-span-2">
+                    <button
+                      type="button"
+                      disabled={bulkAssignCohortMutation.isPending || bulkCohortTargets.length === 0 || !assignTplId}
+                      onClick={() => {
+                        if (window.confirm(`Assign selected template & tenure schedule to ${bulkCohortTargets.length} student(s)?`)) {
+                          bulkAssignCohortMutation.mutate()
+                        }
+                      }}
+                      className="w-full rounded-md bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-40"
+                    >
+                      {bulkAssignCohortMutation.isPending
+                        ? 'Assigning Cohort...'
+                        : `Bulk Assign (${bulkCohortTargets.length} Students)`}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -629,14 +952,14 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                     <th className="px-3 py-2.5 text-right">Paid</th>
                     <th className="px-3 py-2.5 text-right">Balance Due</th>
                     <th className="px-3 py-2.5">Status</th>
-                    {canManage && <th className="px-3 py-2.5 text-right">Post Installment</th>}
+                    {canManage && <th className="px-3 py-2.5 text-right">Tenure · Loans · Pay</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loadingAllocs ? (
                     <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">Loading fee ledger...</td></tr>
                   ) : filteredAllocations.length === 0 ? (
-                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">No student fee cards assigned for {ay} yet.</td></tr>
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">No student fee cards assigned for {ay} yet. Assign a template above (single USN or Bulk Cohort), then click Tenure / Loans on any student row to customize installments, Education Loans, SSP Subsidies, or print a Bank Demand Letter PDF.</td></tr>
                   ) : (
                     filteredAllocations.map((a) => (
                       <tr key={a.id} className="hover:bg-slate-50">
@@ -644,6 +967,11 @@ export function FeeStructuresTab({ institutionId, students, programs, canManage,
                           <span className="font-mono font-bold text-slate-900">{a.usn}</span> · {a.student_name}
                           <p className="text-[10px] text-slate-500">
                             {a.program_code} · <strong>{a.admission_route}</strong> · Year {a.study_year}
+                            {a.tenure_plan_type && (
+                              <span className="ml-1.5 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 text-[9px] font-bold text-indigo-800">
+                                {TENURE_BADGE_LABELS[a.tenure_plan_type] ?? a.tenure_plan_type}
+                              </span>
+                            )}
                             {a.concession_amount > 0 ? ` · Concession ₹${a.concession_amount}` : ''}
                           </p>
                         </td>
