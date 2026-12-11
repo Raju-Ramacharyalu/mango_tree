@@ -31,6 +31,13 @@ interface Props {
   canPublish: boolean
 }
 
+
+function normalizeBaseCourseKey(code: string): string {
+  const clean = String(code ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const m = clean.match(/^(\d?[A-Z]{2,6}\d{2,4}[A-Z]?)[A-Z]{2,3}$/)
+  return m ? m[1] : clean
+}
+
 export function ResultsProcessingTab({
   institutionId,
   institutionName,
@@ -260,7 +267,7 @@ export function ResultsProcessingTab({
   const syncLedgerMutation = useMutation({
     mutationFn: async () => {
       if (!cycle) throw new Error('Select an exam cycle first.')
-      const [regCoursesData, seatsData, existingData] = await Promise.all([
+      const [regCoursesData, seatsData, existingData, priorCourseResults, cieMarksData] = await Promise.all([
         fetchAllRows<Record<string, unknown>>((from, to) =>
           supabase
             .from('exam_registration_courses')
@@ -291,7 +298,68 @@ export function ResultsProcessingTab({
             .order('id', { ascending: true })
             .range(from, to)
         ),
+        fetchAllRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('exam_course_results')
+            .select('student_id, course_id, effective_course_code, cie_marks, cie_max_marks, updated_at')
+            .eq('institution_id', institutionId)
+            .neq('exam_cycle_id', cycle.id)
+            .not('cie_marks', 'is', null)
+            .order('updated_at', { ascending: false })
+            .range(from, to)
+        ),
+        fetchAllRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('cie_marks')
+            .select(`
+              student_id, total_marks, is_absent, updated_at,
+              cie_submissions!inner (course_id, course_code, max_cie_marks, status)
+            `)
+            .eq('institution_id', institutionId)
+            .eq('is_absent', false)
+            .order('updated_at', { ascending: false })
+            .range(from, to)
+        ),
       ])
+
+      const priorCieByStudentCourse = new Map<string, { marks: number; maxMarks: number }>()
+      const priorCieByStudentBase = new Map<string, { marks: number; maxMarks: number }>()
+
+      for (const cm of cieMarksData ?? []) {
+        if (cm.is_absent) continue
+        const sub = unwrap(cm.cie_submissions as Record<string, unknown> | Record<string, unknown>[] | null)
+        if (!sub) continue
+        const sid = String(cm.student_id ?? '')
+        const cid = String(sub.course_id ?? '')
+        const ccode = String(sub.course_code ?? '')
+        const marks = Number(cm.total_marks ?? 0)
+        const maxM = Number(sub.max_cie_marks ?? 50) || 50
+        if (!sid || !Number.isFinite(marks)) continue
+        if (cid && !priorCieByStudentCourse.has(`${sid}::${cid}`)) {
+          priorCieByStudentCourse.set(`${sid}::${cid}`, { marks, maxMarks: maxM })
+        }
+        const baseKey = normalizeBaseCourseKey(ccode)
+        if (baseKey && !priorCieByStudentBase.has(`${sid}::${baseKey}`)) {
+          priorCieByStudentBase.set(`${sid}::${baseKey}`, { marks, maxMarks: maxM })
+        }
+      }
+
+      for (const pr of priorCourseResults ?? []) {
+        if (pr.cie_marks === null || pr.cie_marks === undefined) continue
+        const sid = String(pr.student_id ?? '')
+        const cid = String(pr.course_id ?? '')
+        const ccode = String(pr.effective_course_code ?? '')
+        const marks = Number(pr.cie_marks)
+        const maxM = Number(pr.cie_max_marks ?? 50) || 50
+        if (!sid || !Number.isFinite(marks)) continue
+        if (cid && !priorCieByStudentCourse.has(`${sid}::${cid}`)) {
+          priorCieByStudentCourse.set(`${sid}::${cid}`, { marks, maxMarks: maxM })
+        }
+        const baseKey = normalizeBaseCourseKey(ccode)
+        if (baseKey && !priorCieByStudentBase.has(`${sid}::${baseKey}`)) {
+          priorCieByStudentBase.set(`${sid}::${baseKey}`, { marks, maxMarks: maxM })
+        }
+      }
 
       const seatMap = new Map<string, { effectiveCode: string; status: string }>()
       for (const s of seatsData ?? []) {
@@ -338,6 +406,18 @@ export function ResultsProcessingTab({
           effective_course_code: normalizeCourseCode(seat?.effectiveCode ?? String(cc?.course_code ?? '')),
           credits: Number(cc?.default_credits ?? 3),
           is_online_exempt: isOnline,
+          cie_marks: (() => {
+            if (isOnline) return 0
+            const sid = String(rc.student_id ?? '')
+            const cid = String(rc.course_id ?? '')
+            const rawCode = seat?.effectiveCode ?? String(cc?.course_code ?? '')
+            const hit =
+              priorCieByStudentCourse.get(`${sid}::${cid}`) ??
+              priorCieByStudentBase.get(`${sid}::${normalizeBaseCourseKey(rawCode)}`)
+            if (!hit) return null
+            const scaled = hit.maxMarks > 0 && hit.maxMarks !== cieMax ? (hit.marks / hit.maxMarks) * cieMax : hit.marks
+            return Number(Math.min(cieMax, Math.max(0, scaled)).toFixed(2))
+          })(),
           cie_max_marks: cieMax,
           see_max_marks: seeMax,
           max_total_marks: Math.max(1, cieMax + seeMax),
@@ -359,7 +439,7 @@ export function ResultsProcessingTab({
     onSuccess: (cnt) => {
       queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle?.id] })
       setNotice(
-        `Synced ${cnt} approved course registration entries (including ONLINE exemptions & Form B absentees) into the Marks Ledger.`
+        `Synced ${cnt} approved course registration entries (auto-pulling prior DB CIE where available) into the Marks Ledger.`
       )
     },
     onError: (err) => {
