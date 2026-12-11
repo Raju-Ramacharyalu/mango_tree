@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -45,7 +46,7 @@ interface Props {
 export function AcademicCalendarTab({ institutionId, institutionName, canManage }: Props) {
   const queryClient = useQueryClient()
   const { activeAcademicYear, activeTerm } = useAppStore()
-  const [academicYear, setAcademicYear] = useState(activeAcademicYear || '2026-27')
+  const [academicYear, setAcademicYear] = useState(activeAcademicYear || getDefaultAcademicYear())
   const [term, setTerm] = useState<CalendarTermCode>((activeTerm as CalendarTermCode) || 'ODD')
   const [cohort, setCohort] = useState<CalendarCohortScope>('')
   const [templateCode, setTemplateCode] = useState<CalendarTemplateCode>('SEMESTER_16W')

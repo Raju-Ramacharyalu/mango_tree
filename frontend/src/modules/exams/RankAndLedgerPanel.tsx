@@ -243,7 +243,7 @@ export function RankAndLedgerPanel({
               onChange={(e) => setExcludeGraced(e.target.checked)}
               className="rounded border-slate-300 text-indigo-600"
             />
-            Exclude Graced from Merit Ranks (VTU Rule)
+            Exclude Graced Students from Merit Ranks
           </label>
         </div>
 

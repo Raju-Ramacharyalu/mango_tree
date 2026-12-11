@@ -30,6 +30,8 @@ const FEE_TYPES = [
 const PAYMENT_MODES: PaymentMode[] = [
   'UPI (QR / App)',
   'Bank Transfer (NEFT / RTGS)',
+  'Bank Direct / Branch Deposit',
+  'Online Payment Gateway',
   'SBI Direct',
   'CASH',
   'DD',
@@ -44,8 +46,8 @@ function validateUtr(mode: PaymentMode, rawUtr: string): string | null {
   if (mode === 'Bank Transfer (NEFT / RTGS)' && !/^[A-Z0-9]{22}$/.test(utr)) {
     return 'NEFT / RTGS UTR must be exactly 22 alphanumeric characters.'
   }
-  if (mode === 'SBI Direct' && !/^[A-Z0-9]+$/.test(utr)) {
-    return 'SBI Direct Transaction ID must be alphanumeric.'
+  if ((mode === 'SBI Direct' || mode === 'Bank Direct / Branch Deposit' || mode === 'Online Payment Gateway') && !/^[A-Z0-9-]+$/.test(utr)) {
+    return 'Bank / Gateway Transaction Reference must be alphanumeric.'
   }
   if ((mode === 'CASH' || mode === 'DD') && utr.length < 3) {
     return 'Receipt / DD number must be at least 3 characters.'

@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { supabase } from '@/services/supabase'
 import type { ImportMode, MigrationEntityType, StagedPreviewRow } from '@/types/migrations'
 import {
@@ -154,7 +155,7 @@ async function loadLookupContext(institutionId: string): Promise<InstitutionLook
   }
 
   const ayVal = settingsRes.data?.setting_value
-  const activeAcademicYear = typeof ayVal === 'string' && ayVal.trim() ? ayVal.trim() : '2026-27'
+  const activeAcademicYear = typeof ayVal === 'string' && ayVal.trim() ? ayVal.trim() : getDefaultAcademicYear()
 
   return {
     programsByCode,

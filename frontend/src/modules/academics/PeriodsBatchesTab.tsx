@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
@@ -37,7 +38,7 @@ export function PeriodsBatchesTab({ institutionId, canManage }: { institutionId:
 
   const [sProgramId, setSProgramId] = useState('')
   const [sPeriodId, setSPeriodId] = useState('')
-  const [sAy, setSAy] = useState('2026-27')
+  const [sAy, setSAy] = useState(() => getDefaultAcademicYear())
   const [sName, setSName] = useState('A')
   const [sCap, setSCap] = useState(60)
 

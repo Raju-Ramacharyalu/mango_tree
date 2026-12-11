@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -95,7 +96,7 @@ export function AcademicCalendarBanner({
   onNavigateAction,
 }: Props) {
   const { activeAcademicYear, activeTerm } = useAppStore()
-  const ay = activeAcademicYear || '2026-27'
+  const ay = activeAcademicYear || getDefaultAcademicYear()
   const preferredTerm = (activeTerm as CalendarTermCode) || 'ODD'
   const todayIso = new Date().toISOString().slice(0, 10)
 

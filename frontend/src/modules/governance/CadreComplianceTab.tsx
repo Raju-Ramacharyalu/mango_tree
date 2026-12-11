@@ -551,7 +551,7 @@ export function CadreComplianceTab({
               subTab === 'MATRIX' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
             )}
           >
-            AICTE / VTU Cadre Deficit Matrix ({totals.facultyGap} Faculty Gaps
+            Regulatory / Institutional Cadre Deficit Matrix ({totals.facultyGap} Faculty Gaps
             {totals.techGap > 0 ? ` · ${totals.techGap} Tech` : ''})
           </button>
           <button
@@ -881,7 +881,7 @@ export function CadreComplianceTab({
                                     setVacDesig(firstGap.desig)
                                     setVacCount(String(firstGap.req - firstGap.active))
                                     setVacJust(
-                                      `AICTE/VTU Cadre Compliance Gap for ${academicYear} (${firstGap.active}/${firstGap.req})`
+                                      `Regulatory Cadre Compliance Gap for ${academicYear} (${firstGap.active}/${firstGap.req})`
                                     )
                                     setSubTab('VACANCIES')
                                   }}

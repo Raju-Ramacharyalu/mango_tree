@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -41,7 +42,7 @@ export function CutoffBandsModal({
   onClose,
 }: Props) {
   const queryClient = useQueryClient()
-  const [ay, setAy] = useState(academicYear || '2026-27')
+  const [ay, setAy] = useState(academicYear || getDefaultAcademicYear())
   const [examFilter, setExamFilter] = useState<'ALL' | CutoffExamType>('ALL')
   const [showAdd, setShowAdd] = useState(false)
   const [progId, setProgId] = useState('')

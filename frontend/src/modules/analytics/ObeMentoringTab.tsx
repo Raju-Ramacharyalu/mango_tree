@@ -179,7 +179,7 @@ export function ObeMentoringTab({ institutionId, institutionName, cycle, canMana
     onSuccess: () => {
       setErrorMsg(null)
       setShowConfig(false)
-      setNotice('Saved NBA/VTU CO-PO attainment thresholds and recalculated cycle scores.')
+      setNotice('Saved institutional OBE CO-PO attainment thresholds and recalculated cycle scores.')
       queryClient.invalidateQueries({ queryKey: ['cycle_obe_copo_analytics', institutionId, cycle?.id] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to save thresholds'),
@@ -375,7 +375,7 @@ export function ObeMentoringTab({ institutionId, institutionName, cycle, canMana
 
       {showConfig && canManage && (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
-          <p className="font-bold text-indigo-950">Configure Institutional NBA / VTU CO–PO Formula Thresholds</p>
+          <p className="font-bold text-indigo-950">Configure Institutional OBE / NBA CO–PO Formula Thresholds</p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Student Target Marks (%)</label>
@@ -692,7 +692,7 @@ export function ObeMentoringTab({ institutionId, institutionName, cycle, canMana
                         )}
                         {(s.open_backlogs >= 3 || s.failed_courses >= 3) && (
                           <span className="inline-block mt-1 rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[9px] font-extrabold text-red-900">
-                            VTU Year-Back Risk ({Math.max(s.open_backlogs, s.failed_courses)} Backlogs · Watch 16-Cr Cap)
+                            Vertical Progression Risk ({Math.max(s.open_backlogs, s.failed_courses)} Backlogs · Check Credit Cap)
                           </span>
                         )}
                       </td>

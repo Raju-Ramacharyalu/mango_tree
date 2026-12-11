@@ -335,7 +335,7 @@ export function buildRoleQuickLinks(
   const catalog: Record<DashboardPersona, RoleQuickLink[]> = {
     ADMIN: [
       { to: '/exams', title: 'Examinations (COE)', description: 'Cycles, Registrations, Seating, Decoding, Results & Promotion' },
-      { to: '/admissions', title: 'Group Admissions', description: 'AMCEC & sibling college enquiries, receipts & student onboarding' },
+      { to: '/admissions', title: 'Group Admissions', description: 'Institution & sibling campus enquiries, receipts & student onboarding' },
       { to: '/hr-recruitment', title: 'HR & Faculty Recruitment', description: 'Cadre vacancies, interview/demo scorecards & staff onboarding' },
       { to: '/front-office', title: 'Front Office & Fee Desk', description: 'Payments Hub, Cash Book, Photo Booth & Temp ID Engine' },
       { to: '/qp-vault', title: 'QP Security Vault', description: 'Zero-trust RSA-2048 SEE & PIN-encrypted IA question papers' },
@@ -343,7 +343,7 @@ export function buildRoleQuickLinks(
     ],
     PRINCIPAL: [
       { to: '/exams', title: 'Result Approval & Exams', description: 'Review COE submissions and approve final result publishing' },
-      { to: '/admissions', title: 'Group Admissions Queue', description: 'Approve routed seats across AMCEC and sibling colleges' },
+      { to: '/admissions', title: 'Group Admissions Queue', description: 'Approve routed seats across group institutions & sibling campuses' },
       { to: '/hr-recruitment', title: 'Faculty Hiring & Offers', description: 'Review demo scores and approve Principal round offers' },
       { to: '/analytics', title: 'Institutional Analytics', description: 'Pass rates, SGPA distribution, attendance & faculty insights' },
       { to: '/department', title: 'Department & Cadre Desk', description: 'Audit cadre compliance norms, CIE verification & allocations' },

@@ -117,7 +117,7 @@ export function NewEnquiryModal({
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault()
     if (!targetInstitutionId) {
-      setLocalError('Choose the target college (e.g. AMCEC or BU Degree College).')
+      setLocalError('Choose the target institution / college.')
       return
     }
     if (!fullName.trim() || !phone.trim()) {

@@ -465,7 +465,7 @@ export function FeeAllocationTenureDrawer({
                     tab === 'SUBSIDIES' ? 'bg-white text-indigo-900 shadow-xs' : 'text-slate-600'
                   )}
                 >
-                  <Building2 className="h-3.5 w-3.5" /> Govt Subsidies / SSP ({subsidies.length})
+                  <Building2 className="h-3.5 w-3.5" /> Govt Subsidies / Scholarships ({subsidies.length})
                 </button>
               </div>
 
@@ -704,13 +704,13 @@ export function FeeAllocationTenureDrawer({
                         <input
                           value={loanBranch}
                           onChange={(e) => setLoanBranch(e.target.value)}
-                          placeholder="Branch (e.g. Bannerghatta Rd)"
+                          placeholder="Branch (e.g. Main Road Branch)"
                           className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
                         />
                         <input
                           value={loanRef}
                           onChange={(e) => setLoanRef(e.target.value)}
-                          placeholder="Sanction / Vidya Lakshmi ID"
+                          placeholder="Loan Sanction / Portal Ref ID"
                           className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                         />
                         <input
@@ -837,7 +837,7 @@ export function FeeAllocationTenureDrawer({
                       }}
                       className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-2.5"
                     >
-                      <p className="font-bold text-emerald-950">Add Govt Subsidy / SSP / SNQ Scholarship</p>
+                      <p className="font-bold text-emerald-950">Add Govt Subsidy / Scholarship</p>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           required
@@ -863,7 +863,7 @@ export function FeeAllocationTenureDrawer({
                         <input
                           value={subRef}
                           onChange={(e) => setSubRef(e.target.value)}
-                          placeholder="SSP / NSP Application ID"
+                          placeholder="Scholarship / Subsidy Application ID"
                           className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                         />
                         <input

@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -308,7 +309,7 @@ export function BosSchemeEquivalencePanel({
         p_student_id: selectedCandidate.student_id,
         p_target_period_id: targetPeriodId,
         p_target_batch_id: targetBatchId || null,
-        p_academic_year: academicYear || '2026-27',
+        p_academic_year: academicYear || getDefaultAcademicYear(),
         p_term: targetTerm,
         p_original_scheme_batch: Number(origScheme) || 2022,
         p_active_scheme_batch: Number(activeScheme) || 2025,
@@ -362,7 +363,7 @@ export function BosSchemeEquivalencePanel({
             </h3>
             <p className="text-[11px] text-slate-600">
               Define BOS-approved exclusions &amp; substitute courses when Year-Back students migrate across schemes
-              (e.g., 2022 VTU Scheme → 2025 Autonomous Scheme: exclude duplicate 3rd-Sem Python &amp; assign BOS
+              (e.g., Prior Scheme → Current Scheme: exclude duplicate courses already cleared &amp; assign BOS
               equivalent).
             </p>
           </div>
@@ -436,7 +437,7 @@ export function BosSchemeEquivalencePanel({
                   required
                   value={rResolutionNo}
                   onChange={(e) => setRResolutionNo(e.target.value)}
-                  placeholder="AMCEC/BOS/2026-TR01"
+                  placeholder="INST/BOS/2026-TR01"
                   className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono"
                 />
               </div>
@@ -637,7 +638,7 @@ export function BosSchemeEquivalencePanel({
               Cross-Scheme Year-Back Readmission &amp; BOS Course Sync
             </h3>
             <p className="text-[11px] text-slate-500">
-              Select a detained/year-back student (keeps original USN), record prior-scheme VTU credits &amp; cleared
+              Select a detained/year-back student (keeps original ID/USN), record prior-scheme credits &amp; cleared
               courses (e.g., Python BPLCK105B), and auto-sync their new-scheme course registrations.
             </p>
           </div>
@@ -788,7 +789,7 @@ export function BosSchemeEquivalencePanel({
                     </select>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Prior VTU Earned Cr</label>
+                    <label className="block font-semibold text-slate-700 mb-1">Prior Scheme Earned Cr</label>
                     <input
                       type="number"
                       step="0.5"

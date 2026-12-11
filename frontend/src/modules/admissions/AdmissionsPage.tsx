@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -704,7 +705,7 @@ export function AdmissionsPage() {
         <CutoffBandsModal
           institutionId={activeInstitutionId}
           institutionName={scope?.institutions.find((i) => i.id === activeInstitutionId)?.name ?? 'Institution'}
-          academicYear={activeAcademicYear || '2026-27'}
+          academicYear={activeAcademicYear || getDefaultAcademicYear()}
           canManage={access.canAccessRoute('/admissions')}
           onClose={() => setShowCutoffsModal(false)}
         />

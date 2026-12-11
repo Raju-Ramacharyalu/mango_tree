@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -211,7 +212,7 @@ export function AdmissionsKioskPage() {
 
       const { data, error } = await supabase.rpc('submit_kiosk_enquiry_atomic', {
         p_target_institution_id: selectedInst.id,
-        p_academic_year: ctx?.default_academic_year ?? '2026-27',
+        p_academic_year: ctx?.default_academic_year ?? getDefaultAcademicYear(),
         p_visit_lane: lane,
         p_counselling_round: counsellingRound,
         p_full_name: fullName.trim(),

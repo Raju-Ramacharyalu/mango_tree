@@ -141,7 +141,7 @@ export function NewCandidateModal({
           <div>
             <h3 className="text-base font-semibold text-slate-900">Log Candidate — Faculty / Staff Recruitment</h3>
             <p className="text-xs text-slate-500">
-              Record walk-in or referred candidates for AMCEC or sibling colleges and link them to open cadre gaps.
+              Record walk-in or referred candidates for your institution or sibling campuses and link them to open cadre gaps.
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600">

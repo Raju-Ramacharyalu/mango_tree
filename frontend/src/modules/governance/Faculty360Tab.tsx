@@ -381,7 +381,7 @@ export function Faculty360Tab({
               >
                 <option value="CASUAL">Casual Leave</option>
                 <option value="FDP">FDP / Conference</option>
-                <option value="ON_DUTY">On Duty (Exam / VTU)</option>
+                <option value="ON_DUTY">On Duty (Exam / University)</option>
                 <option value="MEDICAL">Medical Leave</option>
                 <option value="MATERNITY">Maternity Leave</option>
                 <option value="OTHER">Other</option>

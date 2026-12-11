@@ -199,7 +199,7 @@ export function PaymentChannelsConfigTab({ institutionId, institutionName, canEd
                 disabled={!canEdit}
                 value={bankBranch}
                 onChange={(e) => setBankBranch(e.target.value)}
-                placeholder="Bannerghatta Road, Bengaluru"
+                placeholder="Main Campus Branch, City"
                 className="w-full rounded border border-slate-300 px-2.5 py-1.5 disabled:bg-slate-50"
               />
             </div>
@@ -228,7 +228,7 @@ export function PaymentChannelsConfigTab({ institutionId, institutionName, canEd
         <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5 border-b border-slate-100 pb-2">
             <QrCode className="h-4 w-4 text-emerald-600" />
-            UPI QR &amp; Online Gateway Adapter (Razorpay / Easebuzz / SBI Collect)
+            UPI QR &amp; Online Payment Gateway Adapter
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -237,7 +237,7 @@ export function PaymentChannelsConfigTab({ institutionId, institutionName, canEd
                 disabled={!canEdit}
                 value={upiVpa}
                 onChange={(e) => setUpiVpa(e.target.value)}
-                placeholder="e.g. amcec.exams@sbi"
+                placeholder="e.g. accounts@bankupi"
                 className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono disabled:bg-slate-50"
               />
             </div>

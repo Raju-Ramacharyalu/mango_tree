@@ -1,6 +1,8 @@
 export type PaymentMode =
   | 'UPI (QR / App)'
   | 'Bank Transfer (NEFT / RTGS)'
+  | 'Bank Direct / Branch Deposit'
+  | 'Online Payment Gateway'
   | 'SBI Direct'
   | 'CASH'
   | 'DD'

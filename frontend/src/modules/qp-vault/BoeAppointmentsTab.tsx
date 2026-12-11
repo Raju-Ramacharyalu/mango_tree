@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -329,7 +330,7 @@ export function BoeAppointmentsTab({
 
         const link = `${window.location.origin}/setter-drafter?token=${token}`
         const crs = courseByCode.get(nom.course_code)
-        const ay = cycle?.academic_year ?? '2026-27'
+        const ay = cycle?.academic_year ?? getDefaultAcademicYear()
         const examType = cycle?.cycle_type ?? 'REGULAR'
         const refNo = `${institutionName.slice(0, 3).toUpperCase()}/COE/${ay}/${nom.course_code}`
 

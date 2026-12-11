@@ -164,7 +164,7 @@ export function StudentTuitionLedgerSection({
       setNotice(
         claimFormMode === 'LOAN'
           ? 'Education Loan sanction details submitted to Accounts Desk for verification & grace shield.'
-          : 'Govt Subsidy / SSP application submitted to Accounts Desk for verification.'
+          : 'Govt Subsidy / Scholarship application submitted to Accounts Desk for verification.'
       )
       setClaimFormMode('NONE')
       setProviderName('')
@@ -351,7 +351,7 @@ export function StudentTuitionLedgerSection({
           }}
           className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
         >
-          <Building2 className="h-3.5 w-3.5" /> Submit SSP / Govt Scholarship
+          <Building2 className="h-3.5 w-3.5" /> Submit Govt Subsidy / Scholarship
         </button>
       </div>
 
@@ -365,21 +365,21 @@ export function StudentTuitionLedgerSection({
         >
           <p className="font-bold text-indigo-950">
             {claimFormMode === 'LOAN'
-              ? 'Submit Bank Education Loan Details (Vidya Lakshmi / Bank Sanction)'
-              : 'Submit SSP / NSP / Govt Subsidy Acknowledgement'}
+              ? 'Submit Bank Education Loan Details (Bank Sanction)'
+              : 'Submit Govt Subsidy / Scholarship Acknowledgement'}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               required
               value={providerName}
               onChange={(e) => setProviderName(e.target.value)}
-              placeholder={claimFormMode === 'LOAN' ? 'Bank Name (e.g. SBI, Canara Bank) *' : 'Scheme Name *'}
+              placeholder={claimFormMode === 'LOAN' ? 'Bank / Lender Name *' : 'Scholarship / Subsidy Scheme Name *'}
               className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
             />
             <input
               value={refNo}
               onChange={(e) => setRefNo(e.target.value)}
-              placeholder={claimFormMode === 'LOAN' ? 'Sanction Letter / Vidya Lakshmi ID' : 'SSP / NSP Application ID'}
+              placeholder={claimFormMode === 'LOAN' ? 'Loan Sanction / Portal Ref ID' : 'Scholarship / Subsidy Application ID'}
               className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
             />
             <input

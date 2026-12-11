@@ -1,3 +1,4 @@
+import { getDefaultAcademicYear } from '@/utils/academicYear'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -137,7 +138,7 @@ export function SemesterPromotionTab({
   const [fromPeriodId, setFromPeriodId] = useState('')
   const [toPeriodId, setToPeriodId] = useState('')
   const [selectedRuleId, setSelectedRuleId] = useState('AUTO')
-  const [targetAy, setTargetAy] = useState(activeAcademicYear || '2026-27')
+  const [targetAy, setTargetAy] = useState(activeAcademicYear || getDefaultAcademicYear())
   const [clearSections, setClearSections] = useState(false)
   const [markUnpromotedDetained, setMarkUnpromotedDetained] = useState(true)
   const [preview, setPreview] = useState<PromotionPreviewResponse | null>(null)
@@ -491,7 +492,7 @@ export function SemesterPromotionTab({
       {subTab === 'BOS_EQUIV' && (
         <BosSchemeEquivalencePanel
           institutionId={institutionId}
-          academicYear={targetAy.trim() || activeAcademicYear || '2026-27'}
+          academicYear={targetAy.trim() || activeAcademicYear || getDefaultAcademicYear()}
           programs={programs}
           periods={periods}
           canManage={canManage}
