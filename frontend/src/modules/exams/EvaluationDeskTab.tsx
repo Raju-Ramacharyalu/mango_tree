@@ -896,7 +896,9 @@ export function EvaluationDeskTab({
                   type="button"
                   onClick={() =>
                     exportBundleEvaluationWorkbook({
+                      institutionId,
                       institutionName,
+                      programCode: activeBundle.program_code,
                       cycleName: cycle.name,
                       bundleCode: activeBundle.bundle_code,
                       courseCode: activeBundle.effective_course_code,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import ExcelJS from 'exceljs'
 import { allocateShortPocketPrefix } from '../bundleEngine'
-import { createLockedBundleWorkbookBuffer, parseLockedBundleExcelFile } from './bundleExcel'
+import { createLockedBundleWorkbookBuffer, parseLockedBundleExcelFile, type BundleExcelExportBundle, type BundleExcelScriptInput } from './bundleExcel'
 
 describe('pocket bundle coding & locked Excel round-trip', () => {
   it('allocates collision-free 2-letter unambiguous pocket prefixes', () => {
@@ -42,7 +42,7 @@ describe('pocket bundle coding & locked Excel round-trip', () => {
         remarks: null,
         created_at: new Date().toISOString(),
         evaluation_pattern_code: 'VTU_10Q_5MOD_OR',
-      },
+      } as BundleExcelExportBundle,
       scripts: [
         {
           id: 'sc1',
@@ -86,7 +86,7 @@ describe('pocket bundle coding & locked Excel round-trip', () => {
           evaluation_status: 'PENDING',
           evaluator_remarks: null,
         },
-      ],
+      ] as unknown as BundleExcelScriptInput[],
       cycle: {
         id: 'c1',
         institution_id: 'i1',
@@ -107,6 +107,14 @@ describe('pocket bundle coding & locked Excel round-trip', () => {
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.load(buf)
     const ws = wb.getWorksheet('Marks Entry')!
+    const wsPrint = wb.getWorksheet('Print')!
+    expect(ws.pageSetup.paperSize).toBe(9)
+    expect(ws.pageSetup.orientation).toBe('landscape')
+    expect(ws.pageSetup.fitToWidth).toBe(1)
+    expect(wsPrint.pageSetup.paperSize).toBe(9)
+    expect(wsPrint.pageSetup.orientation).toBe('portrait')
+    expect(ws.getCell(10, 3).protection?.locked).toBe(false)
+    expect(ws.getCell(10, 2).protection?.locked).not.toBe(false)
     ws.getCell(10, 3).value = 8
     ws.getCell(10, 4).value = 7
     ws.getCell(10, 7).value = 12
