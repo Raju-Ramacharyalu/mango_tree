@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { Download, Eye, EyeOff, KeyRound, Lock, Printer, Upload } from 'lucide-react'
+import { Download, Eye, EyeOff, FileSpreadsheet, KeyRound, Lock, Printer, QrCode, Upload } from 'lucide-react'
 import type { EvaluatorStaffOption, ExamBundleScriptItem, ExamScriptBundle } from '@/types/exams'
 
 interface Props {
@@ -15,6 +15,10 @@ interface Props {
   revealUsn: boolean
   onToggleRevealUsn: () => void
   onExportCsv: () => void
+  onExportLockedExcel: () => void
+  onPrintQrCover: () => void
+  excelInputRef: RefObject<HTMLInputElement | null>
+  onImportExcel: (file: File) => void
   csvInputRef: RefObject<HTMLInputElement | null>
   onImportCsv: (file: File) => void
   onPrintSheet: (includeDecodingKey: boolean) => void
@@ -38,6 +42,10 @@ export function BundleEvaluationPanel({
   revealUsn,
   onToggleRevealUsn,
   onExportCsv,
+  onExportLockedExcel,
+  onPrintQrCover,
+  excelInputRef,
+  onImportExcel,
   csvInputRef,
   onImportCsv,
   onPrintSheet,
@@ -132,11 +140,49 @@ export function BundleEvaluationPanel({
 
             <button
               type="button"
+              onClick={onExportLockedExcel}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Locked Excel (.xlsx)
+            </button>
+
+            <input
+              ref={excelInputRef}
+              type="file"
+              accept=".xlsx"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) onImportExcel(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => excelInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Upload Filled .xlsx
+            </button>
+
+            <button
+              type="button"
+              onClick={onPrintQrCover}
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              QR Cover
+            </button>
+
+            <button
+              type="button"
               onClick={onExportCsv}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5" />
-              Export Marks CSV
+              CSV
             </button>
 
             <input

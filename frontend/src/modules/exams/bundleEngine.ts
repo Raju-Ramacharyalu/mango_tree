@@ -74,6 +74,38 @@ function deterministicShuffle<T>(items: T[], seedStr: string): T[] {
  * is enabled — are further separated by USN series prefix (e.g. 1AM vs 1AX).
  * Works uniformly for UG and PG courses.
  */
+
+/**
+ * Allocates a unique 2-letter unambiguous prefix (no I/O confusion) for a
+ * pocket bundle so COE staff can hand-write short dummy codes (e.g. AB1..AB20).
+ */
+export function allocateShortPocketPrefix(usedPrefixes: Set<string>, seedHint: string): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+  let hash = 2166136261
+  for (let i = 0; i < seedHint.length; i += 1) {
+    hash ^= seedHint.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  const totalPairs = letters.length * letters.length
+  const startIdx = (hash >>> 0) % totalPairs
+  for (let offset = 0; offset < totalPairs; offset += 1) {
+    const idx = (startIdx + offset) % totalPairs
+    const prefix = letters[Math.floor(idx / letters.length)] + letters[idx % letters.length]
+    if (!usedPrefixes.has(prefix)) {
+      usedPrefixes.add(prefix)
+      return prefix
+    }
+  }
+  for (let n = 1; n <= 9999; n += 1) {
+    const p3 = `P${String(n).padStart(2, '0')}`
+    if (!usedPrefixes.has(p3)) {
+      usedPrefixes.add(p3)
+      return p3
+    }
+  }
+  return 'ZZ'
+}
+
 export function buildCourseBranchBundles(params: {
   scripts: BundleSourceScript[]
   maxBundleSize: number
@@ -81,8 +113,20 @@ export function buildCourseBranchBundles(params: {
   splitAllBranches: boolean
   shuffleDummyCodes: boolean
   cycleCode: string
+  dummyCodeStyle?: 'POCKET_SHORT' | 'FULL_BUNDLE_SEQ'
+  usedDummyPrefixes?: Iterable<string>
 }): PlannedBundle[] {
-  const { scripts, maxBundleSize, splitSeriesBranches, splitAllBranches, shuffleDummyCodes, cycleCode } = params
+  const {
+    scripts,
+    maxBundleSize,
+    splitSeriesBranches,
+    splitAllBranches,
+    shuffleDummyCodes,
+    cycleCode,
+    dummyCodeStyle = 'FULL_BUNDLE_SEQ',
+    usedDummyPrefixes,
+  } = params
+  const usedPrefixSet = new Set<string>(Array.from(usedDummyPrefixes ?? [], (p) => p.trim().toUpperCase()))
   const chunkCap = Math.max(1, maxBundleSize)
   const splitBranchSet = new Set(splitSeriesBranches.map((b) => b.trim().toUpperCase()).filter(Boolean))
 
@@ -173,9 +217,16 @@ export function buildCourseBranchBundles(params: {
         ? deterministicShuffle(slice, `${cycleTag}::${bundleCode}`)
         : slice
 
+      const shortPrefix =
+        dummyCodeStyle === 'POCKET_SHORT'
+          ? allocateShortPocketPrefix(usedPrefixSet, `${cycleTag}::${bundleCode}`)
+          : null
+
       const codedScripts = orderedForCoding.map((item, idx) => {
         const scriptSeq = idx + 1
-        const dummyCode = `${bundleCode}-${String(scriptSeq).padStart(3, '0')}`
+        const dummyCode = shortPrefix
+          ? `${shortPrefix}${scriptSeq}`
+          : `${bundleCode}-${String(scriptSeq).padStart(3, '0')}`
         return {
           ...item,
           script_sequence: scriptSeq,

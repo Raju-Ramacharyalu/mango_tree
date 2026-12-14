@@ -65,12 +65,14 @@ export function CourseLedgerTable({
                       <span className="text-slate-400">Exempt</span>
                     ) : (
                       <input
+                        key={`${r.id}-cie-${r.cie_marks ?? 'blank'}`}
                         type="number"
                         min={0}
                         max={r.cie_max_marks}
                         step="0.5"
                         disabled={!canEnterCie || r.is_published}
                         defaultValue={r.cie_marks ?? ''}
+                        title="Type directly to override CIE marks" 
                         placeholder={`/${r.cie_max_marks}`}
                         onBlur={(e) => {
                           const raw = e.target.value.trim()
@@ -88,6 +90,7 @@ export function CourseLedgerTable({
                       <span className="text-slate-400">Exempt</span>
                     ) : (
                       <input
+                        key={`${r.id}-see-${r.see_marks ?? 'blank'}`}
                         type="number"
                         min={0}
                         max={r.see_max_marks}

@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import {
   Award,
+  Database,
   Download,
   Globe,
   Lock,
@@ -33,11 +34,14 @@ interface Props {
   filteredSemesterCount: number
   cieCsvRef: RefObject<HTMLInputElement | null>
   isSyncing: boolean
+  isPullingCie: boolean
+  blankCieCount: number
   isComputing: boolean
   isSubmittingApproval: boolean
   isApprovingPublish: boolean
   isReturningDraft: boolean
   onSyncLedger: () => void
+  onPullPriorCie: (overwriteExisting: boolean) => void
   onImportCieCsv: (file: File) => void
   onComputeGrades: () => void
   onSubmitApproval: () => void
@@ -74,11 +78,14 @@ export function ResultsControlBar({
   filteredSemesterCount,
   cieCsvRef,
   isSyncing,
+  isPullingCie,
+  blankCieCount,
   isComputing,
   isSubmittingApproval,
   isApprovingPublish,
   isReturningDraft,
   onSyncLedger,
+  onPullPriorCie,
   onImportCieCsv,
   onComputeGrades,
   onSubmitApproval,
@@ -143,10 +150,40 @@ export function ResultsControlBar({
                 Sync Approved Registrations
               </button>
 
+              <button
+                type="button"
+                disabled={isPullingCie || courseResultsCount === 0}
+                onClick={() => onPullPriorCie(false)}
+                title="Pull prior CIE from DB for rows where CIE is currently blank"
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+              >
+                <Database className={cn('h-3.5 w-3.5', isPullingCie && 'animate-pulse')} />
+                Pull Prior CIE ({blankCieCount} blank)
+              </button>
+
+              <button
+                type="button"
+                disabled={isPullingCie || courseResultsCount === 0}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Override ALL existing CIE marks in this cycle with authoritative prior CIE marks from DB (where available)?'
+                    )
+                  ) {
+                    onPullPriorCie(true)
+                  }
+                }}
+                title="Override even already-filled CIE marks in this cycle with DB CIE marks"
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Override CIE from DB
+              </button>
+
               <input
                 ref={cieCsvRef}
                 type="file"
-                accept=".csv"
+                accept=".csv,.xlsx"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0]
@@ -157,10 +194,11 @@ export function ResultsControlBar({
               <button
                 type="button"
                 onClick={() => cieCsvRef.current?.click()}
+                title="Upload CSV or Excel (.xlsx) with USN, Course_Code, CIE (and optional SEE) to fill or override CIE"
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Import CIE/SEE CSV
+                Import / Override CIE (CSV/XLSX)
               </button>
             </>
           )}

@@ -1,4 +1,5 @@
-import { Play, Trash2 } from 'lucide-react'
+import type { RefObject } from 'react'
+import { Download, FileSpreadsheet, Play, QrCode, Trash2, Upload } from 'lucide-react'
 import type { ExamCycle, ExamScriptBundle } from '@/types/exams'
 import type { buildCourseBranchBundles } from '../bundleEngine'
 import { BUILTIN_EVALUATION_PATTERNS } from '../evaluationPatterns'
@@ -35,6 +36,16 @@ interface Props {
   filteredBundles: ExamScriptBundle[]
   onOpenBundle: (b: ExamScriptBundle) => void
   onDeleteBundle: (bundleId: string) => void
+  usePocketShortDummy: boolean
+  onUsePocketShortDummyChange: (v: boolean) => void
+  isExportingZip: boolean
+  onDownloadHybridZip: () => void
+  onPrintQrCovers: () => void
+  bulkExcelInputRef: RefObject<HTMLInputElement | null>
+  autoDecodeOnExcelUpload: boolean
+  onAutoDecodeOnExcelUploadChange: (v: boolean) => void
+  isImportingExcel: boolean
+  onBulkImportExcelFiles: (files: FileList) => void
 }
 
 export function BundleGeneratorPanel({
@@ -67,6 +78,16 @@ export function BundleGeneratorPanel({
   filteredBundles,
   onOpenBundle,
   onDeleteBundle,
+  usePocketShortDummy,
+  onUsePocketShortDummyChange,
+  isExportingZip,
+  onDownloadHybridZip,
+  onPrintQrCovers,
+  bulkExcelInputRef,
+  autoDecodeOnExcelUpload,
+  onAutoDecodeOnExcelUploadChange,
+  isImportingExcel,
+  onBulkImportExcelFiles,
 }: Props) {
   return (
     <div className="space-y-4">
@@ -161,6 +182,15 @@ export function BundleGeneratorPanel({
               />
               Shuffle Script Order for Blind Dummy Coding
             </label>
+          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-1">
+            <input
+              type="checkbox"
+              checked={usePocketShortDummy}
+              onChange={(e) => onUsePocketShortDummyChange(e.target.checked)}
+              className="rounded border-indigo-300"
+            />
+            Pocket Short Dummy IDs (e.g. AB1..AB20)
+          </label>
             <label className="inline-flex items-center gap-1.5">
               <input
                 type="checkbox"
@@ -217,6 +247,65 @@ export function BundleGeneratorPanel({
           </div>
         </div>
       )}
+
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isExportingZip || filteredBundles.length === 0}
+            onClick={onDownloadHybridZip}
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {isExportingZip ? 'Building Locked Excels...' : `Download Hybrid Bundles ZIP (${filteredBundles.length})`}
+          </button>
+
+          <button
+            type="button"
+            disabled={filteredBundles.length === 0}
+            onClick={onPrintQrCovers}
+            className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-white px-3 py-1.5 font-semibold text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            Print QR Envelope Covers (A4)
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={autoDecodeOnExcelUpload}
+              onChange={(e) => onAutoDecodeOnExcelUploadChange(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Auto-Decode to Marks Ledger
+          </label>
+          <input
+            ref={bulkExcelInputRef}
+            type="file"
+            accept=".xlsx"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onBulkImportExcelFiles(e.target.files)
+              }
+              e.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            disabled={isImportingExcel || filteredBundles.length === 0}
+            onClick={() => bulkExcelInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            {isImportingExcel ? 'Uploading Excels...' : 'Upload Filled Excel(s) (.xlsx)'}
+          </button>
+        </div>
+      </div>
 
       <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="overflow-x-auto">

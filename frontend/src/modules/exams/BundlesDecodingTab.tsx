@@ -27,7 +27,14 @@ import {
   scaleSeeMarks,
   unwrap,
 } from './bundles-decoding/helpers'
-import { printBundleEvaluatorSheet } from './bundles-decoding/bundlePrint'
+import { printBundleEvaluatorSheet, printQrBundleCovers } from './bundles-decoding/bundlePrint'
+import {
+  downloadHybridBundlesZip,
+  downloadSingleLockedBundleExcel,
+  parseLockedBundleExcelFile,
+  type BundleExcelExportBundle,
+} from './bundles-decoding/bundleExcel'
+import { fetchPriorCieLookupMaps, resolvePriorCieMarks } from './results-proc/cieLookupHelpers'
 import { BundleGeneratorPanel } from './bundles-decoding/BundleGeneratorPanel'
 import { BundleEvaluationPanel } from './bundles-decoding/BundleEvaluationPanel'
 
@@ -42,13 +49,19 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
   const queryClient = useQueryClient()
   const { session } = useAppStore()
   const csvInputRef = useRef<HTMLInputElement | null>(null)
+  const excelInputRef = useRef<HTMLInputElement | null>(null)
+  const bulkExcelInputRef = useRef<HTMLInputElement | null>(null)
 
   const [subTab, setSubTab] = useState<'BUNDLES' | 'EVALUATION'>('BUNDLES')
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'UG' | 'PG'>('ALL')
-  const [maxBundleSize, setMaxBundleSize] = useState('30')
+  const [maxBundleSize, setMaxBundleSize] = useState('20')
   const [splitSeriesBranches, setSplitSeriesBranches] = useState('CS, CSE')
   const [splitAllBranches, setSplitAllBranches] = useState(false)
   const [shuffleDummyCodes, setShuffleDummyCodes] = useState(true)
+  const [usePocketShortDummy, setUsePocketShortDummy] = useState(true)
+  const [autoDecodeOnExcelUpload, setAutoDecodeOnExcelUpload] = useState(true)
+  const [isExportingZip, setIsExportingZip] = useState(false)
+  const [isImportingExcel, setIsImportingExcel] = useState(false)
   const [requireLockedFormA, setRequireLockedFormA] = useState(true)
   const [selectedPatternCode, setSelectedPatternCode] = useState('VTU_10Q_5MOD_OR')
   const [includeUnseatedApproved, setIncludeUnseatedApproved] = useState(false)
@@ -77,7 +90,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     },
   })
 
-  const { data: bundles = [], isLoading: loadingBundles } = useQuery<ExamScriptBundle[]>({
+  const { data: bundles = [], isLoading: loadingBundles } = useQuery<BundleExcelExportBundle[]>({
     queryKey: ['exam_script_bundles', institutionId, cycle?.id],
     enabled: Boolean(cycle?.id),
     queryFn: async () => {
@@ -118,6 +131,8 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           decoded_at: (row.decoded_at as string | null) ?? null,
           remarks: (row.remarks as string | null) ?? null,
           created_at: row.created_at as string,
+          evaluation_pattern_code: (row.evaluation_pattern_code as string | undefined) || undefined,
+          evaluation_pattern_config: (row.evaluation_pattern_config as BundleExcelExportBundle['evaluation_pattern_config']) || undefined,
         }
       })
     },
@@ -280,6 +295,27 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     return sourceScripts.filter((s) => s.program_level === levelFilter)
   }, [sourceScripts, levelFilter])
 
+  const { data: existingDummyPrefixes = [] } = useQuery<string[]>({
+    queryKey: ['exam_bundle_dummy_prefixes', institutionId, cycle?.id],
+    enabled: Boolean(cycle?.id && canDecode),
+    queryFn: async () => {
+      const rows = await fetchAllRows<{ dummy_code: string }>((from, to) =>
+        supabase
+          .from('exam_bundle_scripts')
+          .select('dummy_code')
+          .eq('institution_id', institutionId)
+          .eq('exam_cycle_id', cycle!.id)
+          .range(from, to)
+      )
+      const prefixes = new Set<string>()
+      for (const r of rows) {
+        const m = String(r.dummy_code ?? '').trim().toUpperCase().match(/^([A-Z]{2,3})\d+$/)
+        if (m) prefixes.add(m[1])
+      }
+      return Array.from(prefixes)
+    },
+  })
+
   const plannedBundles = useMemo(() => {
     if (!cycle) return []
     const branches = splitSeriesBranches
@@ -293,8 +329,10 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
       splitAllBranches,
       shuffleDummyCodes,
       cycleCode: cycle.code,
+      dummyCodeStyle: usePocketShortDummy ? 'POCKET_SHORT' : 'FULL_BUNDLE_SEQ',
+      usedDummyPrefixes: existingDummyPrefixes,
     })
-  }, [filteredSourceScripts, maxBundleSize, splitSeriesBranches, splitAllBranches, shuffleDummyCodes, cycle])
+  }, [filteredSourceScripts, maxBundleSize, splitSeriesBranches, splitAllBranches, shuffleDummyCodes, cycle, usePocketShortDummy, existingDummyPrefixes])
 
   const filteredBundles = useMemo(() => {
     if (levelFilter === 'ALL') return bundles
@@ -408,7 +446,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           course_id: s.course_id,
           program_id: s.program_id,
           script_sequence: s.script_sequence,
-          dummy_code: `${code}-${String(s.script_sequence).padStart(3, '0')}`,
+          dummy_code: usePocketShortDummy ? s.dummy_code : `${code}-${String(s.script_sequence).padStart(3, '0')}`,
           booklet_number: s.booklet_number,
           is_absent: false,
           is_malpractice: s.is_malpractice,
@@ -432,6 +470,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['exam_script_bundles', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['exam_bundle_sources', institutionId, cycle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_dummy_prefixes', institutionId, cycle?.id] })
       setNotice(
         `Generated ${res.bundlesCreated} Course-Branch bundles (${res.scriptsCreated} coded answer scripts). Open "Evaluator Marks & Decoding" to assign evaluators, enter/import SEE marks, and decode.`
       )
@@ -540,6 +579,29 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
         })
       }
 
+      const priorCieMaps = await fetchPriorCieLookupMaps({
+        institutionId,
+        excludeCycleId: cycle.id,
+        studentIds: bundleScripts.map((s) => s.student_id),
+      })
+
+      for (const s of bundleScripts) {
+        const cur = cieMap.get(s.registration_course_id)
+        if (!cur || cur.cie === null) {
+          const targetMax = cur?.cieMax ?? cieMax
+          const pulled = resolvePriorCieMarks({
+            studentId: s.student_id,
+            courseId: s.course_id,
+            courseCode: bundle.effective_course_code,
+            targetCieMax: targetMax,
+            maps: priorCieMaps,
+          })
+          if (pulled !== null) {
+            cieMap.set(s.registration_course_id, { cie: pulled, cieMax: targetMax })
+          }
+        }
+      }
+
       const upsertRows = bundleScripts.map((s) =>
         buildDecodedCourseResultRow({
           institutionId,
@@ -601,8 +663,282 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['exam_script_bundles', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['exam_bundle_sources', institutionId, cycle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_dummy_prefixes', institutionId, cycle?.id] })
     },
   })
+
+
+  const fetchScriptsMapForBundles = async (targetBundles: BundleExcelExportBundle[]) => {
+    const ids = targetBundles.map((b) => b.id)
+    const map = new Map<string, ExamBundleScriptItem[]>()
+    if (ids.length === 0) return map
+    const rows = await fetchAllRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('exam_bundle_scripts')
+        .select('*, students (registration_number, full_name)')
+        .eq('institution_id', institutionId)
+        .in('bundle_id', ids)
+        .order('script_sequence', { ascending: true })
+        .range(from, to)
+    )
+    for (const row of rows) {
+      const stu = unwrap(
+        row.students as
+          | { registration_number: string; full_name: string }
+          | { registration_number: string; full_name: string }[]
+          | null
+      )
+      const bId = row.bundle_id as string
+      const arr = map.get(bId) ?? []
+      arr.push({
+        id: row.id as string,
+        bundle_id: bId,
+        seat_allotment_id: (row.seat_allotment_id as string | null) ?? null,
+        registration_id: row.registration_id as string,
+        registration_course_id: row.registration_course_id as string,
+        student_id: row.student_id as string,
+        student_reg_no: stu?.registration_number ?? '—',
+        student_name: stu?.full_name ?? '—',
+        course_id: row.course_id as string,
+        program_id: row.program_id as string,
+        script_sequence: Number(row.script_sequence),
+        dummy_code: row.dummy_code as string,
+        booklet_number: (row.booklet_number as string | null) ?? null,
+        see_marks_raw: row.see_marks_raw !== null ? Number(row.see_marks_raw) : null,
+        see_marks_scaled: row.see_marks_scaled !== null ? Number(row.see_marks_scaled) : null,
+        moderation_marks: row.moderation_marks != null ? Number(row.moderation_marks) : null,
+        final_see_marks: row.final_see_marks != null ? Number(row.final_see_marks) : null,
+        is_absent: Boolean(row.is_absent),
+        is_malpractice: Boolean(row.is_malpractice),
+        evaluation_status: row.evaluation_status as ScriptEvalStatus,
+        evaluator_remarks: (row.evaluator_remarks as string | null) ?? null,
+      })
+      map.set(bId, arr)
+    }
+    return map
+  }
+
+  const handleDownloadHybridZip = async () => {
+    if (!cycle || filteredBundles.length === 0) return
+    setIsExportingZip(true)
+    try {
+      const scriptsMap = await fetchScriptsMapForBundles(filteredBundles)
+      await downloadHybridBundlesZip({
+        institutionId,
+        institutionName,
+        cycle,
+        bundles: filteredBundles,
+        scriptsByBundleId: scriptsMap,
+      })
+      setNotice(
+        `Downloaded Hybrid Evaluation Bundles ZIP (${filteredBundles.length} locked Excel workbooks + MASTER_SECRET_KEY.xlsx).`
+      )
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to build Hybrid Bundles ZIP')
+    } finally {
+      setIsExportingZip(false)
+    }
+  }
+
+  const handlePrintAllQrCovers = async () => {
+    if (!cycle || filteredBundles.length === 0) return
+    try {
+      const scriptsMap = await fetchScriptsMapForBundles(filteredBundles)
+      await printQrBundleCovers({
+        institutionId,
+        institutionName,
+        cycle,
+        bundles: filteredBundles,
+        scriptsByBundleId: scriptsMap,
+      })
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to print QR Envelope Covers')
+    }
+  }
+
+  const importExcelFilesIntoBundles = async (files: File[], autoDecode: boolean) => {
+    if (!cycle || files.length === 0) return
+    setIsImportingExcel(true)
+    try {
+      const scriptsMap = await fetchScriptsMapForBundles(bundles)
+      const bundleById = new Map(bundles.map((b) => [b.id, b]))
+      const scriptByDummy = new Map<string, { bundle: BundleExcelExportBundle; script: ExamBundleScriptItem }>()
+      for (const b of bundles) {
+        for (const s of scriptsMap.get(b.id) ?? []) {
+          scriptByDummy.set(s.dummy_code.trim().toUpperCase(), { bundle: b, script: s })
+        }
+      }
+
+      let scriptsUpdated = 0
+      const touchedBundleIds = new Set<string>()
+      const evaluatorByBundle = new Map<string, string>()
+
+      for (const file of files) {
+        const buf = await file.arrayBuffer()
+        const parsed = await parseLockedBundleExcelFile(buf)
+        const fileBundleIds = new Set<string>()
+
+        for (const r of parsed.rows) {
+          const hit = scriptByDummy.get(r.dummy_code.trim().toUpperCase())
+          if (!hit) continue
+          const { bundle, script } = hit
+          fileBundleIds.add(bundle.id)
+          touchedBundleIds.add(bundle.id)
+
+          if (r.status_text === 'ABSENT' || r.status_text === 'MALPRACTICE') continue
+          const effectiveRaw = r.final_see_marks ?? r.see_marks_raw
+          if (effectiveRaw === null) continue
+          const clampedRaw = Math.min(bundle.see_max_marks, Math.max(0, effectiveRaw))
+          const scaled = scaleSeeMarks(clampedRaw, bundle.see_max_marks, bundle.see_scale_to)
+
+          const { error } = await supabase
+            .from('exam_bundle_scripts')
+            .update({
+              see_marks_raw: r.see_marks_raw !== null ? Math.min(bundle.see_max_marks, Math.max(0, r.see_marks_raw)) : clampedRaw,
+              moderation_marks: r.moderation_marks,
+              final_see_marks: clampedRaw,
+              see_marks_scaled: scaled,
+              evaluation_status: 'ENTERED',
+              updated_by: session?.user.id ?? null,
+            })
+            .eq('id', script.id)
+          if (error) throw error
+          script.see_marks_raw = clampedRaw
+          script.final_see_marks = clampedRaw
+          script.see_marks_scaled = scaled
+          scriptsUpdated += 1
+        }
+
+        if (parsed.evaluator_name) {
+          for (const bid of fileBundleIds) {
+            evaluatorByBundle.set(bid, parsed.evaluator_name)
+          }
+        }
+      }
+
+      for (const bid of touchedBundleIds) {
+        const b = bundleById.get(bid)
+        if (!b) continue
+        const patch: Record<string, unknown> = { updated_by: session?.user.id ?? null }
+        if (evaluatorByBundle.has(bid)) patch.evaluator_name = evaluatorByBundle.get(bid)
+        if (b.status === 'CREATED' || b.status === 'DISPATCHED') {
+          patch.status = 'EVALUATED'
+          patch.evaluated_at = new Date().toISOString()
+        }
+        await supabase.from('exam_script_bundles').update(patch).eq('id', bid)
+      }
+
+      let decodedScripts = 0
+      if (autoDecode && touchedBundleIds.size > 0) {
+        const touchedBundles = Array.from(touchedBundleIds)
+          .map((id) => bundleById.get(id))
+          .filter((b): b is BundleExcelExportBundle => Boolean(b))
+
+        const courseIds = Array.from(new Set(touchedBundles.map((b) => b.course_id)))
+        const { data: courseInfos } = await supabase
+          .from('course_catalog')
+          .select('id, default_credits, course_categories (default_max_cie, default_max_see)')
+          .in('id', courseIds)
+        const courseMetaMap = new Map<string, { credits: number; cieMax: number; seeMax: number }>()
+        for (const ci of courseInfos ?? []) {
+          const cat = unwrap(
+            ci.course_categories as
+              | { default_max_cie: number; default_max_see: number }
+              | { default_max_cie: number; default_max_see: number }[]
+              | null
+          )
+          courseMetaMap.set(ci.id as string, {
+            credits: Number(ci.default_credits ?? 3),
+            cieMax: Number(cat?.default_max_cie ?? 50),
+            seeMax: Number(cat?.default_max_see ?? 50),
+          })
+        }
+
+        const allTouchedScripts = touchedBundles.flatMap((b) => scriptsMap.get(b.id) ?? [])
+        const priorMaps = await fetchPriorCieLookupMaps({
+          institutionId,
+          excludeCycleId: cycle.id,
+          studentIds: allTouchedScripts.map((s) => s.student_id),
+        })
+
+        for (const b of touchedBundles) {
+          const bScripts = scriptsMap.get(b.id) ?? []
+          if (bScripts.length === 0) continue
+          const meta = courseMetaMap.get(b.course_id) ?? { credits: 3, cieMax: 50, seeMax: 50 }
+          const seeScaleMax = Number(b.see_scale_to || meta.seeMax || 50)
+
+          const { data: existingRes } = await supabase
+            .from('exam_course_results')
+            .select('registration_course_id, cie_marks, cie_max_marks')
+            .eq('exam_cycle_id', cycle.id)
+            .in('registration_course_id', bScripts.map((s) => s.registration_course_id))
+
+          const cieMap = new Map<string, { cie: number | null; cieMax: number }>()
+          for (const er of existingRes ?? []) {
+            cieMap.set(er.registration_course_id as string, {
+              cie: er.cie_marks !== null ? Number(er.cie_marks) : null,
+              cieMax: Number(er.cie_max_marks ?? meta.cieMax),
+            })
+          }
+          for (const s of bScripts) {
+            const cur = cieMap.get(s.registration_course_id)
+            if (!cur || cur.cie === null) {
+              const targetMax = cur?.cieMax ?? meta.cieMax
+              const pulled = resolvePriorCieMarks({
+                studentId: s.student_id,
+                courseId: s.course_id,
+                courseCode: b.effective_course_code,
+                targetCieMax: targetMax,
+                maps: priorMaps,
+              })
+              if (pulled !== null) cieMap.set(s.registration_course_id, { cie: pulled, cieMax: targetMax })
+            }
+          }
+
+          const upsertRows = bScripts.map((s) =>
+            buildDecodedCourseResultRow({
+              institutionId,
+              cycleId: cycle.id,
+              bundle: b,
+              script: s,
+              credits: meta.credits,
+              defaultCieMax: meta.cieMax,
+              seeMaxScaled: seeScaleMax,
+              existingCie: cieMap.get(s.registration_course_id),
+              updatedBy: session?.user.id ?? null,
+            })
+          )
+          const { error: upErr } = await supabase
+            .from('exam_course_results')
+            .upsert(upsertRows, { onConflict: 'exam_cycle_id,registration_course_id' })
+          if (upErr) throw upErr
+
+          await supabase
+            .from('exam_bundle_scripts')
+            .update({ evaluation_status: 'DECODED', updated_by: session?.user.id ?? null })
+            .eq('bundle_id', b.id)
+          await supabase
+            .from('exam_script_bundles')
+            .update({ status: 'DECODED', decoded_at: new Date().toISOString(), updated_by: session?.user.id ?? null })
+            .eq('id', b.id)
+          decodedScripts += upsertRows.length
+        }
+      }
+
+      queryClient.invalidateQueries({ queryKey: ['exam_script_bundles', institutionId, cycle.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_scripts', institutionId, activeBundle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle.id] })
+      setNotice(
+        autoDecode
+          ? `Uploaded ${files.length} Excel file(s): saved ${scriptsUpdated} script marks across ${touchedBundleIds.size} bundle(s) and auto-decoded ${decodedScripts} rows into Marks & Results (with prior DB CIE pulled).`
+          : `Uploaded ${files.length} Excel file(s): saved ${scriptsUpdated} script marks across ${touchedBundleIds.size} bundle(s). Click "Decode to Results" when ready.`
+      )
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to import Excel bundle file(s)')
+    } finally {
+      setIsImportingExcel(false)
+    }
+  }
 
   const handleImportMarksCsv = (file: File) => {
     if (!activeBundle) return
@@ -728,6 +1064,16 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
 
       {subTab === 'BUNDLES' && (
         <BundleGeneratorPanel
+          usePocketShortDummy={usePocketShortDummy}
+          onUsePocketShortDummyChange={setUsePocketShortDummy}
+          isExportingZip={isExportingZip}
+          onDownloadHybridZip={handleDownloadHybridZip}
+          onPrintQrCovers={handlePrintAllQrCovers}
+          bulkExcelInputRef={bulkExcelInputRef}
+          autoDecodeOnExcelUpload={autoDecodeOnExcelUpload}
+          onAutoDecodeOnExcelUploadChange={setAutoDecodeOnExcelUpload}
+          isImportingExcel={isImportingExcel}
+          onBulkImportExcelFiles={(fl) => importExcelFilesIntoBundles(Array.from(fl), autoDecodeOnExcelUpload)}
           cycle={cycle}
           levelFilter={levelFilter}
           onLevelFilterChange={setLevelFilter}
@@ -796,6 +1142,32 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           }}
           revealUsn={revealUsn}
           onToggleRevealUsn={() => setRevealUsn((v) => !v)}
+          onExportLockedExcel={() => {
+            if (!activeBundle || !cycle) return
+            downloadSingleLockedBundleExcel({
+              institutionId,
+              institutionName,
+              cycle,
+              bundle: activeBundle,
+              scripts: bundleScripts,
+            })
+          }}
+          onPrintQrCover={() => {
+            if (!activeBundle || !cycle) return
+            const m = new Map([[activeBundle.id, bundleScripts]])
+            printQrBundleCovers({
+              institutionId,
+              institutionName,
+              cycle,
+              bundles: [activeBundle],
+              scriptsByBundleId: m,
+            })
+          }}
+          excelInputRef={excelInputRef}
+          onImportExcel={(file) => {
+            if (!activeBundle) return
+            importExcelFilesIntoBundles([file], false)
+          }}
           onExportCsv={() => {
             if (!activeBundle) return
             downloadCsv(

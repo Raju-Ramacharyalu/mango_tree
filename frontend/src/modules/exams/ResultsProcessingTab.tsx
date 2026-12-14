@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs'
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
@@ -21,6 +22,7 @@ import { buildSemesterResultRollups, downloadCsv, unwrap } from './results-proc/
 import { printProvisionalGradeCards } from './results-proc/gradeCardPrint'
 import { ResultsControlBar } from './results-proc/ResultsControlBar'
 import { CourseLedgerTable } from './results-proc/CourseLedgerTable'
+import { fetchPriorCieLookupMaps, resolvePriorCieMarks } from './results-proc/cieLookupHelpers'
 import { SemesterResultsTable } from './results-proc/SemesterResultsTable'
 
 interface Props {
@@ -32,11 +34,6 @@ interface Props {
 }
 
 
-function normalizeBaseCourseKey(code: string): string {
-  const clean = String(code ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
-  const m = clean.match(/^(\d?[A-Z]{2,6}\d{2,4}[A-Z]?)[A-Z]{2,3}$/)
-  return m ? m[1] : clean
-}
 
 export function ResultsProcessingTab({
   institutionId,
@@ -267,7 +264,7 @@ export function ResultsProcessingTab({
   const syncLedgerMutation = useMutation({
     mutationFn: async () => {
       if (!cycle) throw new Error('Select an exam cycle first.')
-      const [regCoursesData, seatsData, existingData, priorCourseResults, cieMarksData] = await Promise.all([
+      const [regCoursesData, seatsData, existingData] = await Promise.all([
         fetchAllRows<Record<string, unknown>>((from, to) =>
           supabase
             .from('exam_registration_courses')
@@ -293,73 +290,24 @@ export function ResultsProcessingTab({
         fetchAllRows<Record<string, unknown>>((from, to) =>
           supabase
             .from('exam_course_results')
-            .select('registration_course_id')
+            .select('id, registration_course_id, student_id, course_id, effective_course_code, cie_marks, cie_max_marks, is_online_exempt, is_published')
             .eq('exam_cycle_id', cycle.id)
             .order('id', { ascending: true })
             .range(from, to)
         ),
-        fetchAllRows<Record<string, unknown>>((from, to) =>
-          supabase
-            .from('exam_course_results')
-            .select('student_id, course_id, effective_course_code, cie_marks, cie_max_marks, updated_at')
-            .eq('institution_id', institutionId)
-            .neq('exam_cycle_id', cycle.id)
-            .not('cie_marks', 'is', null)
-            .order('updated_at', { ascending: false })
-            .range(from, to)
-        ),
-        fetchAllRows<Record<string, unknown>>((from, to) =>
-          supabase
-            .from('cie_marks')
-            .select(`
-              student_id, total_marks, is_absent, updated_at,
-              cie_submissions!inner (course_id, course_code, max_cie_marks, status)
-            `)
-            .eq('institution_id', institutionId)
-            .eq('is_absent', false)
-            .order('updated_at', { ascending: false })
-            .range(from, to)
-        ),
       ])
 
-      const priorCieByStudentCourse = new Map<string, { marks: number; maxMarks: number }>()
-      const priorCieByStudentBase = new Map<string, { marks: number; maxMarks: number }>()
-
-      for (const cm of cieMarksData ?? []) {
-        if (cm.is_absent) continue
-        const sub = unwrap(cm.cie_submissions as Record<string, unknown> | Record<string, unknown>[] | null)
-        if (!sub) continue
-        const sid = String(cm.student_id ?? '')
-        const cid = String(sub.course_id ?? '')
-        const ccode = String(sub.course_code ?? '')
-        const marks = Number(cm.total_marks ?? 0)
-        const maxM = Number(sub.max_cie_marks ?? 50) || 50
-        if (!sid || !Number.isFinite(marks)) continue
-        if (cid && !priorCieByStudentCourse.has(`${sid}::${cid}`)) {
-          priorCieByStudentCourse.set(`${sid}::${cid}`, { marks, maxMarks: maxM })
-        }
-        const baseKey = normalizeBaseCourseKey(ccode)
-        if (baseKey && !priorCieByStudentBase.has(`${sid}::${baseKey}`)) {
-          priorCieByStudentBase.set(`${sid}::${baseKey}`, { marks, maxMarks: maxM })
-        }
-      }
-
-      for (const pr of priorCourseResults ?? []) {
-        if (pr.cie_marks === null || pr.cie_marks === undefined) continue
-        const sid = String(pr.student_id ?? '')
-        const cid = String(pr.course_id ?? '')
-        const ccode = String(pr.effective_course_code ?? '')
-        const marks = Number(pr.cie_marks)
-        const maxM = Number(pr.cie_max_marks ?? 50) || 50
-        if (!sid || !Number.isFinite(marks)) continue
-        if (cid && !priorCieByStudentCourse.has(`${sid}::${cid}`)) {
-          priorCieByStudentCourse.set(`${sid}::${cid}`, { marks, maxMarks: maxM })
-        }
-        const baseKey = normalizeBaseCourseKey(ccode)
-        if (baseKey && !priorCieByStudentBase.has(`${sid}::${baseKey}`)) {
-          priorCieByStudentBase.set(`${sid}::${baseKey}`, { marks, maxMarks: maxM })
-        }
-      }
+      const allStudentIds = Array.from(
+        new Set([
+          ...(regCoursesData ?? []).map((r) => String(r.student_id ?? '')),
+          ...(existingData ?? []).map((r) => String(r.student_id ?? '')),
+        ].filter(Boolean))
+      )
+      const priorMaps = await fetchPriorCieLookupMaps({
+        institutionId,
+        excludeCycleId: cycle.id,
+        studentIds: allStudentIds,
+      })
 
       const seatMap = new Map<string, { effectiveCode: string; status: string }>()
       for (const s of seatsData ?? []) {
@@ -368,13 +316,15 @@ export function ResultsProcessingTab({
           status: s.attendance_status as string,
         })
       }
-      const existingSet = new Set((existingData ?? []).map((r) => r.registration_course_id as string))
+      const existingByRcId = new Map((existingData ?? []).map((r) => [r.registration_course_id as string, r]))
 
       const toInsert: Array<Record<string, unknown>> = []
+      let cieBackfilled = 0
+
       for (const rc of regCoursesData ?? []) {
         const er = unwrap(rc.exam_registrations as Record<string, unknown> | Record<string, unknown>[] | null)
         if (!er || er.status !== 'APPROVED') continue
-        if (existingSet.has(rc.id as string)) continue
+        if (existingByRcId.has(rc.id as string)) continue
 
         const cc = unwrap(rc.course_catalog as Record<string, unknown> | Record<string, unknown>[] | null)
         const cat = cc
@@ -389,6 +339,18 @@ export function ResultsProcessingTab({
         const isOnline = Boolean(rc.is_online_exempt)
         const cieMax = isOnline ? 0 : Number(cat?.default_max_cie ?? 50)
         const seeMax = isOnline ? 0 : Number(cat?.default_max_see ?? 50)
+        const effCode = normalizeCourseCode(seat?.effectiveCode ?? String(cc?.course_code ?? ''))
+
+        const pulledCie = isOnline
+          ? 0
+          : resolvePriorCieMarks({
+              studentId: String(rc.student_id ?? ''),
+              courseId: String(rc.course_id ?? ''),
+              courseCode: effCode,
+              targetCieMax: cieMax,
+              maps: priorMaps,
+            })
+        if (!isOnline && pulledCie !== null) cieBackfilled += 1
 
         let initStatus: CourseResultStatus = 'PENDING'
         if (isOnline) initStatus = 'EXEMPT'
@@ -403,21 +365,10 @@ export function ResultsProcessingTab({
           student_id: rc.student_id as string,
           course_id: rc.course_id as string,
           program_id: er.program_id as string,
-          effective_course_code: normalizeCourseCode(seat?.effectiveCode ?? String(cc?.course_code ?? '')),
+          effective_course_code: effCode,
           credits: Number(cc?.default_credits ?? 3),
           is_online_exempt: isOnline,
-          cie_marks: (() => {
-            if (isOnline) return 0
-            const sid = String(rc.student_id ?? '')
-            const cid = String(rc.course_id ?? '')
-            const rawCode = seat?.effectiveCode ?? String(cc?.course_code ?? '')
-            const hit =
-              priorCieByStudentCourse.get(`${sid}::${cid}`) ??
-              priorCieByStudentBase.get(`${sid}::${normalizeBaseCourseKey(rawCode)}`)
-            if (!hit) return null
-            const scaled = hit.maxMarks > 0 && hit.maxMarks !== cieMax ? (hit.marks / hit.maxMarks) * cieMax : hit.marks
-            return Number(Math.min(cieMax, Math.max(0, scaled)).toFixed(2))
-          })(),
+          cie_marks: pulledCie,
           cie_max_marks: cieMax,
           see_max_marks: seeMax,
           max_total_marks: Math.max(1, cieMax + seeMax),
@@ -434,16 +385,87 @@ export function ResultsProcessingTab({
           .upsert(toInsert.slice(i, i + chunkSize), { onConflict: 'exam_cycle_id,registration_course_id' })
         if (error) throw error
       }
-      return toInsert.length
+
+      for (const ex of existingData ?? []) {
+        if (ex.is_online_exempt || ex.is_published || ex.cie_marks !== null) continue
+        const pulled = resolvePriorCieMarks({
+          studentId: String(ex.student_id ?? ''),
+          courseId: String(ex.course_id ?? ''),
+          courseCode: String(ex.effective_course_code ?? ''),
+          targetCieMax: Number(ex.cie_max_marks ?? 50),
+          maps: priorMaps,
+        })
+        if (pulled === null) continue
+        const { error } = await supabase
+          .from('exam_course_results')
+          .update({ cie_marks: pulled, updated_by: session?.user.id ?? null })
+          .eq('id', ex.id as string)
+        if (error) throw error
+        cieBackfilled += 1
+      }
+
+      return { inserted: toInsert.length, cieBackfilled }
     },
-    onSuccess: (cnt) => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle?.id] })
       setNotice(
-        `Synced ${cnt} approved course registration entries (auto-pulling prior DB CIE where available) into the Marks Ledger.`
+        `Synced ${res.inserted} new registration row(s) and auto-pulled prior DB CIE for ${res.cieBackfilled} course row(s).`
       )
     },
     onError: (err) => {
       setNotice(err instanceof Error ? err.message : 'Failed to sync marks ledger')
+    },
+  })
+
+  const pullPriorCieMutation = useMutation({
+    mutationFn: async (overwriteExisting: boolean) => {
+      if (!cycle) throw new Error('Select an exam cycle first.')
+      const eligible = courseResults.filter(
+        (r) => !r.is_online_exempt && !r.is_published && (overwriteExisting || r.cie_marks === null)
+      )
+      if (eligible.length === 0) {
+        return { updated: 0, missing: 0, overwriteExisting }
+      }
+      const maps = await fetchPriorCieLookupMaps({
+        institutionId,
+        excludeCycleId: cycle.id,
+        studentIds: eligible.map((r) => r.student_id),
+      })
+
+      let updated = 0
+      let missing = 0
+      for (const row of eligible) {
+        const pulled = resolvePriorCieMarks({
+          studentId: row.student_id,
+          courseId: row.course_id,
+          courseCode: row.effective_course_code,
+          targetCieMax: row.cie_max_marks,
+          maps,
+        })
+        if (pulled === null) {
+          missing += 1
+          continue
+        }
+        if (row.cie_marks === pulled) continue
+        const { error } = await supabase
+          .from('exam_course_results')
+          .update({ cie_marks: pulled, updated_by: session?.user.id ?? null })
+          .eq('id', row.id)
+        if (error) throw error
+        updated += 1
+      }
+      return { updated, missing, overwriteExisting }
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle?.id] })
+      setNotice(
+        res.overwriteExisting
+          ? `Overrode CIE from DB for ${res.updated} course row(s) (${res.missing} had no prior DB CIE — edit inline or upload CSV/XLSX).`
+          : `Pulled prior DB CIE into ${res.updated} blank course row(s) (${res.missing} had no prior DB CIE — edit inline or upload CSV/XLSX).`
+      )
+    },
+    onError: (err) => {
+      setNotice(err instanceof Error ? err.message : 'Failed to pull prior CIE from DB')
     },
   })
 
@@ -666,47 +688,82 @@ export function ResultsProcessingTab({
     onError: (err) => setNotice(err instanceof Error ? err.message : 'Withhold action failed'),
   })
 
-  const handleCieCsvImport = (file: File) => {
+  const applyImportedMarksRows = async (records: Array<Record<string, string>>) => {
+    const byKey = new Map(
+      courseResults.map((r) => [
+        `${r.student_reg_no.trim().toUpperCase()}::${normalizeCourseCode(r.effective_course_code)}`,
+        r,
+      ])
+    )
+    let updated = 0
+    for (const row of records) {
+      const usn = (row.USN || row.usn || row.Registration_No || row.Student_Reg_No || '').trim().toUpperCase()
+      const code = normalizeCourseCode(row.Course_Code || row.course_code || row.Course || row.Subject_Code || '')
+      const cieStr = (row.CIE || row.cie || row.CIE_Marks || row.cie_marks || '').trim()
+      const seeStr = (row.SEE || row.see || row.SEE_Marks || row.see_marks || '').trim()
+      const target = byKey.get(`${usn}::${code}`)
+      if (!target || target.is_published) continue
+
+      const patch: Record<string, unknown> = { updated_by: session?.user.id ?? null }
+      let changed = false
+      if (cieStr !== '' && !Number.isNaN(Number(cieStr))) {
+        patch.cie_marks = Math.min(target.cie_max_marks, Math.max(0, Number(cieStr)))
+        changed = true
+      }
+      if (seeStr !== '' && !Number.isNaN(Number(seeStr))) {
+        patch.see_marks = Math.min(target.see_max_marks, Math.max(0, Number(seeStr)))
+        changed = true
+      }
+      if (!changed) continue
+      const { error } = await supabase.from('exam_course_results').update(patch).eq('id', target.id)
+      if (!error) updated += 1
+    }
+    queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle?.id] })
+    setNotice(
+      `Imported / overrode CIE & SEE marks for ${updated} course result row(s). Click "Compute Grades & SGPA" to recalculate totals.`
+    )
+  }
+
+  const handleCieCsvImport = async (file: File) => {
+    if (!cycle) return
+    if (file.name.toLowerCase().endsWith('.xlsx')) {
+      try {
+        const wb = new ExcelJS.Workbook()
+        await wb.xlsx.load(await file.arrayBuffer())
+        const ws = wb.worksheets[0]
+        if (!ws) throw new Error('Empty Excel workbook.')
+        const headers: string[] = []
+        ws.getRow(1).eachCell((cell, colNumber) => {
+          headers[colNumber] = String(cell.value ?? '').trim()
+        })
+        const records: Array<Record<string, string>> = []
+        for (let r = 2; r <= ws.rowCount; r += 1) {
+          const rec: Record<string, string> = {}
+          let hasAny = false
+          ws.getRow(r).eachCell((cell, colNumber) => {
+            const h = headers[colNumber]
+            if (!h) return
+            const rawVal = cell.value
+            const val =
+              rawVal && typeof rawVal === 'object' && 'result' in rawVal
+                ? String((rawVal as { result?: unknown }).result ?? '').trim()
+                : String(rawVal ?? '').trim()
+            if (val) hasAny = true
+            rec[h] = val
+          })
+          if (hasAny) records.push(rec)
+        }
+        await applyImportedMarksRows(records)
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : 'Failed to parse Excel CIE/SEE sheet.')
+      }
+      return
+    }
     Papa.parse<Record<string, string>>(file, {
       header: true,
       skipEmptyLines: true,
       complete: async (parsed) => {
-        const lookup = new Map<string, ExamCourseResultItem>()
-        for (const r of courseResults) {
-          lookup.set(`${r.student_reg_no.toUpperCase()}::${normalizeCourseCode(r.effective_course_code)}`, r)
-          lookup.set(`${r.student_reg_no.toUpperCase()}::${normalizeCourseCode(r.course_code)}`, r)
-        }
-
-        let updated = 0
-        for (const row of parsed.data) {
-          const usn = (row.USN || row.usn || row.Registration_Number || '').trim().toUpperCase()
-          const course = normalizeCourseCode(row.Course_code || row.Course_Code || row.course_code || '')
-          const cieStr = (row.CIE || row.cie || row.CIE_Marks || '').trim()
-          const seeStr = (row.SEE || row.see || row.SEE_Marks || '').trim()
-
-          const target = lookup.get(`${usn}::${course}`)
-          if (!target || target.is_online_exempt) continue
-
-          const patch: Record<string, unknown> = { updated_by: session?.user.id ?? null }
-          let hasChange = false
-          if (cieStr !== '' && !Number.isNaN(Number(cieStr))) {
-            patch.cie_marks = Number(cieStr)
-            hasChange = true
-          }
-          if (seeStr !== '' && !Number.isNaN(Number(seeStr))) {
-            patch.see_marks = Number(seeStr)
-            hasChange = true
-          }
-          if (!hasChange) continue
-
-          const { error } = await supabase.from('exam_course_results').update(patch).eq('id', target.id)
-          if (!error) updated += 1
-        }
-
-        queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle?.id] })
-        setNotice(
-          `Imported CIE/SEE marks for ${updated} course result rows. Click "Compute Grades & SGPA" to recalculate totals.`
-        )
+        await applyImportedMarksRows(parsed.data)
       },
     })
   }
@@ -836,11 +893,14 @@ export function ResultsProcessingTab({
         filteredSemesterCount={filteredSemester.length}
         cieCsvRef={cieCsvRef}
         isSyncing={syncLedgerMutation.isPending}
+        isPullingCie={pullPriorCieMutation.isPending}
+        blankCieCount={courseResults.filter((r) => !r.is_online_exempt && r.cie_marks === null).length}
         isComputing={computeGradesMutation.isPending}
         isSubmittingApproval={submitApprovalMutation.isPending}
         isApprovingPublish={approvePublishMutation.isPending}
         isReturningDraft={returnToDraftMutation.isPending}
         onSyncLedger={() => syncLedgerMutation.mutate()}
+        onPullPriorCie={(overwrite) => pullPriorCieMutation.mutate(overwrite)}
         onImportCieCsv={handleCieCsvImport}
         onComputeGrades={() => computeGradesMutation.mutate()}
         onSubmitApproval={() => submitApprovalMutation.mutate()}
