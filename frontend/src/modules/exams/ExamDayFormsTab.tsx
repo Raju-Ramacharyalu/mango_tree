@@ -1,6 +1,20 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Printer, Download, FileSpreadsheet, ClipboardCheck, LayoutGrid, FileText, Lock, Unlock } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  LayoutGrid,
+  Lock,
+  Printer,
+  Save,
+  Unlock,
+} from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type {
@@ -11,7 +25,23 @@ import type {
   ExamSessionCode,
 } from '@/types/exams'
 import { cleanRoomNumber } from './allocationEngine'
-import { fetchInstitutionBranding, openBrandedPrintWindow, renderBrandedHeaderHtml, renderSignatureBlockHtml, renderWatermarkHtml, signPrivateAssets } from './printBranding'
+import {
+  fetchInstitutionBranding,
+  openBrandedPrintWindow,
+  renderBrandedHeaderHtml,
+  renderSignatureBlockHtml,
+  renderWatermarkHtml,
+  signPrivateAssets,
+} from './printBranding'
+import {
+  buildFormARollup,
+  buildFormBSheetChunks,
+  defaultExamTimeForSession,
+  pad2,
+  reconcileSessionAttendance,
+  type FormBPaginationMode,
+} from './exam-day-forms/formHelpers'
+import { printOfficialFormA, printOfficialFormB } from './exam-day-forms/formPrint'
 import { cn } from '@/utils/cn'
 
 interface Props {
@@ -60,14 +90,60 @@ const ATTENDANCE_STYLES: Record<AttendanceStatus, string> = {
   EXEMPT: 'bg-slate-100 text-slate-600 border-slate-200',
 }
 
+interface SavedFormBPrefs {
+  mode: FormBPaginationMode
+  maxRows: number
+  padBlankRows: boolean
+}
+
+function loadFormBPrefs(institutionId: string): SavedFormBPrefs {
+  try {
+    const raw = window.localStorage.getItem(`mt_formb_prefs_${institutionId}`)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SavedFormBPrefs>
+      return {
+        mode: parsed.mode === 'FIXED_ROWS' ? 'FIXED_ROWS' : 'AUTO_ROOM',
+        maxRows: Math.min(35, Math.max(10, Number(parsed.maxRows) || 20)),
+        padBlankRows: parsed.padBlankRows !== undefined ? Boolean(parsed.padBlankRows) : true,
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { mode: 'AUTO_ROOM', maxRows: 20, padBlankRows: true }
+}
+
 export function ExamDayFormsTab({ institutionId, institutionName, cycle, canManage }: Props) {
   const queryClient = useQueryClient()
   const { session } = useAppStore()
+
+  const initialPrefs = useMemo(() => loadFormBPrefs(institutionId), [institutionId])
 
   const [subTab, setSubTab] = useState<DocSubTab>('FORM_B')
   const [selectedRunId, setSelectedRunId] = useState('')
   const [roomFilter, setRoomFilter] = useState('ALL')
   const [qpExtraPerRoom, setQpExtraPerRoom] = useState('1')
+  const [examTimeLabel, setExamTimeLabel] = useState('02:00 PM to 05:00 PM')
+  const [formBMode, setFormBMode] = useState<FormBPaginationMode>(initialPrefs.mode)
+  const [formBMaxRows, setFormBMaxRows] = useState(String(initialPrefs.maxRows))
+  const [formBPadBlankRows, setFormBPadBlankRows] = useState(initialPrefs.padBlankRows)
+  const [printFormADuplicate, setPrintFormADuplicate] = useState(false)
+  const [absentBulkText, setAbsentBulkText] = useState('')
+  const [malpBulkText, setMalpBulkText] = useState('')
+  const [expandedFormAKey, setExpandedFormAKey] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    try {
+      const maxRows = Math.min(35, Math.max(10, Number(formBMaxRows) || 20))
+      window.localStorage.setItem(
+        `mt_formb_prefs_${institutionId}`,
+        JSON.stringify({ mode: formBMode, maxRows, padBlankRows: formBPadBlankRows })
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }, [institutionId, formBMode, formBMaxRows, formBPadBlankRows])
 
   const { data: runs = [] } = useQuery<ExamRoomAllotmentRun[]>({
     queryKey: ['exam_allotment_runs', institutionId, cycle?.id],
@@ -89,6 +165,13 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     if (selectedRunId) return runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null
     return runs[0] ?? null
   }, [runs, selectedRunId])
+
+  useEffect(() => {
+    if (activeRun) {
+      setExamTimeLabel(defaultExamTimeForSession(activeRun.session_code))
+      setExpandedFormAKey(null)
+    }
+  }, [activeRun?.id, activeRun?.session_code])
 
   const { data: seats = [], isLoading } = useQuery<ExamSeatAllotmentItem[]>({
     queryKey: ['exam_seat_allotments', institutionId, cycle?.id, activeRun?.id],
@@ -178,6 +261,40 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     },
   })
 
+  const dbAbsentStr = useMemo(
+    () =>
+      seats
+        .filter((s) => s.attendance_status === 'ABSENT')
+        .map((s) => s.student_reg_no)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .join(', '),
+    [seats]
+  )
+  const dbMalpStr = useMemo(
+    () =>
+      seats
+        .filter((s) => s.attendance_status === 'MALPRACTICE')
+        .map((s) => s.student_reg_no)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .join(', '),
+    [seats]
+  )
+
+  useEffect(() => {
+    setAbsentBulkText(dbAbsentStr)
+    setMalpBulkText(dbMalpStr)
+  }, [activeRun?.id, dbAbsentStr, dbMalpStr])
+
+  const bulkPreview = useMemo(
+    () =>
+      reconcileSessionAttendance({
+        seats,
+        absentText: absentBulkText,
+        malpracticeText: malpBulkText,
+      }),
+    [seats, absentBulkText, malpBulkText]
+  )
+
   const updateSeatMutation = useMutation({
     mutationFn: async (patch: { id: string; attendance_status?: AttendanceStatus; booklet_number?: string | null }) => {
       const updateObj: Record<string, unknown> = {
@@ -196,6 +313,58 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     },
   })
 
+  const saveBulkAttendanceMutation = useMutation({
+    mutationFn: async () => {
+      if (!activeRun) throw new Error('Select a session first.')
+      const rec = reconcileSessionAttendance({
+        seats,
+        absentText: absentBulkText,
+        malpracticeText: malpBulkText,
+      })
+
+      const stamp = {
+        marked_by: session?.user.id ?? null,
+        marked_at: new Date().toISOString(),
+        updated_by: session?.user.id ?? null,
+      }
+
+      const updateChunked = async (ids: string[], status: AttendanceStatus) => {
+        const chunkSize = 200
+        for (let i = 0; i < ids.length; i += chunkSize) {
+          const { error } = await supabase
+            .from('exam_seat_allotments')
+            .update({ ...stamp, attendance_status: status })
+            .in('id', ids.slice(i, i + chunkSize))
+          if (error) throw error
+        }
+      }
+
+      await updateChunked(rec.presentIds, 'PRESENT')
+      await updateChunked(rec.absentIds, 'ABSENT')
+      await updateChunked(rec.malpracticeIds, 'MALPRACTICE')
+      return rec
+    },
+    onSuccess: (rec) => {
+      queryClient.invalidateQueries({ queryKey: ['exam_seat_allotments', institutionId, cycle?.id, activeRun?.id] })
+      const warnParts: string[] = []
+      if (rec.unmatchedAbsent.length > 0) {
+        warnParts.push(`Ignored ${rec.unmatchedAbsent.length} unknown Absent USN(s): ${rec.unmatchedAbsent.join(', ')}`)
+      }
+      if (rec.unmatchedMalpractice.length > 0) {
+        warnParts.push(
+          `Ignored ${rec.unmatchedMalpractice.length} unknown MPC USN(s): ${rec.unmatchedMalpractice.join(', ')}`
+        )
+      }
+      setNotice(
+        `Saved Form A attendance: ${rec.presentIds.length} Present, ${rec.absentIds.length} Absent (AB), ${rec.malpracticeIds.length} Malpractice (MPC).` +
+          (warnParts.length > 0 ? ` ${warnParts.join(' · ')}` : '')
+      )
+    },
+    onError: (err) => {
+      setNotice(err instanceof Error ? err.message : 'Failed to save AB / MPC attendance')
+    },
+  })
+
   const isRunLocked = activeRun?.status === 'LOCKED'
 
   const toggleFormALockMutation = useMutation({
@@ -210,20 +379,23 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
         .eq('id', activeRun.id)
       if (error) throw error
     },
-    onSuccess: () => {
+    onSuccess: (_data, nextLocked) => {
       queryClient.invalidateQueries({ queryKey: ['exam_allotment_runs', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['exam_bundle_sources', institutionId, cycle?.id] })
+      setNotice(
+        nextLocked
+          ? 'Form A locked — AB & MPC counts are frozen. Bundle coding in Bundles & Decoding runs independently by Course & Branch.'
+          : 'Form A unlocked — you can now revise Absent (AB) and Malpractice (MPC) entries.'
+      )
     },
   })
 
-  // Distinct sorted rooms
   const roomNumbers = useMemo(() => {
     return Array.from(new Set(seats.map((s) => s.room_number))).sort((a, b) =>
       a.localeCompare(b, undefined, { numeric: true })
     )
   }, [seats])
 
-  // Distinct sorted effective courses
   const effectiveCourses = useMemo(() => {
     const map = new Map<string, { code: string; title: string; isOmr: boolean }>()
     for (const s of seats) {
@@ -238,67 +410,25 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code))
   }, [seats])
 
-  // Filtered seats for Form B
   const formBSeats = useMemo(() => {
     return seats.filter((s) => roomFilter === 'ALL' || s.room_number === roomFilter)
   }, [seats, roomFilter])
 
-  // Form A: Course-Branch Consolidated Rollup (live-synced from Form B absentees)
-  const formARows = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        effective_course_code: string
-        course_title: string
-        program_code: string
-        is_omr_exam: boolean
-        total: number
-        present: number
-        absentUsns: string[]
-        malpracticeUsns: string[]
-        rooms: Set<string>
-      }
-    >()
-    for (const s of seats) {
-      const key = `${s.effective_course_code}::${s.program_code}`
-      const row = map.get(key) ?? {
-        effective_course_code: s.effective_course_code,
-        course_title: s.course_title,
-        program_code: s.program_code,
-        is_omr_exam: s.is_omr_exam,
-        total: 0,
-        present: 0,
-        absentUsns: [],
-        malpracticeUsns: [],
-        rooms: new Set<string>(),
-      }
-      row.total += 1
-      row.rooms.add(s.room_number)
-      if (s.attendance_status === 'ABSENT') {
-        row.absentUsns.push(s.student_reg_no)
-      } else if (s.attendance_status === 'MALPRACTICE') {
-        row.malpracticeUsns.push(s.student_reg_no)
-        row.present += 1
-      } else if (s.attendance_status === 'PRESENT') {
-        row.present += 1
-      }
-      map.set(key, row)
-    }
-    return Array.from(map.values())
-      .map((r) => ({
-        ...r,
-        absentUsns: r.absentUsns.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
-        malpracticeUsns: r.malpracticeUsns.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
-        roomList: Array.from(r.rooms).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
-      }))
-      .sort(
-        (a, b) =>
-          a.effective_course_code.localeCompare(b.effective_course_code) ||
-          a.program_code.localeCompare(b.program_code)
-      )
-  }, [seats])
+  const resolvedFormBMaxRows = useMemo(
+    () => Math.min(35, Math.max(10, Number(formBMaxRows) || 20)),
+    [formBMaxRows]
+  )
 
-  // QPDS Matrix: Room × Effective Course
+  const formBChunks = useMemo(
+    () =>
+      buildFormBSheetChunks(formBSeats, {
+        mode: formBMode,
+        maxRowsPerPage: resolvedFormBMaxRows,
+      }),
+    [formBSeats, formBMode, resolvedFormBMaxRows]
+  )
+  const formARows = useMemo(() => buildFormARollup(seats), [seats])
+
   const qpdsData = useMemo(() => {
     const extra = Math.max(0, Number(qpExtraPerRoom) || 0)
     const rows = roomNumbers.map((rm) => {
@@ -338,7 +468,6 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     return { extra, rows, colTotals }
   }, [roomNumbers, seats, effectiveCourses, qpExtraPerRoom])
 
-  // Room Posters Data
   const posterRooms = useMemo(() => {
     return roomNumbers
       .filter((rm) => roomFilter === 'ALL' || rm === roomFilter)
@@ -381,164 +510,30 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
       })
   }, [roomNumbers, seats, roomFilter])
 
-  const printFormB = async () => {
-    if (!cycle || !activeRun) return
-    const branding = await fetchInstitutionBranding(institutionId, institutionName)
-    const sigs = await signPrivateAssets([branding.coe_signature_path])
-    const coeSigUrl = branding.coe_signature_path ? sigs.get(branding.coe_signature_path) : null
-
-    const sheetMap = new Map<string, ExamSeatAllotmentItem[]>()
-    for (const s of formBSeats) {
-      const key = `${s.room_number}::${s.effective_course_code}`
-      const arr = sheetMap.get(key) ?? []
-      arr.push(s)
-      sheetMap.set(key, arr)
-    }
-
-    const pages = Array.from(sheetMap.entries())
-      .map(([, list]) => {
-        const first = list[0]
-        const present = list.filter((s) => s.attendance_status === 'PRESENT' || s.attendance_status === 'MALPRACTICE').length
-        const absent = list.filter((s) => s.attendance_status === 'ABSENT').length
-        return `<section class="page">
-          ${renderWatermarkHtml(branding, 'per-page')}
-          <div class="doc-body">
-            ${renderBrandedHeaderHtml(branding, `FORM B — ROOM ATTENDANCE & BOOKLET STATEMENT (${cycle.code})`)}
-            <div class="meta">
-              <span><strong>Date / Session:</strong> ${escapeHtml(activeRun.exam_date)} (${escapeHtml(activeRun.session_code)})</span>
-              <span><strong>Room:</strong> ${escapeHtml(first.room_number)} ${first.block_name ? `(${escapeHtml(first.block_name)})` : ''}</span>
-              <span><strong>Course:</strong> ${escapeHtml(first.effective_course_code)} — ${escapeHtml(first.course_title)}</span>
-            </div>
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:36px">Seat</th>
-                  <th style="width:110px">USN</th>
-                  <th>Candidate Name</th>
-                  <th style="width:62px">Branch</th>
-                  <th style="width:110px">Booklet Sl. No.</th>
-                  <th style="width:76px">Status</th>
-                  <th style="width:115px">Candidate Signature</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${list
-                  .map(
-                    (s) => `<tr>
-                      <td style="text-align:center">${s.seat_number}</td>
-                      <td><strong>${escapeHtml(s.student_reg_no)}</strong></td>
-                      <td>${escapeHtml(s.student_name)}</td>
-                      <td style="text-align:center">${escapeHtml(s.program_code)}</td>
-                      <td>${escapeHtml(s.booklet_number ?? '')}</td>
-                      <td style="text-align:center">${s.attendance_status === 'ABSENT' ? '<strong>ABSENT</strong>' : s.attendance_status === 'MALPRACTICE' ? '<strong>MP</strong>' : ''}</td>
-                      <td></td>
-                    </tr>`
-                  )
-                  .join('')}
-              </tbody>
-            </table>
-            <div class="meta">
-              <span><strong>Allotted:</strong> ${list.length}</span>
-              <span><strong>Present:</strong> ${present}</span>
-              <span><strong>Absent:</strong> ${absent}</span>
-              <span><strong>Scripts Handed Over:</strong> ________</span>
-            </div>
-            <div class="signatures">
-              ${renderSignatureBlockHtml('Room Invigilator Signature & Name', null)}
-              ${renderSignatureBlockHtml('Deputy Chief Superintendent (DCS)', null)}
-              ${renderSignatureBlockHtml('Controller of Examinations (COE)', coeSigUrl)}
-            </div>
-          </div>
-        </section>`
-      })
-      .join('')
-
-    openBrandedPrintWindow({
-      title: `${cycle.code}_${activeRun.exam_date}_FormB`,
-      landscape: false,
-      branding,
-      watermarkMode: 'per-page',
-      bodyHtml: pages,
+  const handlePrintFormB = async () => {
+    if (!cycle || !activeRun || formBChunks.length === 0) return
+    await printOfficialFormB({
+      institutionId,
+      institutionName,
+      cycle,
+      run: activeRun,
+      chunks: formBChunks,
+      examTimeLabel,
+      targetRowsPerSheet: resolvedFormBMaxRows,
+      padBlankRows: formBPadBlankRows,
     })
   }
 
-  const printFormA = async () => {
-    if (!cycle || !activeRun) return
-    const branding = await fetchInstitutionBranding(institutionId, institutionName)
-    const sigs = await signPrivateAssets([branding.coe_signature_path])
-    const coeSigUrl = branding.coe_signature_path ? sigs.get(branding.coe_signature_path) : null
-
-    const totals = formARows.reduce(
-      (acc, r) => ({
-        total: acc.total + r.total,
-        present: acc.present + r.present,
-        absent: acc.absent + r.absentUsns.length,
-        mp: acc.mp + r.malpracticeUsns.length,
-      }),
-      { total: 0, present: 0, absent: 0, mp: 0 }
-    )
-    const html = `
-      ${renderBrandedHeaderHtml(
-        branding,
-        'FORM A — CONSOLIDATED COURSE & BRANCH ATTENDANCE / ABSENTEE STATEMENT',
-        `${cycle.name} (${cycle.code}) · Date: ${activeRun.exam_date} (${activeRun.session_code})`
-      )}
-      <table>
-        <thead>
-          <tr>
-            <th style="width:32px">Sl.</th>
-            <th style="width:92px">Course Code</th>
-            <th>Course Title</th>
-            <th style="width:55px">Branch</th>
-            <th style="width:80px">Rooms</th>
-            <th style="width:46px">Reg.</th>
-            <th style="width:46px">Pres.</th>
-            <th style="width:46px">Abs.</th>
-            <th>Absentee / Malpractice USNs (Synced from Form B)</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${formARows
-            .map(
-              (r, i) => `<tr>
-                <td style="text-align:center">${i + 1}</td>
-                <td><strong>${escapeHtml(r.effective_course_code)}</strong>${r.is_omr_exam ? ' (OMR)' : ''}</td>
-                <td>${escapeHtml(r.course_title)}</td>
-                <td style="text-align:center">${escapeHtml(r.program_code)}</td>
-                <td>${escapeHtml(r.roomList.join(', '))}</td>
-                <td style="text-align:center">${r.total}</td>
-                <td style="text-align:center">${r.present}</td>
-                <td style="text-align:center">${r.absentUsns.length}</td>
-                <td>${[
-                  r.absentUsns.length > 0 ? `ABS: ${r.absentUsns.join(', ')}` : '',
-                  r.malpracticeUsns.length > 0 ? `MP: ${r.malpracticeUsns.join(', ')}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' | ') || 'NIL'}</td>
-              </tr>`
-            )
-            .join('')}
-          <tr style="font-weight:700;background:#f8fafc">
-            <td colspan="5" style="text-align:right">Session Totals</td>
-            <td style="text-align:center">${totals.total}</td>
-            <td style="text-align:center">${totals.present}</td>
-            <td style="text-align:center">${totals.absent}</td>
-            <td>Malpractice: ${totals.mp}</td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="signatures">
-        ${renderSignatureBlockHtml('Exam Section Coordinator', null)}
-        ${renderSignatureBlockHtml('Chief Superintendent', null)}
-        ${renderSignatureBlockHtml('Controller of Examinations (COE)', coeSigUrl)}
-      </div>`
-
-    openBrandedPrintWindow({
-      title: `${cycle.code}_${activeRun.exam_date}_FormA`,
-      landscape: true,
-      branding,
-      watermarkMode: 'fixed',
-      bodyHtml: html,
+  const handlePrintFormA = async () => {
+    if (!cycle || !activeRun || formARows.length === 0) return
+    await printOfficialFormA({
+      institutionId,
+      institutionName,
+      cycle,
+      run: activeRun,
+      rows: formARows,
+      examTimeLabel,
+      inDuplicate: printFormADuplicate,
     })
   }
 
@@ -702,9 +697,11 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">Exam-Day Forms & Room-Wise QPDS</h2>
+          <h2 className="text-base font-semibold text-slate-900">Exam-Day Forms &amp; Room-Wise QPDS</h2>
           <p className="text-xs text-slate-500">
-            Absentees marked in Form B automatically reconcile into Form A counts and absentee USN statements.
+            Print blank <strong>Form B</strong> room sheets before the exam; record <strong>AB / MPC</strong> in{' '}
+            <strong>Form A</strong> after collecting signed Form B sheets. Answer-script bundling is handled independently in{' '}
+            <strong>Bundles &amp; Decoding</strong>.
           </p>
         </div>
 
@@ -727,8 +724,8 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
           <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
             {(
               [
-                { id: 'FORM_B', label: 'Form B (Absentees)', icon: ClipboardCheck },
-                { id: 'FORM_A', label: 'Form A', icon: FileText },
+                { id: 'FORM_B', label: 'Form B (Hall Sheets)', icon: ClipboardCheck },
+                { id: 'FORM_A', label: 'Form A (AB / MPC)', icon: FileText },
                 { id: 'QPDS', label: 'Room QPDS', icon: FileSpreadsheet },
                 { id: 'POSTERS', label: 'Room Posters', icon: LayoutGrid },
               ] as const
@@ -750,33 +747,99 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
         </div>
       </div>
 
-      {/* FORM B: LIVE ABSENTEE & BOOKLET ENTRY */}
+      {notice && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+          <span className="inline-flex items-center gap-1.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-indigo-600" />
+            {notice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-[11px] font-semibold text-indigo-700 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* FORM B: PRE-EXAM HALL SHEETS (CONFIGURABLE FOR ANY ROOM CAPACITY) */}
       {subTab === 'FORM_B' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3">
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-medium text-slate-600">Room:</label>
-              <select
-                value={roomFilter}
-                onChange={(e) => setRoomFilter(e.target.value)}
-                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-              >
-                <option value="ALL">All Rooms ({roomNumbers.length})</option>
-                {roomNumbers.map((rm) => (
-                  <option key={rm} value={rm}>
-                    Room {rm}
-                  </option>
-                ))}
-              </select>
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="flex items-center gap-1.5">
+                <label className="font-medium text-slate-600">Room:</label>
+                <select
+                  value={roomFilter}
+                  onChange={(e) => setRoomFilter(e.target.value)}
+                  className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
+                >
+                  <option value="ALL">All Rooms ({roomNumbers.length})</option>
+                  {roomNumbers.map((rm) => (
+                    <option key={rm} value={rm}>
+                      Room {rm}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label className="font-medium text-slate-600">Sheet Mode:</label>
+                <select
+                  value={formBMode}
+                  onChange={(e) => setFormBMode(e.target.value as FormBPaginationMode)}
+                  className="rounded-md border border-slate-300 px-2 py-1 text-xs"
+                  title="Auto-Fit keeps each room-course on 1 sheet up to Max Rows and balances overflow evenly; Fixed slices strictly by Max Rows."
+                >
+                  <option value="AUTO_ROOM">Auto-Fit Room (Balanced Overflow)</option>
+                  <option value="FIXED_ROWS">Fixed Rows / Sheet</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label className="font-medium text-slate-600">Max Rows/Sheet:</label>
+                <input
+                  type="number"
+                  min={10}
+                  max={35}
+                  value={formBMaxRows}
+                  onChange={(e) => setFormBMaxRows(e.target.value)}
+                  className="w-16 rounded-md border border-slate-300 px-2 py-1 text-xs font-mono"
+                  title="Standard 40-seat hall (20+20) = 20; 60-seat hall (30+30) = 30"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={formBPadBlankRows}
+                  onChange={(e) => setFormBPadBlankRows(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                Pad Blank Rows
+              </label>
+
+              <div className="flex items-center gap-1.5">
+                <label className="font-medium text-slate-600">Time:</label>
+                <input
+                  type="text"
+                  value={examTimeLabel}
+                  onChange={(e) => setExamTimeLabel(e.target.value)}
+                  className="w-36 rounded-md border border-slate-300 px-2 py-1 text-xs"
+                  placeholder="02:00 PM to 05:00 PM"
+                />
+              </div>
             </div>
+
             <button
               type="button"
-              disabled={formBSeats.length === 0}
-              onClick={printFormB}
+              disabled={formBChunks.length === 0}
+              onClick={handlePrintFormB}
               className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
             >
               <Printer className="h-3.5 w-3.5" />
-              Print Form B (A4)
+              Print Form B (A4 · {formBChunks.length} sheet{formBChunks.length === 1 ? '' : 's'})
             </button>
           </div>
 
@@ -786,10 +849,10 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                   <tr>
                     <th className="px-3 py-2.5 font-semibold">Room / Seat</th>
-                    <th className="px-3 py-2.5 font-semibold">USN & Candidate</th>
+                    <th className="px-3 py-2.5 font-semibold">USN &amp; Candidate</th>
                     <th className="px-3 py-2.5 font-semibold">Course / Branch</th>
-                    <th className="px-3 py-2.5 font-semibold">Booklet No.</th>
-                    <th className="px-3 py-2.5 font-semibold">Attendance (Syncs to Form A)</th>
+                    <th className="px-3 py-2.5 font-semibold">Answer Book Sl. No. (Optional)</th>
+                    <th className="px-3 py-2.5 font-semibold">Current Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -825,6 +888,7 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                         </td>
                         <td className="px-3 py-2">
                           <input
+                            key={`${s.id}-bk-${s.booklet_number ?? ''}`}
                             type="text"
                             disabled={!canManage || isRunLocked}
                             defaultValue={s.booklet_number ?? ''}
@@ -839,24 +903,14 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                           />
                         </td>
                         <td className="px-3 py-2">
-                          <select
-                            disabled={!canManage || isRunLocked}
-                            value={s.attendance_status}
-                            onChange={(e) =>
-                              updateSeatMutation.mutate({
-                                id: s.id,
-                                attendance_status: e.target.value as AttendanceStatus,
-                              })
-                            }
+                          <span
                             className={cn(
-                              'rounded-md border px-2 py-1 text-[11px] font-semibold focus:outline-none',
+                              'inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold',
                               ATTENDANCE_STYLES[s.attendance_status]
                             )}
                           >
-                            <option value="PRESENT">PRESENT</option>
-                            <option value="ABSENT">ABSENT</option>
-                            <option value="MALPRACTICE">MALPRACTICE</option>
-                          </select>
+                            {s.attendance_status}
+                          </span>
                         </td>
                       </tr>
                     ))
@@ -868,11 +922,100 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
         </div>
       )}
 
-      {/* FORM A: AUTO-SYNCED CONSOLIDATED STATEMENT */}
+      {/* FORM A: POST-EXAM AB & MPC ENTRY + CONSOLIDATED PACKING STATEMENT */}
       {subTab === 'FORM_A' && (
         <div className="space-y-3">
+          {canManage && (
+            <div className="rounded-lg border border-indigo-200 bg-white p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Record Absentees (AB) &amp; Malpractice (MPC) from Collected Form B Sheets
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Paste comma/newline-separated USNs below (or click <strong>Mark AB / MPC</strong> on any course row) before locking and printing Form A.
+                  </p>
+                </div>
+                {isRunLocked && (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                    <Lock className="h-3 w-3" /> Locked — Unlock Form A below to edit
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-red-700 mb-1">
+                    Absentee USNs (AB) — {bulkPreview.absentIds.length} matched
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={isRunLocked}
+                    value={absentBulkText}
+                    onChange={(e) => setAbsentBulkText(e.target.value)}
+                    placeholder="e.g. 1AM25AE014, 1AX25CS032 (comma, space, or newline separated)"
+                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-amber-800 mb-1">
+                    Malpractice USNs (MPC) — {bulkPreview.malpracticeIds.length} matched
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={isRunLocked}
+                    value={malpBulkText}
+                    onChange={(e) => setMalpBulkText(e.target.value)}
+                    placeholder="e.g. 1AM25CS099 (leave blank if Nil)"
+                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono disabled:bg-slate-100"
+                  />
+                </div>
+              </div>
+
+              {(bulkPreview.unmatchedAbsent.length > 0 ||
+                bulkPreview.unmatchedMalpractice.length > 0 ||
+                bulkPreview.overlapUsns.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                  {bulkPreview.unmatchedAbsent.length > 0 && (
+                    <span>
+                      Not in this session (AB): <strong>{bulkPreview.unmatchedAbsent.join(', ')}</strong>
+                    </span>
+                  )}
+                  {bulkPreview.unmatchedMalpractice.length > 0 && (
+                    <span>
+                      Not in this session (MPC): <strong>{bulkPreview.unmatchedMalpractice.join(', ')}</strong>
+                    </span>
+                  )}
+                  {bulkPreview.overlapUsns.length > 0 && (
+                    <span>
+                      In both boxes (saved as MPC): <strong>{bulkPreview.overlapUsns.join(', ')}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-slate-600">
+                  Preview: <strong className="text-emerald-700">{bulkPreview.presentIds.length} Present</strong> ·{' '}
+                  <strong className="text-red-700">{bulkPreview.absentIds.length} AB</strong> ·{' '}
+                  <strong className="text-amber-800">{bulkPreview.malpracticeIds.length} MPC</strong> (Total {seats.length})
+                </span>
+                <button
+                  type="button"
+                  disabled={isRunLocked || saveBulkAttendanceMutation.isPending}
+                  onClick={() => saveBulkAttendanceMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {saveBulkAttendanceMutation.isPending ? 'Saving...' : 'Save AB & MPC Attendance'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3">
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold',
@@ -882,7 +1025,7 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                 )}
               >
                 {isRunLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-                Form A Status: {isRunLocked ? 'LOCKED (Ready for Evaluation Bundles)' : activeRun?.status}
+                Form A: {isRunLocked ? 'LOCKED' : activeRun?.status}
               </span>
               {canManage && (
                 <button
@@ -890,8 +1033,8 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                   disabled={toggleFormALockMutation.isPending}
                   onClick={() => {
                     const msg = isRunLocked
-                      ? 'Unlock Form A? This re-opens Form B absentee/MPC editing for this session.'
-                      : 'Lock Form A now? Absentees and Malpractice (MPC) records will freeze and become eligible for Evaluation Bundles.'
+                      ? 'Unlock Form A? This re-opens Absent (AB) and Malpractice (MPC) editing for this session.'
+                      : 'Lock Form A now? Absent (AB) and Malpractice (MPC) counts will freeze for official packing & downstream evaluation.'
                     if (window.confirm(msg)) toggleFormALockMutation.mutate(!isRunLocked)
                   }}
                   className={cn(
@@ -902,43 +1045,77 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                   )}
                 >
                   {isRunLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                  {isRunLocked ? 'Unlock Form A' : 'Lock Form A (Freeze Absentees & MPC)'}
+                  {isRunLocked ? 'Unlock Form A' : 'Lock Form A (Freeze AB & MPC)'}
                 </button>
               )}
+              <div className="flex items-center gap-1.5 ml-1">
+                <label className="text-[11px] font-medium text-slate-600">Time:</label>
+                <input
+                  type="text"
+                  value={examTimeLabel}
+                  onChange={(e) => setExamTimeLabel(e.target.value)}
+                  className="w-36 rounded border border-slate-300 px-2 py-1 text-xs"
+                />
+              </div>
             </div>
+
             <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                downloadCsv(
-                  `${cycle.code}_${activeRun?.exam_date}_${activeRun?.session_code}_FormA.csv`,
-                  ['Course_Code', 'Course_Title', 'Branch', 'Rooms', 'Registered', 'Present', 'Absent_Count', 'Absentee_USNs', 'Malpractice_USNs'],
-                  formARows.map((r) => [
-                    r.effective_course_code,
-                    r.course_title,
-                    r.program_code,
-                    r.roomList.join(' | '),
-                    r.total,
-                    r.present,
-                    r.absentUsns.length,
-                    r.absentUsns.join(' '),
-                    r.malpracticeUsns.join(' '),
-                  ])
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Form A CSV
-            </button>
-            <button
-              type="button"
-              onClick={printFormA}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Print Form A (A4 Landscape)
-            </button>
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={printFormADuplicate}
+                  onChange={(e) => setPrintFormADuplicate(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                In Duplicate (2×)
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    `${cycle.code}_${activeRun?.exam_date}_${activeRun?.session_code}_FormA.csv`,
+                    [
+                      'Course_Code',
+                      'Course_Title',
+                      'Branch',
+                      'Program_Name',
+                      'Rooms',
+                      'Registered',
+                      'Present',
+                      'Absent_Count',
+                      'MPC_Count',
+                      'Absentee_USNs',
+                      'Malpractice_USNs',
+                    ],
+                    formARows.map((r) => [
+                      r.effective_course_code,
+                      r.course_title,
+                      r.program_code,
+                      r.program_name,
+                      r.roomList.join(' | '),
+                      r.total,
+                      r.presentUsns.length,
+                      r.absentUsns.length,
+                      r.malpracticeUsns.length,
+                      r.absentUsns.join(' '),
+                      r.malpracticeUsns.join(' '),
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                disabled={formARows.length === 0}
+                onClick={handlePrintFormA}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Print Form A (A4 · {formARows.length} course{formARows.length === 1 ? '' : 's'})
+              </button>
             </div>
           </div>
 
@@ -948,42 +1125,118 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Course</th>
-                    <th className="px-4 py-2.5 font-semibold">Branch</th>
+                    <th className="px-4 py-2.5 font-semibold">Branch / Program</th>
                     <th className="px-4 py-2.5 font-semibold">Rooms</th>
-                    <th className="px-4 py-2.5 font-semibold text-center">Reg.</th>
-                    <th className="px-4 py-2.5 font-semibold text-center">Present</th>
-                    <th className="px-4 py-2.5 font-semibold text-center">Absent</th>
-                    <th className="px-4 py-2.5 font-semibold">Absentee / MP USNs</th>
+                    <th className="px-3 py-2.5 font-semibold text-center">Reg.</th>
+                    <th className="px-3 py-2.5 font-semibold text-center">Present</th>
+                    <th className="px-3 py-2.5 font-semibold text-center">AB</th>
+                    <th className="px-3 py-2.5 font-semibold text-center">MPC</th>
+                    <th className="px-4 py-2.5 font-semibold">Absentee / MPC USNs</th>
+                    <th className="px-3 py-2.5 font-semibold text-right">Candidates</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {formARows.map((r) => (
-                    <tr key={`${r.effective_course_code}-${r.program_code}`} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5">
-                        <span className="font-mono font-semibold text-slate-900">{r.effective_course_code}</span>
-                        <p className="text-slate-500">{r.course_title}</p>
-                      </td>
-                      <td className="px-4 py-2.5 font-semibold text-slate-800">{r.program_code}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{r.roomList.join(', ')}</td>
-                      <td className="px-4 py-2.5 text-center font-medium">{r.total}</td>
-                      <td className="px-4 py-2.5 text-center font-semibold text-emerald-700">{r.present}</td>
-                      <td className="px-4 py-2.5 text-center font-semibold text-red-600">{r.absentUsns.length}</td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">
-                        {r.absentUsns.length === 0 && r.malpracticeUsns.length === 0 ? (
-                          <span className="text-slate-400">NIL</span>
-                        ) : (
-                          <div className="space-y-0.5">
-                            {r.absentUsns.length > 0 && (
-                              <p className="text-red-700">ABS: {r.absentUsns.join(', ')}</p>
+                  {formARows.map((r) => {
+                    const isOpen = expandedFormAKey === r.key
+                    return (
+                      <Fragment key={r.key}>
+                        <tr className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5">
+                            <span className="font-mono font-semibold text-slate-900">{r.effective_course_code}</span>
+                            <p className="text-slate-500">{r.course_title}</p>
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span className="font-semibold text-slate-800">{r.program_code}</span>
+                            <p className="text-[11px] text-slate-500">{r.program_name}</p>
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">{r.roomList.join(', ')}</td>
+                          <td className="px-3 py-2.5 text-center font-mono font-medium">{pad2(r.total)}</td>
+                          <td className="px-3 py-2.5 text-center font-mono font-semibold text-emerald-700">
+                            {pad2(r.presentUsns.length)}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-semibold text-red-600">
+                            {pad2(r.absentUsns.length)}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-semibold text-amber-800">
+                            {pad2(r.malpracticeUsns.length)}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">
+                            {r.absentUsns.length === 0 && r.malpracticeUsns.length === 0 ? (
+                              <span className="text-slate-400">Nil</span>
+                            ) : (
+                              <div className="space-y-0.5">
+                                {r.absentUsns.length > 0 && <p className="text-red-700">AB: {r.absentUsns.join(', ')}</p>}
+                                {r.malpracticeUsns.length > 0 && (
+                                  <p className="text-amber-800">MPC: {r.malpracticeUsns.join(', ')}</p>
+                                )}
+                              </div>
                             )}
-                            {r.malpracticeUsns.length > 0 && (
-                              <p className="text-amber-800">MP: {r.malpracticeUsns.join(', ')}</p>
-                            )}
-                          </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedFormAKey(isOpen ? null : r.key)}
+                              className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                            >
+                              {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                              Mark AB / MPC
+                            </button>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="bg-slate-50/70">
+                            <td colSpan={9} className="px-4 py-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                {r.seats.map((s) => (
+                                  <div
+                                    key={s.id}
+                                    className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-mono text-xs font-bold text-slate-900 truncate">
+                                        {s.student_reg_no}
+                                      </p>
+                                      <p className="text-[10px] text-slate-500 truncate">
+                                        Rm {s.room_number} · {s.student_name}
+                                      </p>
+                                    </div>
+                                    <div className="inline-flex rounded border border-slate-200 overflow-hidden shrink-0">
+                                      {(
+                                        [
+                                          { status: 'PRESENT', label: 'P', active: 'bg-emerald-600 text-white' },
+                                          { status: 'ABSENT', label: 'AB', active: 'bg-red-600 text-white' },
+                                          { status: 'MALPRACTICE', label: 'MPC', active: 'bg-amber-600 text-white' },
+                                        ] as const
+                                      ).map((opt) => (
+                                        <button
+                                          key={opt.status}
+                                          type="button"
+                                          disabled={!canManage || isRunLocked || updateSeatMutation.isPending}
+                                          onClick={() => {
+                                            if (s.attendance_status !== opt.status) {
+                                              updateSeatMutation.mutate({ id: s.id, attendance_status: opt.status })
+                                            }
+                                          }}
+                                          className={cn(
+                                            'px-2 py-1 text-[10px] font-bold transition disabled:opacity-50',
+                                            s.attendance_status === opt.status
+                                              ? opt.active
+                                              : 'bg-white text-slate-600 hover:bg-slate-100'
+                                          )}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                    </tr>
-                  ))}
+                      </Fragment>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
