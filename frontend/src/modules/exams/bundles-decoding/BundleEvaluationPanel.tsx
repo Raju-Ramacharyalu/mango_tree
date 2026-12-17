@@ -1,6 +1,6 @@
 import { useMemo, type RefObject } from 'react'
 import { OpenBookSelect, buildBundleCourseFolderOptions, buildStaffFolderOptions, type OpenBookOption } from '@/components/OpenBookSelect'
-import { Download, Eye, EyeOff, FileSpreadsheet, KeyRound, Lock, Printer, QrCode, Upload } from 'lucide-react'
+import { Barcode, Download, Eye, EyeOff, FileSpreadsheet, KeyRound, Lock, Printer, QrCode, Upload } from 'lucide-react'
 import type { EvaluatorStaffOption, ExamBundleScriptItem, ExamScriptBundle } from '@/types/exams'
 
 interface Props {
@@ -18,6 +18,7 @@ interface Props {
   onExportCsv: () => void
   onExportLockedExcel: () => void
   onPrintQrCover: () => void
+  onOpenScanIndexer: () => void
   excelInputRef: RefObject<HTMLInputElement | null>
   onImportExcel: (file: File) => void
   csvInputRef: RefObject<HTMLInputElement | null>
@@ -45,6 +46,7 @@ export function BundleEvaluationPanel({
   onExportCsv,
   onExportLockedExcel,
   onPrintQrCover,
+  onOpenScanIndexer,
   excelInputRef,
   onImportExcel,
   csvInputRef,
@@ -179,6 +181,15 @@ export function BundleEvaluationPanel({
             >
               <QrCode className="h-3.5 w-3.5" />
               QR Cover
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenScanIndexer}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <Barcode className="h-3.5 w-3.5 text-indigo-600" />
+              {activeBundle.scan_indexed_at ? 'Re-Index Scan (OSM)' : 'Scan Index (OSM)'}
             </button>
 
             <button

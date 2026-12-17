@@ -29,6 +29,7 @@ interface Props {
   onUpdateDirectOrMod: (s: BlindScriptRow, field: 'directRaw' | 'moderation', rawText: string) => void
   onSaveOnly: () => void
   onSaveAndAdvance: () => void
+  containerClassName?: string
 }
 
 export function EvalFocusCard({
@@ -51,11 +52,12 @@ export function EvalFocusCard({
   onUpdateDirectOrMod,
   onSaveOnly,
   onSaveAndAdvance,
+  containerClassName = 'lg:col-span-9',
 }: Props) {
   return (
     <div
       ref={focusWorkspaceRef}
-      className="lg:col-span-9 rounded-lg border border-slate-200 bg-white overflow-hidden shadow-xs"
+      className={cn(containerClassName, "rounded-lg border border-slate-200 bg-white overflow-hidden shadow-xs")}
     >
       <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">

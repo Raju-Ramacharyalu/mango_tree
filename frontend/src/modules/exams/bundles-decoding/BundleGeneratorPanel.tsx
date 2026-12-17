@@ -7,6 +7,7 @@ import {
   Folder,
   FolderOpen,
   Play,
+  Barcode,
   QrCode,
   Search,
   Trash2,
@@ -52,6 +53,7 @@ interface Props {
   loadingBundles: boolean
   filteredBundles: ExamScriptBundle[]
   onOpenBundle: (b: ExamScriptBundle) => void
+  onOpenScanIndexer: (b: ExamScriptBundle) => void
   onDeleteBundle: (bundleId: string) => void
   usePocketShortDummy: boolean
   onUsePocketShortDummyChange: (v: boolean) => void
@@ -100,6 +102,7 @@ export function BundleGeneratorPanel({
   loadingBundles,
   filteredBundles,
   onOpenBundle,
+  onOpenScanIndexer,
   onDeleteBundle,
   usePocketShortDummy,
   onUsePocketShortDummyChange,
@@ -603,6 +606,20 @@ export function BundleGeneratorPanel({
                               </td>
                               <td className="px-4 py-2.5 text-right">
                                 <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenScanIndexer(b)}
+                                    title="Index scanned 1-PDF bundle via Page-1 Booklet Barcodes for Digital OSM"
+                                    className={cn(
+                                      'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium',
+                                      b.scan_indexed_at
+                                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                    )}
+                                  >
+                                    <Barcode className="h-3 w-3" />
+                                    {b.scan_indexed_at ? 'OSM Indexed' : 'Scan Index'}
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => onOpenBundle(b)}

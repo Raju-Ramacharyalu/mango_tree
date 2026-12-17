@@ -37,6 +37,7 @@ import {
 import { fetchPriorCieLookupMaps, resolvePriorCieMarks } from './results-proc/cieLookupHelpers'
 import { BundleGeneratorPanel } from './bundles-decoding/BundleGeneratorPanel'
 import { BundleEvaluationPanel } from './bundles-decoding/BundleEvaluationPanel'
+import { CoeScanIndexerModal } from './digital-osm/CoeScanIndexerModal'
 
 interface Props {
   institutionId: string
@@ -70,6 +71,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
   const [notice, setNotice] = useState<string | null>(null)
 
   const [selectedBundleId, setSelectedBundleId] = useState('')
+  const [scanIndexBundle, setScanIndexBundle] = useState<ExamScriptBundle | null>(null)
   const [revealUsn, setRevealUsn] = useState(false)
   const [evaluatorDraftName, setEvaluatorDraftName] = useState('')
   const [evaluatorStaffId, setEvaluatorStaffId] = useState('')
@@ -129,6 +131,9 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           dispatched_at: (row.dispatched_at as string | null) ?? null,
           evaluated_at: (row.evaluated_at as string | null) ?? null,
           decoded_at: (row.decoded_at as string | null) ?? null,
+          scan_file_name: (row.scan_file_name as string | null) ?? null,
+          scan_total_pages: row.scan_total_pages != null ? Number(row.scan_total_pages) : null,
+          scan_indexed_at: (row.scan_indexed_at as string | null) ?? null,
           remarks: (row.remarks as string | null) ?? null,
           created_at: row.created_at as string,
           evaluation_pattern_code: (row.evaluation_pattern_code as string | undefined) || undefined,
@@ -1111,6 +1116,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           loadingBundles={loadingBundles}
           filteredBundles={filteredBundles}
           onOpenBundle={openBundleInEvaluation}
+          onOpenScanIndexer={(b) => setScanIndexBundle(b)}
           onDeleteBundle={(bundleId) => deleteBundleMutation.mutate(bundleId)}
         />
       )}
@@ -1154,6 +1160,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
               scripts: bundleScripts,
             })
           }}
+          onOpenScanIndexer={() => activeBundle && setScanIndexBundle(activeBundle)}
           onPrintQrCover={() => {
             if (!activeBundle || !cycle) return
             const m = new Map([[activeBundle.id, bundleScripts]])
@@ -1205,6 +1212,16 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           loadingScripts={loadingScripts}
           bundleScripts={bundleScripts}
           onUpdateScriptMark={(args) => updateScriptMarkMutation.mutate(args)}
+        />
+      )}
+
+      {scanIndexBundle && (
+        <CoeScanIndexerModal
+          institutionId={institutionId}
+          cycleId={cycle.id}
+          bundle={scanIndexBundle}
+          onClose={() => setScanIndexBundle(null)}
+          onIndexed={(msg) => setNotice(msg)}
         />
       )}
     </div>

@@ -17,6 +17,7 @@ import {
   Maximize2,
   Minimize2,
   Keyboard,
+  ScanEye,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { OpenBookSelect, buildBundleCourseFolderOptions, buildEvaluationPatternFolderOptions } from '@/components/OpenBookSelect'
@@ -47,6 +48,8 @@ import { EvalScriptQueue } from './eval-desk/EvalScriptQueue'
 import { EvalFocusCard } from './eval-desk/EvalFocusCard'
 import { EvalFullGrid } from './eval-desk/EvalFullGrid'
 import { CustomPatternModal } from './eval-desk/CustomPatternModal'
+import { OsmPdfViewer } from './digital-osm/OsmPdfViewer'
+import type { BlindOsmBundleMeta, BookletSourceAdapter, OsmAnnotation } from './digital-osm/types'
 
 interface Props {
   institutionId: string
@@ -72,7 +75,10 @@ export function EvaluationDeskTab({
   const [drafts, setDrafts] = useState<Record<string, LocalScriptDraft>>({})
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<'FOCUS' | 'GRID'>('FOCUS')
+  const [viewMode, setViewMode] = useState<'FOCUS' | 'GRID' | 'OSM'>('FOCUS')
+  const [osmSourceAdapter, setOsmSourceAdapter] = useState<BookletSourceAdapter | null>(null)
+  const [osmVisitedDraft, setOsmVisitedDraft] = useState<Record<string, number[]>>({})
+  const [osmAnnDraft, setOsmAnnDraft] = useState<Record<string, OsmAnnotation[]>>({})
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [activeScriptId, setActiveScriptId] = useState<string>('')
   const [showShortcuts, setShowShortcuts] = useState(true)
@@ -157,6 +163,41 @@ export function EvaluationDeskTab({
       })
       if (error) throw error
       return (data ?? []) as BlindScriptRow[]
+    },
+  })
+
+  const { data: osmBundleMeta = null, error: osmBundleQueryError } = useQuery<BlindOsmBundleMeta | null>({
+    queryKey: ['blind_osm_bundle_meta', institutionId, activeBundle?.id],
+    enabled: Boolean(activeBundle?.id) && viewMode === 'OSM',
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_blind_osm_bundle_metadata', {
+        p_institution_id: institutionId,
+        p_bundle_id: activeBundle!.id,
+      })
+      if (error) throw error
+      return (data as BlindOsmBundleMeta | null) ?? null
+    },
+  })
+
+  const osmScriptMetaMap = useMemo(() => {
+    const m = new Map<string, BlindOsmBundleMeta['scripts'][number]>()
+    for (const row of osmBundleMeta?.scripts ?? []) m.set(row.script_id, row)
+    return m
+  }, [osmBundleMeta])
+
+  const saveOsmStateMutation = useMutation({
+    mutationFn: async (args: { scriptId: string; visited: number[]; annotations: OsmAnnotation[] }) => {
+      const { error } = await supabase.rpc('save_blind_osm_script_state', {
+        p_institution_id: institutionId,
+        p_script_id: args.scriptId,
+        p_visited_pages: args.visited,
+        p_annotations_json: args.annotations,
+      })
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['blind_osm_bundle_meta', institutionId, activeBundle?.id] })
     },
   })
 
@@ -260,6 +301,19 @@ export function EvaluationDeskTab({
         p_evaluator_remarks: script.evaluator_remarks,
       })
       if (error) throw error
+      if (viewMode === 'OSM') {
+        const meta = osmScriptMetaMap.get(script.id)
+        const visited = osmVisitedDraft[script.id] ?? meta?.osm_visited_pages ?? []
+        const anns = osmAnnDraft[script.id] ?? meta?.osm_annotations_json ?? []
+        if (osmVisitedDraft[script.id] || osmAnnDraft[script.id]) {
+          await supabase.rpc('save_blind_osm_script_state', {
+            p_institution_id: institutionId,
+            p_script_id: script.id,
+            p_visited_pages: visited,
+            p_annotations_json: anns,
+          })
+        }
+      }
       return {
         scriptId: script.id,
         dummyCode: script.dummy_code,
@@ -281,7 +335,7 @@ export function EvaluationDeskTab({
       queryClient.invalidateQueries({ queryKey: ['blind_eval_scripts', institutionId, activeBundle?.id] })
       queryClient.invalidateQueries({ queryKey: ['blind_eval_bundles', institutionId, cycle?.id] })
 
-      if (advanceAfter && viewMode === 'FOCUS') {
+      if (advanceAfter && (viewMode === 'FOCUS' || viewMode === 'OSM')) {
         const curIdx = gradableScripts.findIndex((x) => x.id === scriptId)
         if (curIdx >= 0 && curIdx + 1 < gradableScripts.length) {
           setActiveScriptId(gradableScripts[curIdx + 1].id)
@@ -728,6 +782,17 @@ export function EvaluationDeskTab({
               <Table2 className="h-3.5 w-3.5" />
               Full Grid
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('OSM')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-semibold transition',
+                viewMode === 'OSM' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <ScanEye className="h-3.5 w-3.5" />
+              Digital OSM
+            </button>
           </div>
 
           <button
@@ -1012,6 +1077,126 @@ export function EvaluationDeskTab({
                   onSaveOnly={() => saveScriptMutation.mutate({ script: activeScript, advanceAfter: false })}
                   onSaveAndAdvance={handleSaveAndAdvance}
                 />
+              </div>
+            )
+          ) : viewMode === 'OSM' ? (
+            loadingScripts ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+                Loading blind scripts for Digital OSM...
+              </div>
+            ) : !activeScript || !activeDraft || !activeComputed ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+                No gradable scripts found in this bundle.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {/* Compact Horizontal Blind Script Strip */}
+                <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+                  <span className="text-[11px] font-bold text-slate-600 shrink-0 mr-1">
+                    Scripts ({completedCount}/{gradableScripts.length}):
+                  </span>
+                  {gradableScripts.map((s, idx) => {
+                    const isCur = s.id === activeScript.id
+                    const hasSaved = s.final_see_marks !== null || s.see_marks_raw !== null
+                    const sMeta = osmScriptMetaMap.get(s.id)
+                    const isIndexed = Boolean(sMeta?.scan_page_start && sMeta?.scan_page_end)
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          if (activeScript && (osmVisitedDraft[activeScript.id] || osmAnnDraft[activeScript.id]) && !isBundleLocked) {
+                            const curMeta = osmScriptMetaMap.get(activeScript.id)
+                            saveOsmStateMutation.mutate({
+                              scriptId: activeScript.id,
+                              visited: osmVisitedDraft[activeScript.id] ?? curMeta?.osm_visited_pages ?? [],
+                              annotations: osmAnnDraft[activeScript.id] ?? curMeta?.osm_annotations_json ?? [],
+                            })
+                          }
+                          selectScriptByIndex(idx)
+                        }}
+                        className={cn(
+                          'shrink-0 rounded-md px-2.5 py-1 text-[11px] font-mono font-semibold border transition',
+                          isCur
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : hasSaved
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        )}
+                      >
+                        {s.dummy_code}
+                        {isIndexed ? ' · PDF' : ''}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Split-Screen Digital OSM: Left Blind Booklet Viewer + Right Existing Question Rubric */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                  <OsmPdfViewer
+                    bundleCode={activeBundle.bundle_code}
+                    courseCode={activeBundle.effective_course_code}
+                    osmMeta={osmBundleMeta}
+                    osmMetaError={
+                      osmBundleQueryError
+                        ? 'Run supabase/migrations/0071_digital_osm_scan_index.sql in Supabase SQL Editor to enable Digital OSM indexing.'
+                        : null
+                    }
+                    activeScriptMeta={osmScriptMetaMap.get(activeScript.id) ?? null}
+                    activeDummyCode={activeScript.dummy_code}
+                    isBundleLocked={isBundleLocked}
+                    sourceAdapter={osmSourceAdapter}
+                    onChangeSourceAdapter={setOsmSourceAdapter}
+                    visitedPages={
+                      osmVisitedDraft[activeScript.id] ??
+                      osmScriptMetaMap.get(activeScript.id)?.osm_visited_pages ??
+                      []
+                    }
+                    annotations={
+                      osmAnnDraft[activeScript.id] ??
+                      osmScriptMetaMap.get(activeScript.id)?.osm_annotations_json ??
+                      []
+                    }
+                    onVisitPage={(relPage) => {
+                      const prevList =
+                        osmVisitedDraft[activeScript.id] ??
+                        osmScriptMetaMap.get(activeScript.id)?.osm_visited_pages ??
+                        []
+                      if (!prevList.includes(relPage)) {
+                        setOsmVisitedDraft((prev) => ({
+                          ...prev,
+                          [activeScript.id]: [...prevList, relPage].sort((a, b) => a - b),
+                        }))
+                      }
+                    }}
+                    onUpdateAnnotations={(nextAnns) => {
+                      setOsmAnnDraft((prev) => ({ ...prev, [activeScript.id]: nextAnns }))
+                    }}
+                  />
+
+                  <EvalFocusCard
+                    containerClassName="lg:col-span-5"
+                    focusWorkspaceRef={focusWorkspaceRef}
+                    activeScript={activeScript}
+                    activeScriptIndex={activeScriptIndex}
+                    totalGradable={gradableScripts.length}
+                    activePattern={activePattern}
+                    activeDraft={activeDraft}
+                    activeComputed={activeComputed}
+                    isDirectOmr={isDirectOmr}
+                    subparts={subparts}
+                    orPairs={orPairs}
+                    isBundleLocked={isBundleLocked}
+                    isSaving={saveScriptMutation.isPending}
+                    onClearScript={clearScriptDraft}
+                    onSelectScript={selectScriptByIndex}
+                    onInputKeyDown={handleFocusInputKeyDown}
+                    onUpdateSubpart={updateSubpart}
+                    onUpdateDirectOrMod={updateDirectOrMod}
+                    onSaveOnly={() => saveScriptMutation.mutate({ script: activeScript, advanceAfter: false })}
+                    onSaveAndAdvance={handleSaveAndAdvance}
+                  />
+                </div>
               </div>
             )
           ) : (

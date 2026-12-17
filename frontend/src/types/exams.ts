@@ -329,6 +329,9 @@ export interface ExamScriptBundle {
   dispatched_at: string | null
   evaluated_at: string | null
   decoded_at: string | null
+  scan_file_name?: string | null
+  scan_total_pages?: number | null
+  scan_indexed_at?: string | null
   remarks: string | null
   created_at: string
 }
