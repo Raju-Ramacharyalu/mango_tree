@@ -695,7 +695,8 @@ export async function downloadHybridBundlesZip(params: {
       secondaryImg,
     })
     const safeName = `${b.bundle_code}_${b.program_code}_${b.effective_course_code}`.replace(/[^A-Za-z0-9_-]+/g, '_')
-    zip.file(`Excel_Bundles/${safeName}.xlsx`, xlsxBuf)
+    const safeCourseFolder = b.effective_course_code.replace(/[^A-Za-z0-9_-]+/g, '_') || 'GENERAL'
+    zip.file(`Excel_Bundles/${safeCourseFolder}/${safeName}.xlsx`, xlsxBuf)
 
     for (const s of scripts) {
       keyRows.push([

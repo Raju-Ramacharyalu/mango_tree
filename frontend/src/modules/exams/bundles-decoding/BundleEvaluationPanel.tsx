@@ -1,4 +1,5 @@
-import type { RefObject } from 'react'
+import { useMemo, type RefObject } from 'react'
+import { OpenBookSelect, buildBundleCourseFolderOptions, buildStaffFolderOptions, type OpenBookOption } from '@/components/OpenBookSelect'
 import { Download, Eye, EyeOff, FileSpreadsheet, KeyRound, Lock, Printer, QrCode, Upload } from 'lucide-react'
 import type { EvaluatorStaffOption, ExamBundleScriptItem, ExamScriptBundle } from '@/types/exams'
 
@@ -55,6 +56,20 @@ export function BundleEvaluationPanel({
   bundleScripts,
   onUpdateScriptMark,
 }: Props) {
+  const bundleOptions = useMemo(() => buildBundleCourseFolderOptions(bundles), [bundles])
+  const staffFolderOptions = useMemo<OpenBookOption[]>(
+    () => [
+      {
+        value: '',
+        label: 'External / Custom Evaluator Name...',
+        folder: 'External / Custom',
+        searchText: 'external custom evaluator',
+      },
+      ...buildStaffFolderOptions(staffOptions),
+    ],
+    [staffOptions]
+  )
+
   if (!activeBundle) {
     return (
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-800">
@@ -69,39 +84,29 @@ export function BundleEvaluationPanel({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Active Bundle</label>
-            <select
+            <OpenBookSelect
               value={activeBundle.id}
-              onChange={(e) => {
-                const found = bundles.find((b) => b.id === e.target.value)
+              onChange={(id) => {
+                const found = bundles.find((b) => b.id === id)
                 if (found) onSelectBundle(found)
               }}
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono font-medium"
-            >
-              {bundles.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.bundle_code} ({b.script_count} scripts · {b.status})
-                </option>
-              ))}
-            </select>
+              options={bundleOptions}
+              allowClear={false}
+              searchPlaceholder="Search course code, bundle ID, branch..."
+            />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Select Evaluator (Staff Directory)
             </label>
-            <select
+            <OpenBookSelect
               value={evaluatorStaffId}
-              onChange={(e) => onSelectEvaluatorStaff(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-            >
-              <option value="">External / Custom Evaluator Name...</option>
-              {staffOptions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.full_name} ({s.employee_code}
-                  {s.department_label ? ` · ${s.department_label}` : ''})
-                </option>
-              ))}
-            </select>
+              onChange={onSelectEvaluatorStaff}
+              options={staffFolderOptions}
+              placeholder="External / Custom Evaluator Name..."
+              searchPlaceholder="Search faculty name, code, or dept..."
+            />
           </div>
 
           <div>

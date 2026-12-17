@@ -718,20 +718,21 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     return map
   }
 
-  const handleDownloadHybridZip = async () => {
-    if (!cycle || filteredBundles.length === 0) return
+  const handleDownloadHybridZip = async (subset?: ExamScriptBundle[]) => {
+    const targets = (subset && subset.length > 0 ? subset : filteredBundles) as BundleExcelExportBundle[]
+    if (!cycle || targets.length === 0) return
     setIsExportingZip(true)
     try {
-      const scriptsMap = await fetchScriptsMapForBundles(filteredBundles)
+      const scriptsMap = await fetchScriptsMapForBundles(targets)
       await downloadHybridBundlesZip({
         institutionId,
         institutionName,
         cycle,
-        bundles: filteredBundles,
+        bundles: targets,
         scriptsByBundleId: scriptsMap,
       })
       setNotice(
-        `Downloaded Hybrid Evaluation Bundles ZIP (${filteredBundles.length} locked Excel workbooks + MASTER_SECRET_KEY.xlsx).`
+        `Downloaded Course-Folder Hybrid Bundles ZIP (${targets.length} locked Excel workbook(s) + MASTER_SECRET_KEY.xlsx).`
       )
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Failed to build Hybrid Bundles ZIP')
@@ -740,15 +741,16 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     }
   }
 
-  const handlePrintAllQrCovers = async () => {
-    if (!cycle || filteredBundles.length === 0) return
+  const handlePrintAllQrCovers = async (subset?: ExamScriptBundle[]) => {
+    const targets = (subset && subset.length > 0 ? subset : filteredBundles) as BundleExcelExportBundle[]
+    if (!cycle || targets.length === 0) return
     try {
-      const scriptsMap = await fetchScriptsMapForBundles(filteredBundles)
+      const scriptsMap = await fetchScriptsMapForBundles(targets)
       await printQrBundleCovers({
         institutionId,
         institutionName,
         cycle,
-        bundles: filteredBundles,
+        bundles: targets,
         scriptsByBundleId: scriptsMap,
       })
     } catch (err) {

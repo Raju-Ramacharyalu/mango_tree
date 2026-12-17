@@ -1,4 +1,5 @@
-import type { RefObject } from 'react'
+import { useMemo, type RefObject } from 'react'
+import { OpenBookSelect, inferCourseDepartment, type OpenBookOption } from '@/components/OpenBookSelect'
 import {
   Award,
   Database,
@@ -103,6 +104,32 @@ export function ResultsControlBar({
   onPrintGradeCards,
 }: Props) {
   const gateStatus = cycle.result_publish_status ?? (isPublished ? 'PUBLISHED' : 'DRAFT')
+
+  const branchFilterOptions = useMemo<OpenBookOption[]>(
+    () => [
+      { value: 'ALL', label: 'All Branches', folder: 'All Branches' },
+      ...programOptions.map((p) => ({
+        value: p,
+        label: p,
+        folder: 'Programs / Branches',
+        searchText: p.toLowerCase(),
+      })),
+    ],
+    [programOptions]
+  )
+
+  const courseFilterOptions = useMemo<OpenBookOption[]>(
+    () => [
+      { value: 'ALL', label: 'All Courses', folder: 'All Courses' },
+      ...courseOptions.map((c) => ({
+        value: c,
+        label: c,
+        folder: inferCourseDepartment({ course_code: c }),
+        searchText: c.toLowerCase(),
+      })),
+    ],
+    [courseOptions]
+  )
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
@@ -278,31 +305,23 @@ export function ResultsControlBar({
             className="w-full rounded-md border border-slate-300 pl-8 pr-3 py-1.5 text-xs"
           />
         </div>
-        <select
+        <OpenBookSelect
           value={programFilter}
-          onChange={(e) => onProgramFilterChange(e.target.value)}
-          className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-        >
-          <option value="ALL">All Branches</option>
-          {programOptions.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+          onChange={(v) => onProgramFilterChange(v || 'ALL')}
+          options={branchFilterOptions}
+          allowClear={false}
+          className="min-w-[155px]"
+          searchPlaceholder="Search branch..."
+        />
         {subTab === 'LEDGER' && (
-          <select
+          <OpenBookSelect
             value={courseFilter}
-            onChange={(e) => onCourseFilterChange(e.target.value)}
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-          >
-            <option value="ALL">All Courses</option>
-            {courseOptions.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => onCourseFilterChange(v || 'ALL')}
+            options={courseFilterOptions}
+            allowClear={false}
+            className="min-w-[180px]"
+            searchPlaceholder="Search course code..."
+          />
         )}
         <button
           type="button"

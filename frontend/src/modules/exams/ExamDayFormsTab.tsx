@@ -16,6 +16,7 @@ import {
   Unlock,
 } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
+import { OpenBookSelect, type OpenBookOption } from '@/components/OpenBookSelect'
 import { useAppStore } from '@/app/useAppStore'
 import type {
   AttendanceStatus,
@@ -390,11 +391,62 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
     },
   })
 
+  const runOptions = useMemo<OpenBookOption[]>(
+    () =>
+      runs.map((r) => ({
+        value: r.id,
+        label: `${r.exam_date} · ${r.session_code} (${r.total_students} seats / ${r.total_rooms_used} rooms)`,
+        folder: r.status === 'LOCKED' ? 'Locked Form A Sessions' : 'Active / Published Sessions',
+        badge: r.status,
+        searchText: `${r.exam_date} ${r.session_code} ${r.status}`.toLowerCase(),
+      })),
+    [runs]
+  )
+
   const roomNumbers = useMemo(() => {
     return Array.from(new Set(seats.map((s) => s.room_number))).sort((a, b) =>
       a.localeCompare(b, undefined, { numeric: true })
     )
   }, [seats])
+
+  const roomFilterOptions = useMemo<OpenBookOption[]>(() => {
+    const blockByRoom = new Map<string, string>()
+    for (const s of seats) {
+      if (!blockByRoom.has(s.room_number)) {
+        blockByRoom.set(s.room_number, s.block_name ? `Block: ${s.block_name}` : 'Examination Halls')
+      }
+    }
+    return [
+      {
+        value: 'ALL',
+        label: `All Rooms (${roomNumbers.length})`,
+        folder: 'All Examination Halls',
+        searchText: 'all rooms',
+      },
+      ...roomNumbers.map((rm) => ({
+        value: rm,
+        label: `Room ${rm}`,
+        folder: blockByRoom.get(rm) ?? 'Examination Halls',
+        searchText: `room ${rm} ${blockByRoom.get(rm) ?? ''}`.toLowerCase(),
+      })),
+    ]
+  }, [roomNumbers, seats])
+
+  const sheetModeOptions = useMemo<OpenBookOption[]>(
+    () => [
+      {
+        value: 'AUTO_ROOM',
+        label: 'Auto-Fit Room (Balanced Overflow)',
+        folder: 'Form B Sheet Pagination',
+      },
+      {
+        value: 'FIXED_ROWS',
+        label: 'Fixed Rows / Sheet',
+        folder: 'Form B Sheet Pagination',
+      },
+    ],
+    []
+  )
 
   const effectiveCourses = useMemo(() => {
     const map = new Map<string, { code: string; title: string; isOmr: boolean }>()
@@ -706,20 +758,18 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <OpenBookSelect
             value={activeRun?.id ?? ''}
-            onChange={(e) => {
-              setSelectedRunId(e.target.value)
+            onChange={(val) => {
+              if (!val) return
+              setSelectedRunId(val)
               setRoomFilter('ALL')
             }}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
-          >
-            {runs.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.exam_date} · {r.session_code} ({r.total_students} seats / {r.total_rooms_used} rooms · {r.status})
-              </option>
-            ))}
-          </select>
+            options={runOptions}
+            allowClear={false}
+            className="min-w-[260px]"
+            searchPlaceholder="Search exam date or session..."
+          />
 
           <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
             {(
@@ -770,31 +820,26 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <div className="flex items-center gap-1.5">
                 <label className="font-medium text-slate-600">Room:</label>
-                <select
+                <OpenBookSelect
                   value={roomFilter}
-                  onChange={(e) => setRoomFilter(e.target.value)}
-                  className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-                >
-                  <option value="ALL">All Rooms ({roomNumbers.length})</option>
-                  {roomNumbers.map((rm) => (
-                    <option key={rm} value={rm}>
-                      Room {rm}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setRoomFilter(val || 'ALL')}
+                  options={roomFilterOptions}
+                  allowClear={false}
+                  className="min-w-[165px]"
+                  searchPlaceholder="Search room or block..."
+                />
               </div>
 
               <div className="flex items-center gap-1.5">
                 <label className="font-medium text-slate-600">Sheet Mode:</label>
-                <select
+                <OpenBookSelect
                   value={formBMode}
-                  onChange={(e) => setFormBMode(e.target.value as FormBPaginationMode)}
-                  className="rounded-md border border-slate-300 px-2 py-1 text-xs"
-                  title="Auto-Fit keeps each room-course on 1 sheet up to Max Rows and balances overflow evenly; Fixed slices strictly by Max Rows."
-                >
-                  <option value="AUTO_ROOM">Auto-Fit Room (Balanced Overflow)</option>
-                  <option value="FIXED_ROWS">Fixed Rows / Sheet</option>
-                </select>
+                  onChange={(val) => setFormBMode((val || 'AUTO_ROOM') as FormBPaginationMode)}
+                  options={sheetModeOptions}
+                  allowClear={false}
+                  className="min-w-[220px]"
+                  searchPlaceholder="Select sheet mode..."
+                />
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -1351,18 +1396,14 @@ export function ExamDayFormsTab({ institutionId, institutionName, cycle, canMana
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3">
             <div className="flex items-center gap-2">
               <label className="text-xs font-medium text-slate-600">Room:</label>
-              <select
-                value={roomFilter}
-                onChange={(e) => setRoomFilter(e.target.value)}
-                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-              >
-                <option value="ALL">All Rooms ({roomNumbers.length})</option>
-                {roomNumbers.map((rm) => (
-                  <option key={rm} value={rm}>
-                    Room {rm}
-                  </option>
-                ))}
-              </select>
+              <OpenBookSelect
+                  value={roomFilter}
+                  onChange={(val) => setRoomFilter(val || 'ALL')}
+                  options={roomFilterOptions}
+                  allowClear={false}
+                  className="min-w-[165px]"
+                  searchPlaceholder="Search room or block..."
+                />
             </div>
             <button
               type="button"

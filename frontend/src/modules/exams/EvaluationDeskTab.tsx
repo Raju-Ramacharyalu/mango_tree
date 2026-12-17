@@ -19,6 +19,7 @@ import {
   Keyboard,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
+import { OpenBookSelect, buildBundleCourseFolderOptions, buildEvaluationPatternFolderOptions } from '@/components/OpenBookSelect'
 import { useAppStore } from '@/app/useAppStore'
 import type { ExamCycle } from '@/types/exams'
 import {
@@ -124,6 +125,8 @@ export function EvaluationDeskTab({
       return (data ?? []) as BlindBundleRow[]
     },
   })
+
+  const bundleFolderOptions = useMemo(() => buildBundleCourseFolderOptions(bundles), [bundles])
 
   const activeBundle = useMemo(() => {
     if (selectedBundleId) return bundles.find((b) => b.id === selectedBundleId) ?? bundles[0] ?? null
@@ -787,23 +790,19 @@ export function EvaluationDeskTab({
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
               <div className="md:col-span-4">
                 <label className="block font-semibold text-slate-700 mb-1">Active Bundle (Blind)</label>
-                <select
+                <OpenBookSelect
                   value={activeBundle.id}
-                  onChange={(e) => {
-                    const next = bundles.find((b) => b.id === e.target.value)
-                    setSelectedBundleId(e.target.value)
+                  onChange={(nextId) => {
+                    if (!nextId) return
+                    const next = bundles.find((b) => b.id === nextId)
+                    setSelectedBundleId(nextId)
                     setEvaluatorNameInput(next?.evaluator_name ?? '')
                     setDrafts({})
-                    setActiveScriptId('')
                   }}
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 font-mono font-medium"
-                >
-                  {bundles.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bundle_code} · {b.entered_count}/{b.script_count - b.mpc_count} entered ({b.status})
-                    </option>
-                  ))}
-                </select>
+                  options={bundleFolderOptions}
+                  allowClear={false}
+                  searchPlaceholder="Search course code, title, bundle ID..."
+                />
               </div>
 
               <div className="md:col-span-5">
@@ -822,21 +821,17 @@ export function EvaluationDeskTab({
                     </button>
                   )}
                 </label>
-                <select
+                <OpenBookSelect
                   disabled={isBundleLocked}
                   value={activePattern.code}
-                  onChange={(e) => {
-                    const picked = allPatterns.find((p) => p.code === e.target.value)
+                  onChange={(code) => {
+                    const picked = allPatterns.find((p) => p.code === code)
                     if (picked) updateBundlePatternMutation.mutate({ pattern: picked })
                   }}
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 font-medium disabled:bg-slate-100"
-                >
-                  {allPatterns.map((p) => (
-                    <option key={p.code} value={p.code}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  options={buildEvaluationPatternFolderOptions(allPatterns)}
+                  allowClear={false}
+                  searchPlaceholder="Search QP pattern..."
+                />
               </div>
 
               <div className="md:col-span-3">

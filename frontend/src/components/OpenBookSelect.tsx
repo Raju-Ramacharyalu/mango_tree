@@ -21,6 +21,7 @@ interface Props {
   disabled?: boolean
   className?: string
   emptyText?: string
+  allowClear?: boolean
 }
 
 export function inferCourseSemBadge(courseCode: string): string | undefined {
@@ -98,6 +99,71 @@ export function buildStaffFolderOptions(
   })
 }
 
+
+export function buildBundleCourseFolderOptions(
+  bundles: Array<{
+    id: string
+    bundle_code: string
+    effective_course_code: string
+    course_title?: string | null
+    program_code: string
+    program_level?: string | null
+    usn_series_prefix?: string | null
+    script_count: number
+    status: string
+    entered_count?: number
+    mpc_count?: number
+  }>
+): OpenBookOption[] {
+  return bundles.map((b) => {
+    const code = b.effective_course_code.trim().toUpperCase()
+    const title = (b.course_title ?? '').trim()
+    const folder = title && title !== '—' ? `${code} — ${title}` : code
+    const seriesTag = b.usn_series_prefix ? ` · ${b.usn_series_prefix}` : ''
+    const hasProgress = typeof b.entered_count === 'number'
+    const gradable = Math.max(0, b.script_count - (b.mpc_count ?? 0))
+    const badge = hasProgress
+      ? `${b.entered_count}/${gradable} · ${b.status}`
+      : `${b.script_count} scripts · ${b.status}`
+    return {
+      value: b.id,
+      label: `${b.bundle_code} (${b.program_code}${seriesTag})`,
+      sublabel: folder,
+      folder,
+      badge,
+      searchText: `${b.bundle_code} ${code} ${title} ${b.program_code} ${b.usn_series_prefix ?? ''} ${b.status}`.toLowerCase(),
+    }
+  })
+}
+
+export function buildEvaluationPatternFolderOptions(
+  patterns: Array<{
+    code: string
+    name: string
+    rule_type: string
+    is_system?: boolean
+  }>
+): OpenBookOption[] {
+  const folderLabels: Record<string, string> = {
+    PAIRED_OR: 'Paired Module (OR) Patterns',
+    BEST_N_PLUS_MANDATORY: 'Best-N + Mandatory (PG) Patterns',
+    DIRECT_OMR: 'OMR Objective Patterns',
+    SUM_ALL: 'Sum-All Patterns',
+  }
+  return patterns.map((p) => {
+    const folder =
+      p.is_system === false ? 'Custom Institution Patterns' : (folderLabels[p.rule_type] ?? 'Other Patterns')
+    return {
+      value: p.code,
+      label: p.name,
+      sublabel: p.code,
+      folder,
+      badge: p.code,
+      searchText: `${p.code} ${p.name} ${p.rule_type} ${folder}`.toLowerCase(),
+    }
+  })
+}
+
 function matchesPriority(folderName: string, priority: string | string[] | null | undefined): boolean {
   if (!priority) return false
   const list = Array.isArray(priority) ? priority : [priority]
@@ -119,6 +185,7 @@ export function OpenBookSelect({
   disabled = false,
   className,
   emptyText = 'No matching items found.',
+  allowClear = true,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -198,7 +265,7 @@ export function OpenBookSelect({
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <div className="flex items-center gap-1 shrink-0">
-          {selectedOption && !disabled && (
+          {allowClear && selectedOption && !disabled && (
             <span
               role="button"
               tabIndex={-1}
