@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { Lock, Printer, Save, Send } from 'lucide-react'
 import { computeLabStudentMarks, type LabBatchRow, type LabBatchStudentRow, type LabMarksDraftEntry } from './types'
 
@@ -43,18 +44,20 @@ export function LabMarksPanel({
       <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 flex-1 min-w-[240px]">
           <label className="font-semibold text-slate-700 shrink-0">Select Practical Batch:</label>
-          <select
+          <OpenBookSelect
             value={selectedMarksBatchId}
-            onChange={(e) => onSelectMarksBatchId(e.target.value)}
-            className="flex-1 max-w-md rounded border border-indigo-300 bg-white px-2.5 py-1.5 font-semibold"
-          >
-            <option value="">-- Choose a batch to enter practical SEE marks --</option>
-            {batches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.batch_code} · {b.exam_date} ({b.session_code}) · {b.student_count} students [{b.status}]
-              </option>
-            ))}
-          </select>
+            onChange={onSelectMarksBatchId}
+            options={batches.map((b) => ({
+              value: b.id,
+              label: `${b.batch_code} · ${b.exam_date} (${b.session_code})`,
+              folder: `Exam Date: ${b.exam_date}`,
+              badge: `${b.student_count} · ${b.status}`,
+              searchText: `${b.batch_code} ${b.exam_date} ${b.session_code} ${b.status}`.toLowerCase(),
+            }))}
+            placeholder="-- Choose a batch to enter practical SEE marks --"
+            className="flex-1 max-w-md"
+            searchPlaceholder="Search practical batch or date..."
+          />
         </div>
 
         {selectedMarksBatch && (
@@ -139,21 +142,25 @@ export function LabMarksPanel({
                           <p className="text-[11px] text-slate-600">{s.student_name}</p>
                         </td>
                         <td className="px-3 py-2">
-                          <select
+                          <OpenBookSelect
                             disabled={isMarksLocked || !canManage}
                             value={d.attendance}
-                            onChange={(e) =>
+                            onChange={(v) =>
+                              v &&
                               onUpdateDraftRow(s.id, {
                                 ...d,
-                                attendance: e.target.value as 'PRESENT' | 'ABSENT' | 'MALPRACTICE',
+                                attendance: v as 'PRESENT' | 'ABSENT' | 'MALPRACTICE',
                               })
                             }
-                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
-                          >
-                            <option value="PRESENT">PRESENT</option>
-                            <option value="ABSENT">ABSENT</option>
-                            <option value="MALPRACTICE">MALPRACTICE</option>
-                          </select>
+                            options={[
+                              { value: 'PRESENT', label: 'PRESENT', folder: 'Attendance' },
+                              { value: 'ABSENT', label: 'ABSENT', folder: 'Attendance' },
+                              { value: 'MALPRACTICE', label: 'MALPRACTICE', folder: 'Attendance' },
+                            ]}
+                            allowClear={false}
+                            className="min-w-[130px]"
+                            searchPlaceholder="Attendance status..."
+                          />
                         </td>
                         <td className="px-3 py-2">
                           <input

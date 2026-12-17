@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import type { ExamCycle } from '@/types/exams'
@@ -50,61 +51,64 @@ export function BulkCohortModal({
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Program</label>
-            <select
+            <OpenBookSelect
               value={bulkProgramId}
-              onChange={(e) => setBulkProgramId(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-            >
-              <option value="">Select Program...</option>
-              {programs
+              onChange={setBulkProgramId}
+              options={programs
                 .filter(
                   (p) =>
                     !cycle.program_level ||
                     cycle.program_level === 'ALL' ||
                     p.program_level.toUpperCase() === cycle.program_level.toUpperCase()
                 )
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} — {p.name} ({p.program_level})
-                  </option>
-                ))}
-            </select>
+                .map((p) => ({
+                  value: p.id,
+                  label: `${p.code} — ${p.name}`,
+                  folder: `${p.program_level} Programs`,
+                  badge: p.program_level,
+                  searchText: `${p.code} ${p.name} ${p.program_level}`.toLowerCase(),
+                }))}
+              placeholder="Select Program..."
+              searchPlaceholder="Search program code or name..."
+            />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Scheme Year Mapping</label>
-            <select
+            <OpenBookSelect
               value={bulkSchemeBatch}
-              onChange={(e) => setBulkSchemeBatch(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-            >
-              <option value="AUTO">Auto-Match Student Batch Scheme (Recommended)</option>
-              <option value="26">26 Scheme (2026 Admission Cohort)</option>
-              <option value="25">25 Scheme (2025 Admission Cohort)</option>
-              <option value="24">24 Scheme (2024 Admission Cohort)</option>
-              <option value="22">22 Scheme (NEP 2022 Cohort)</option>
-            </select>
+              onChange={(v) => setBulkSchemeBatch(v || 'AUTO')}
+              options={[
+                { value: 'AUTO', label: 'Auto-Match Student Batch Scheme (Recommended)', folder: 'Scheme Mapping' },
+                { value: '26', label: '26 Scheme (2026 Admission Cohort)', folder: 'Scheme Mapping' },
+                { value: '25', label: '25 Scheme (2025 Admission Cohort)', folder: 'Scheme Mapping' },
+                { value: '24', label: '24 Scheme (2024 Admission Cohort)', folder: 'Scheme Mapping' },
+                { value: '22', label: '22 Scheme (NEP 2022 Cohort)', folder: 'Scheme Mapping' },
+              ]}
+              allowClear={false}
+              searchPlaceholder="Select scheme..."
+            />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Academic Period / Semester</label>
-            <select
+            <OpenBookSelect
               value={bulkPeriodId}
-              onChange={(e) => setBulkPeriodId(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-            >
-              <option value="">Select Period...</option>
-              {periods
+              onChange={setBulkPeriodId}
+              options={periods
                 .filter(
                   (per) =>
                     !Array.isArray(cycle.target_semesters) ||
                     cycle.target_semesters.length === 0 ||
                     cycle.target_semesters.includes(per.sequence_number)
                 )
-                .map((per) => (
-                  <option key={per.id} value={per.id}>
-                    {per.code} — {per.name}
-                  </option>
-                ))}
-            </select>
+                .map((per) => ({
+                  value: per.id,
+                  label: `${per.code} — ${per.name}`,
+                  folder: 'Academic Periods / Semesters',
+                  searchText: `${per.code} ${per.name}`.toLowerCase(),
+                }))}
+              placeholder="Select Period..."
+              searchPlaceholder="Search semester / period..."
+            />
           </div>
           <p className="text-[11px] text-slate-500">
             Already-registered students are skipped automatically. Active curriculum courses mapped to this program

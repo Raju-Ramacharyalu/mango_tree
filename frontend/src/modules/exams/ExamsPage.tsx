@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Calendar, Receipt, Users, CheckCircle2, ClipboardList, Ticket } from 'lucide-react'
@@ -174,31 +175,30 @@ export function ExamsPage() {
         {cycles.length > 0 && (
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-slate-600">Working Cycle:</label>
-            <select
+            <OpenBookSelect
               value={activeCycle?.id ?? ''}
-              onChange={(e) => setActiveExamCycle(e.target.value || null)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
-            >
-              {activeCyclesGroup.length > 0 && (
-                <optgroup label={`Active Cycles (${activeCyclesGroup.length})`}>
-                  {activeCyclesGroup.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.is_default_active ? '★ ' : ''}
-                      {c.code} [{c.program_level ?? 'ALL'}{c.term ? ` · ${c.term}` : ''}] — {c.name} ({c.status.replace('_', ' ')})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {archivedCyclesGroup.length > 0 && (
-                <optgroup label={`Archived / Historical (${archivedCyclesGroup.length})`}>
-                  {archivedCyclesGroup.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      [Archived] {c.code} — {c.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+              onChange={(val) => setActiveExamCycle(val || null)}
+              options={[
+                ...activeCyclesGroup.map((c) => ({
+                  value: c.id,
+                  label: `${c.is_default_active ? '★ ' : ''}${c.code} [${c.program_level ?? 'ALL'}${c.term ? ` · ${c.term}` : ''}] — ${c.name}`,
+                  folder: 'Active Cycles',
+                  badge: c.status.replace('_', ' '),
+                  searchText: `${c.code} ${c.name} ${c.program_level ?? ''} ${c.term ?? ''} ${c.status}`.toLowerCase(),
+                })),
+                ...archivedCyclesGroup.map((c) => ({
+                  value: c.id,
+                  label: `${c.code} — ${c.name}`,
+                  folder: 'Archived / Historical',
+                  badge: 'ARCHIVED',
+                  searchText: `archived ${c.code} ${c.name}`.toLowerCase(),
+                })),
+              ]}
+              priorityFolder="Active Cycles"
+              allowClear={false}
+              className="min-w-[300px] max-w-md"
+              searchPlaceholder="Search cycle code, term, or name..."
+            />
           </div>
         )}
       </div>

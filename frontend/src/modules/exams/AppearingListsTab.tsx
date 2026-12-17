@@ -1,3 +1,4 @@
+import { OpenBookSelect, inferCourseDepartment } from '@/components/OpenBookSelect'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, Printer, Search, Layers, Users } from 'lucide-react'
@@ -436,55 +437,69 @@ export function AppearingListsTab({ institutionId, institutionName, cycle }: Pro
               className="w-full rounded-md border border-slate-300 pl-8 pr-3 py-1.5 text-xs"
             />
           </div>
-          <select
+          <OpenBookSelect
             value={programFilter}
-            onChange={(e) => setProgramFilter(e.target.value)}
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-          >
-            <option value="ALL">All Programs</option>
-            {filterOptions.programs.map(([code, name]) => (
-              <option key={code} value={code}>
-                {code} — {name}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(v) => setProgramFilter(v || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Programs', folder: 'All Programs' },
+              ...filterOptions.programs.map(([code, name]) => ({
+                value: code,
+                label: `${code} — ${name}`,
+                folder: 'Programs',
+                searchText: `${code} ${name}`.toLowerCase(),
+              })),
+            ]}
+            allowClear={false}
+            className="min-w-[175px]"
+            searchPlaceholder="Search program..."
+          />
+          <OpenBookSelect
             value={periodFilter}
-            onChange={(e) => setPeriodFilter(e.target.value)}
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-          >
-            <option value="ALL">All Semesters</option>
-            {filterOptions.periods.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(v) => setPeriodFilter(v || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Semesters', folder: 'All Semesters' },
+              ...filterOptions.periods.map((per) => {
+                const val = Array.isArray(per) ? String(per[0]) : String(per)
+                const lbl = Array.isArray(per) ? `${per[0]} — ${per[1]}` : String(per)
+                return { value: val, label: lbl, folder: 'Semesters / Periods', searchText: lbl.toLowerCase() }
+              }),
+            ]}
+            allowClear={false}
+            className="min-w-[155px]"
+            searchPlaceholder="Search semester..."
+          />
+          <OpenBookSelect
             value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs max-w-[220px]"
-          >
-            <option value="ALL">All Courses</option>
-            {filterOptions.courses.map(([code, title]) => (
-              <option key={code} value={code}>
-                {code} — {title}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(v) => setCourseFilter(v || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Courses', folder: 'All Courses' },
+              ...filterOptions.courses.map(([code, title]) => ({
+                value: code,
+                label: `${code} — ${title}`,
+                folder: inferCourseDepartment({ course_code: code }),
+                searchText: `${code} ${title}`.toLowerCase(),
+              })),
+            ]}
+            allowClear={false}
+            className="min-w-[210px]"
+            searchPlaceholder="Search course code or title..."
+          />
+          <OpenBookSelect
             value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-          >
-            <option value="ALL">All Dates</option>
-            {filterOptions.dates.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-            <option value="UNSCHEDULED">Unscheduled (TBD)</option>
-          </select>
+            onChange={(v) => setDateFilter(v || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Dates', folder: 'All Dates' },
+              ...filterOptions.dates.map((d) => ({
+                value: String(d),
+                label: String(d),
+                folder: 'Exam Dates',
+                searchText: String(d).toLowerCase(),
+              })),
+            ]}
+            allowClear={false}
+            className="min-w-[145px]"
+            searchPlaceholder="Search date..."
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">

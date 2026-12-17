@@ -76,32 +76,31 @@ export function LabInfrastructurePanel({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Lab Type</label>
-              <select
+              <OpenBookSelect
                 value={labType}
-                onChange={(e) => setLabType(e.target.value as LabType)}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-              >
-                {LAB_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => v && setLabType(v as LabType)}
+                options={LAB_TYPES.map((t) => ({ value: t, label: t, folder: 'Lab Facility Types' }))}
+                allowClear={false}
+                searchPlaceholder="Search lab type..."
+              />
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Department</label>
-              <select
+              <OpenBookSelect
                 value={labUnitId}
-                onChange={(e) => setLabUnitId(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-              >
-                <option value="">General / Common</option>
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.code} — {u.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setLabUnitId}
+                options={[
+                  { value: '', label: 'General / Common', folder: 'Departments' },
+                  ...units.map((u) => ({
+                    value: u.id,
+                    label: `${u.code} — ${u.name}`,
+                    folder: 'Departments',
+                    searchText: `${u.code} ${u.name}`.toLowerCase(),
+                  })),
+                ]}
+                placeholder="General / Common"
+                searchPlaceholder="Search department..."
+              />
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Block / Room</label>

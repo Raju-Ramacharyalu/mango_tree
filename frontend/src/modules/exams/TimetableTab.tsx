@@ -353,18 +353,21 @@ export function TimetableTab({ institutionId, cycle, canManage, canDelete }: Pro
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Session</label>
-              <select
+              <OpenBookSelect
                 value={form.session_code}
-                onChange={(e) => {
-                  const sc = e.target.value as ExamSessionCode
+                onChange={(val) => {
+                  if (!val) return
+                  const sc = val as ExamSessionCode
                   setForm((prev) => ({ ...prev, ...applySessionPreset(sc, prev.is_omr_exam) }))
                 }}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-              >
-                <option value="FN">FN (Forenoon)</option>
-                <option value="AN">AN (Afternoon)</option>
-                <option value="CUSTOM">Custom Timing</option>
-              </select>
+                options={[
+                  { value: 'FN', label: 'FN (Forenoon)', folder: 'Exam Sessions' },
+                  { value: 'AN', label: 'AN (Afternoon)', folder: 'Exam Sessions' },
+                  { value: 'CUSTOM', label: 'Custom Timing', folder: 'Exam Sessions' },
+                ]}
+                allowClear={false}
+                searchPlaceholder="Select session..."
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Start Time *</label>

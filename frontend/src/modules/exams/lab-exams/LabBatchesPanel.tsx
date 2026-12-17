@@ -122,25 +122,25 @@ export function LabBatchesPanel({
                 </div>
                 <div className="md:col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">Target Lab Facility *</label>
-                  <select
+                  <OpenBookSelect
                     value={genLabId}
-                    onChange={(e) => {
-                      const id = e.target.value
+                    onChange={(id) => {
                       setGenLabId(id)
                       const l = labById.get(id)
                       if (l) setGenBatchSize(String(Math.min(20, l.exam_usable_capacity)))
                     }}
-                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                  >
-                    <option value="">Select lab...</option>
-                    {labs
+                    options={labs
                       .filter((l) => l.is_active)
-                      .map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.lab_code} — {l.lab_name} (Cap {l.exam_usable_capacity})
-                        </option>
-                      ))}
-                  </select>
+                      .map((l) => ({
+                        value: l.id,
+                        label: `${l.lab_code} — ${l.lab_name}`,
+                        folder: 'Active Lab Facilities',
+                        badge: `Cap ${l.exam_usable_capacity}`,
+                        searchText: `${l.lab_code} ${l.lab_name}`.toLowerCase(),
+                      }))}
+                    placeholder="Select lab..."
+                    searchPlaceholder="Search lab code or name..."
+                  />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Start Date *</label>
@@ -166,15 +166,18 @@ export function LabBatchesPanel({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div className="flex flex-wrap items-center gap-4">
-                  <select
+                  <OpenBookSelect
                     value={genSessionsMode}
-                    onChange={(e) => setGenSessionsMode(e.target.value as 'BOTH' | 'FN' | 'AN')}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1"
-                  >
-                    <option value="BOTH">2 Batches / Day (FN + AN)</option>
-                    <option value="FN">FN Only (09:00–12:00)</option>
-                    <option value="AN">AN Only (13:30–16:30)</option>
-                  </select>
+                    onChange={(v) => setGenSessionsMode((v || 'BOTH') as 'BOTH' | 'FN' | 'AN')}
+                    options={[
+                      { value: 'BOTH', label: '2 Batches / Day (FN + AN)', folder: 'Daily Lab Sessions' },
+                      { value: 'FN', label: 'FN Only (09:00–12:00)', folder: 'Daily Lab Sessions' },
+                      { value: 'AN', label: 'AN Only (13:30–16:30)', folder: 'Daily Lab Sessions' },
+                    ]}
+                    allowClear={false}
+                    className="min-w-[200px]"
+                    searchPlaceholder="Select session mode..."
+                  />
                   <label className="inline-flex items-center gap-1.5 text-slate-700">
                     <input
                       type="checkbox"

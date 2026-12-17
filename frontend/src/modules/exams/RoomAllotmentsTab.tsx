@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -549,24 +550,27 @@ export function RoomAllotmentsTab({ institutionId, cycle, canManage, canDelete }
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       1. Select Scheduled Exam Date & Session
                     </label>
-                    <select
+                    <OpenBookSelect
                       value={activeSession?.key ?? ''}
-                      onChange={(e) => {
-                        setSelectedSessionKey(e.target.value)
+                      onChange={(val) => {
+                        if (!val) return
+                        setSelectedSessionKey(val)
                         setEngineNotice(null)
                       }}
-                      className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-medium"
-                    >
-                      {sessionOptions.map((s) => {
+                      options={sessionOptions.map((s) => {
                         const hasOmr = s.courses.some((c) => c.is_omr_exam)
-                        return (
-                          <option key={s.key} value={s.key}>
-                            {s.exam_date} · {s.session_code} — {s.courses.map((c) => c.course_code).join(', ')}
-                            {hasOmr ? ' [OMR]' : ''}
-                          </option>
-                        )
+                        const courseList = s.courses.map((c) => c.course_code).join(', ')
+                        return {
+                          value: s.key,
+                          label: `${s.exam_date} · ${s.session_code} — ${courseList}${hasOmr ? ' [OMR]' : ''}`,
+                          folder: `Exam Date: ${s.exam_date}`,
+                          badge: hasOmr ? `${s.session_code} · OMR` : s.session_code,
+                          searchText: `${s.exam_date} ${s.session_code} ${courseList} ${hasOmr ? 'omr' : ''}`.toLowerCase(),
+                        }
                       })}
-                    </select>
+                      allowClear={false}
+                      searchPlaceholder="Search exam date, session, or course code..."
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">

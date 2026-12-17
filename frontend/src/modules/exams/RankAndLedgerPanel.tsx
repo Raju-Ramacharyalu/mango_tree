@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useMemo, useState } from 'react'
 import { Trophy, FileSpreadsheet, Printer, Award, FolderArchive, AlertTriangle, Loader2 } from 'lucide-react'
 import type { ExamCycle, ExamSemesterResultItem } from '@/types/exams'
@@ -207,35 +208,42 @@ export function RankAndLedgerPanel({
       {/* Filters & A3 Ledger / Rank Exports */}
       <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <OpenBookSelect
             value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value as 'ALL' | 'UG' | 'PG')}
-            className="rounded border border-slate-300 px-2.5 py-1.5"
-          >
-            <option value="ALL">All Levels (UG &amp; PG)</option>
-            <option value="UG">UG Only</option>
-            <option value="PG">PG Only</option>
-          </select>
-          <select
+            onChange={(v) => setLevelFilter((v || 'ALL') as 'ALL' | 'UG' | 'PG')}
+            options={[
+              { value: 'ALL', label: 'All Levels (UG & PG)', folder: 'Program Level' },
+              { value: 'UG', label: 'UG Only', folder: 'Program Level' },
+              { value: 'PG', label: 'PG Only', folder: 'Program Level' },
+            ]}
+            allowClear={false}
+            className="min-w-[165px]"
+            searchPlaceholder="Select level..."
+          />
+          <OpenBookSelect
             value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="rounded border border-slate-300 px-2.5 py-1.5"
-          >
-            <option value="ALL">All Branches ({branches.length})</option>
-            {branches.map((b) => (
-              <option key={b} value={b}>{b}</option>
-            ))}
-          </select>
-          <select
+            onChange={(v) => setBranchFilter(v || 'ALL')}
+            options={[
+              { value: 'ALL', label: `All Branches (${branches.length})`, folder: 'All Branches' },
+              ...branches.map((b) => ({ value: b, label: b, folder: 'Branches', searchText: b.toLowerCase() })),
+            ]}
+            allowClear={false}
+            className="min-w-[160px]"
+            searchPlaceholder="Search branch..."
+          />
+          <OpenBookSelect
             value={topLimit}
-            onChange={(e) => setTopLimit(e.target.value)}
-            className="rounded border border-slate-300 px-2.5 py-1.5"
-          >
-            <option value="10">Top 10 Rankers</option>
-            <option value="25">Top 25 Rankers</option>
-            <option value="50">Top 50 Rankers</option>
-            <option value="0">All Ranked Pass Candidates</option>
-          </select>
+            onChange={(v) => setTopLimit(v || '10')}
+            options={[
+              { value: '10', label: 'Top 10 Rankers', folder: 'Rank List Limit' },
+              { value: '25', label: 'Top 25 Rankers', folder: 'Rank List Limit' },
+              { value: '50', label: 'Top 50 Rankers', folder: 'Rank List Limit' },
+              { value: '0', label: 'All Ranked Pass Candidates', folder: 'Rank List Limit' },
+            ]}
+            allowClear={false}
+            className="min-w-[175px]"
+            searchPlaceholder="Select rank limit..."
+          />
           <label className="inline-flex items-center gap-1.5 font-medium text-slate-700">
             <input
               type="checkbox"

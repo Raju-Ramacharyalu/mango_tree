@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Search, X, Star } from 'lucide-react'
 import { cn } from '@/utils/cn'
 
@@ -99,7 +100,6 @@ export function buildStaffFolderOptions(
   })
 }
 
-
 export function buildBundleCourseFolderOptions(
   bundles: Array<{
     id: string
@@ -175,6 +175,13 @@ function matchesPriority(folderName: string, priority: string | string[] | null 
   })
 }
 
+interface PopoverRect {
+  top?: number
+  bottom?: number
+  left: number
+  width: number
+}
+
 export function OpenBookSelect({
   value,
   onChange,
@@ -190,7 +197,10 @@ export function OpenBookSelect({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({})
+  const [popoverRect, setPopoverRect] = useState<PopoverRect | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
 
   const selectedOption = useMemo(() => options.find((o) => o.value === value) ?? null, [options, value])
 
@@ -220,9 +230,26 @@ export function OpenBookSelect({
     return entries
   }, [options, query, priorityFolder])
 
-  // Auto-open priority folder (or first folder if <= 3 folders) when opened
+  const updatePosition = useCallback(() => {
+    const btn = buttonRef.current
+    if (!btn) return
+    const rect = btn.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const width = Math.min(vw - 16, Math.max(rect.width, 280))
+    const left = Math.max(8, Math.min(rect.left, vw - width - 8))
+    const spaceBelow = vh - rect.bottom
+    const openUpward = spaceBelow < 290 && rect.top > 240
+    if (openUpward) {
+      setPopoverRect({ bottom: vh - rect.top + 4, left, width })
+    } else {
+      setPopoverRect({ top: rect.bottom + 4, left, width })
+    }
+  }, [])
+
   useEffect(() => {
     if (!open) return
+    updatePosition()
     setExpandedFolders((prev) => {
       const next = { ...prev }
       groupedFolders.forEach((g, idx) => {
@@ -232,26 +259,163 @@ export function OpenBookSelect({
       })
       return next
     })
-  }, [open, groupedFolders])
+  }, [open, groupedFolders, updatePosition])
 
   useEffect(() => {
     if (!open) return
     const onDocClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false)
       }
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const onRelayout = () => updatePosition()
     document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
-  }, [open])
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onRelayout, true)
+    window.addEventListener('resize', onRelayout)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onRelayout, true)
+      window.removeEventListener('resize', onRelayout)
+    }
+  }, [open, updatePosition])
 
   const toggleFolder = (folder: string) => {
     setExpandedFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))
   }
 
+  const menuPopover =
+    open && popoverRect
+      ? createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: 'fixed',
+              top: popoverRect.top,
+              bottom: popoverRect.bottom,
+              left: popoverRect.left,
+              width: popoverRect.width,
+              zIndex: 9999,
+            }}
+            className="rounded-lg border border-slate-300 bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="p-2 border-b border-slate-200 bg-slate-50 flex items-center gap-1.5">
+              <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <input
+                autoFocus
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={searchPlaceholder}
+                className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+              />
+              {query && (
+                <button type="button" onClick={() => setQuery('')} className="text-slate-400 hover:text-slate-700">
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+              {groupedFolders.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-slate-500">{emptyText}</div>
+              ) : (
+                groupedFolders.map((group) => {
+                  const isExpanded = Boolean(query.trim()) || Boolean(expandedFolders[group.folder])
+                  return (
+                    <div key={group.folder}>
+                      <button
+                        type="button"
+                        onClick={() => toggleFolder(group.folder)}
+                        className={cn(
+                          'w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left text-[11px] font-bold transition',
+                          group.isPriority
+                            ? 'bg-indigo-50 text-indigo-950 hover:bg-indigo-100/80'
+                            : 'bg-slate-50/90 text-slate-700 hover:bg-slate-100'
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          {isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          )}
+                          {isExpanded ? (
+                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          ) : (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          )}
+                          <span className="truncate">{group.folder}</span>
+                          {group.isPriority && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-600 px-1.5 py-0.2 text-[9px] font-bold text-white shrink-0">
+                              <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" /> Priority
+                            </span>
+                          )}
+                        </span>
+                        <span className="rounded-full bg-white border border-slate-200 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600 shrink-0">
+                          {group.items.length}
+                        </span>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="divide-y divide-slate-50 bg-white">
+                          {group.items.map((opt) => {
+                            const isSelected = opt.value === value
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  onChange(opt.value)
+                                  setOpen(false)
+                                  setQuery('')
+                                }}
+                                className={cn(
+                                  'w-full pl-7 pr-3 py-1.5 flex items-center justify-between gap-2 text-left text-xs transition',
+                                  isSelected
+                                    ? 'bg-indigo-600 text-white font-semibold'
+                                    : 'text-slate-800 hover:bg-indigo-50/70'
+                                )}
+                              >
+                                <span className="truncate">{opt.label}</span>
+                                {opt.badge && (
+                                  <span
+                                    className={cn(
+                                      'rounded px-1.5 py-0.5 text-[10px] font-mono shrink-0',
+                                      isSelected ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600'
+                                    )}
+                                  >
+                                    {opt.badge}
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null
+
   return (
     <div ref={containerRef} className={cn('relative', className)}>
       <button
+        ref={buttonRef}
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setOpen((v) => !v)}
@@ -282,110 +446,7 @@ export function OpenBookSelect({
           <ChevronDown className={cn('h-3.5 w-3.5 text-slate-400 transition', open && 'rotate-180')} />
         </div>
       </button>
-
-      {open && (
-        <div className="absolute z-40 mt-1 w-full min-w-[280px] rounded-lg border border-slate-300 bg-white shadow-xl overflow-hidden">
-          <div className="p-2 border-b border-slate-200 bg-slate-50 flex items-center gap-1.5">
-            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <input
-              autoFocus
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
-            />
-            {query && (
-              <button type="button" onClick={() => setQuery('')} className="text-slate-400 hover:text-slate-700">
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
-            {groupedFolders.length === 0 ? (
-              <div className="px-3 py-6 text-center text-xs text-slate-500">{emptyText}</div>
-            ) : (
-              groupedFolders.map((group) => {
-                const isExpanded = Boolean(query.trim()) || Boolean(expandedFolders[group.folder])
-                return (
-                  <div key={group.folder}>
-                    <button
-                      type="button"
-                      onClick={() => toggleFolder(group.folder)}
-                      className={cn(
-                        'w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left text-[11px] font-bold transition',
-                        group.isPriority
-                          ? 'bg-indigo-50 text-indigo-950 hover:bg-indigo-100/80'
-                          : 'bg-slate-50/90 text-slate-700 hover:bg-slate-100'
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        {isExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        )}
-                        {isExpanded ? (
-                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                        ) : (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                        )}
-                        <span className="truncate">{group.folder}</span>
-                        {group.isPriority && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-indigo-600 px-1.5 py-0.2 text-[9px] font-bold text-white shrink-0">
-                            <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" /> My Dept
-                          </span>
-                        )}
-                      </span>
-                      <span className="rounded-full bg-white border border-slate-200 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600 shrink-0">
-                        {group.items.length}
-                      </span>
-                    </button>
-
-                    {isExpanded && (
-                      <div className="divide-y divide-slate-50 bg-white">
-                        {group.items.map((opt) => {
-                          const isSelected = opt.value === value
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => {
-                                onChange(opt.value)
-                                setOpen(false)
-                                setQuery('')
-                              }}
-                              className={cn(
-                                'w-full pl-7 pr-3 py-1.5 flex items-center justify-between gap-2 text-left text-xs transition',
-                                isSelected
-                                  ? 'bg-indigo-600 text-white font-semibold'
-                                  : 'text-slate-800 hover:bg-indigo-50/70'
-                              )}
-                            >
-                              <span className="truncate">{opt.label}</span>
-                              {opt.badge && (
-                                <span
-                                  className={cn(
-                                    'rounded px-1.5 py-0.5 text-[10px] font-mono shrink-0',
-                                    isSelected ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600'
-                                  )}
-                                >
-                                  {opt.badge}
-                                </span>
-                              )}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )
-              })
-            )}
-          </div>
-        </div>
-      )}
+      {menuPopover}
     </div>
   )
 }

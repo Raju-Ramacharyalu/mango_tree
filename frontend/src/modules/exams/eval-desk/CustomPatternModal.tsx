@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import type { EvaluationPatternConfig, EvaluationRuleType } from '../evaluationPatterns'
@@ -95,18 +96,26 @@ export function CustomPatternModal({ isSaving, onClose, onSave }: Props) {
 
           <div>
             <label className="block font-medium text-slate-700 mb-1">Scoring Rule</label>
-            <select
+            <OpenBookSelect
               value={customRuleType}
-              onChange={(e) => setCustomRuleType(e.target.value as EvaluationRuleType)}
-              className="w-full rounded border border-slate-300 px-2 py-1.5"
-            >
-              <option value="PAIRED_OR">Paired Modules (OR) — e.g. Max(Q1,Q2) + Max(Q3,Q4)...</option>
-              <option value="BEST_N_PLUS_MANDATORY">
-                Best N Questions + Mandatory Question(s) — e.g. Q1–Q7 Best 4 + Q8 Mandatory
-              </option>
-              <option value="SUM_ALL">Sum All Questions</option>
-              <option value="DIRECT_OMR">Direct Score / OMR (No Question Grid)</option>
-            </select>
+              onChange={(v) => v && setCustomRuleType(v as EvaluationRuleType)}
+              options={[
+                {
+                  value: 'PAIRED_OR',
+                  label: 'Paired Modules (OR) — e.g. Max(Q1,Q2) + Max(Q3,Q4)...',
+                  folder: 'Scoring Rules',
+                },
+                {
+                  value: 'BEST_N_PLUS_MANDATORY',
+                  label: 'Best N Questions + Mandatory Question(s) — e.g. Q1–Q7 Best 4 + Q8 Mandatory',
+                  folder: 'Scoring Rules',
+                },
+                { value: 'SUM_ALL', label: 'Sum All Questions', folder: 'Scoring Rules' },
+                { value: 'DIRECT_OMR', label: 'Direct Score / OMR (No Question Grid)', folder: 'Scoring Rules' },
+              ]}
+              allowClear={false}
+              searchPlaceholder="Select scoring rule..."
+            />
           </div>
 
           {customRuleType !== 'DIRECT_OMR' && (

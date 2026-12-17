@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { Fragment } from 'react'
 import { BookOpen, CheckCircle2, CreditCard, Eye, Search, Trash2 } from 'lucide-react'
 import type { ExamCycle, ExamRegistrationItem } from '@/types/exams'
@@ -54,29 +55,35 @@ export function RegistrationsTable({
             className="w-full rounded-md border border-slate-300 pl-8 pr-3 py-1.5 text-xs"
           />
         </div>
-        <select
+        <OpenBookSelect
           value={statusFilter}
-          onChange={(e) => onStatusFilterChange(e.target.value)}
-          className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-        >
-          <option value="ALL">All Statuses</option>
-          <option value="DRAFT">Draft</option>
-          <option value="SUBMITTED">Submitted</option>
-          <option value="APPROVED">Approved</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="CANCELLED">Cancelled</option>
-        </select>
-        <select
+          onChange={(v) => onStatusFilterChange(v || 'ALL')}
+          options={[
+            { value: 'ALL', label: 'All Statuses', folder: 'All Statuses' },
+            { value: 'DRAFT', label: 'Draft', folder: 'Registration Status' },
+            { value: 'SUBMITTED', label: 'Submitted', folder: 'Registration Status' },
+            { value: 'APPROVED', label: 'Approved', folder: 'Registration Status' },
+            { value: 'REJECTED', label: 'Rejected', folder: 'Registration Status' },
+            { value: 'CANCELLED', label: 'Cancelled', folder: 'Registration Status' },
+          ]}
+          allowClear={false}
+          className="min-w-[155px]"
+          searchPlaceholder="Filter status..."
+        />
+        <OpenBookSelect
           value={paymentFilter}
-          onChange={(e) => onPaymentFilterChange(e.target.value)}
-          className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-        >
-          <option value="ALL">All Payments</option>
-          <option value="PENDING">Pending</option>
-          <option value="PAID">Paid</option>
-          <option value="WAIVED">Waived</option>
-          <option value="REFUNDED">Refunded</option>
-        </select>
+          onChange={(v) => onPaymentFilterChange(v || 'ALL')}
+          options={[
+            { value: 'ALL', label: 'All Payments', folder: 'All Payments' },
+            { value: 'PENDING', label: 'Pending', folder: 'Payment Status' },
+            { value: 'PAID', label: 'Paid', folder: 'Payment Status' },
+            { value: 'WAIVED', label: 'Waived', folder: 'Payment Status' },
+            { value: 'REFUNDED', label: 'Refunded', folder: 'Payment Status' },
+          ]}
+          allowClear={false}
+          className="min-w-[155px]"
+          searchPlaceholder="Filter payment..."
+        />
       </div>
 
       <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">

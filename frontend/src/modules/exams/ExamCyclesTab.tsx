@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Star, Edit2, Trash2, X, Check } from 'lucide-react'
@@ -394,52 +395,49 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Cycle Type</label>
-              <select
+              <OpenBookSelect
                 value={form.cycle_type}
-                onChange={(e) => handleCycleTypeChange(e.target.value as ExamCycleType)}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
-              >
-                {CYCLE_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => v && handleCycleTypeChange(v as ExamCycleType)}
+                options={CYCLE_TYPES.map((t) => ({ value: t, label: t, folder: 'Exam Cycle Types' }))}
+                allowClear={false}
+                searchPlaceholder="Search cycle type..."
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Term / Semester Parity</label>
-              <select
+              <OpenBookSelect
                 value={form.term}
-                onChange={(e) => handleTermChange(e.target.value as ExamCycleTerm)}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
-              >
-                {CYCLE_TERMS.map((t) => (
-                  <option key={t} value={t}>
-                    {t === 'ODD'
+                onChange={(v) => v && handleTermChange(v as ExamCycleTerm)}
+                options={CYCLE_TERMS.map((t) => ({
+                  value: t,
+                  label:
+                    t === 'ODD'
                       ? 'ODD Semester'
                       : t === 'EVEN'
                         ? 'EVEN Semester'
                         : t === 'SUMMER'
                           ? 'SUMMER Term'
-                          : 'SPECIAL (Any Term / ODE / Arrear)'}
-                  </option>
-                ))}
-              </select>
+                          : 'SPECIAL (Any Term / ODE / Arrear)',
+                  folder: 'Term / Semester Parity',
+                }))}
+                allowClear={false}
+                searchPlaceholder="Search term..."
+              />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Program Level (UG / PG)</label>
-              <select
+              <OpenBookSelect
                 value={form.program_level}
-                onChange={(e) => handleProgramLevelChange(e.target.value as ExamCycleProgramScope)}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
-              >
-                {PROGRAM_SCOPES.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => v && handleProgramLevelChange(v as ExamCycleProgramScope)}
+                options={PROGRAM_SCOPES.map((ps) => ({
+                  value: ps.value,
+                  label: ps.label,
+                  folder: 'Program Scope',
+                }))}
+                allowClear={false}
+                searchPlaceholder="Search level..."
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -455,17 +453,17 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Workflow Status</label>
-              <select
+              <OpenBookSelect
                 value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value as ExamCycleStatus })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
-              >
-                {CYCLE_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s.replace('_', ' ')}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => v && setForm({ ...form, status: v as ExamCycleStatus })}
+                options={CYCLE_STATUSES.map((s) => ({
+                  value: s,
+                  label: s.replace('_', ' '),
+                  folder: 'Workflow Status',
+                }))}
+                allowClear={false}
+                searchPlaceholder="Search status..."
+              />
             </div>
 
             {/* Target Semesters Selector */}
@@ -715,25 +713,24 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                       </td>
                       <td className="px-4 py-3">
                         {canManage ? (
-                          <select
+                          <OpenBookSelect
                             value={cycle.status}
-                            onChange={(e) =>
+                            onChange={(v) =>
+                              v &&
                               statusMutation.mutate({
                                 id: cycle.id,
-                                status: e.target.value as ExamCycleStatus,
+                                status: v as ExamCycleStatus,
                               })
                             }
-                            className={cn(
-                              'rounded-full px-2.5 py-1 text-[11px] font-medium focus:outline-none',
-                              STATUS_BADGES[cycle.status]
-                            )}
-                          >
-                            {CYCLE_STATUSES.map((s) => (
-                              <option key={s} value={s} className="bg-white text-slate-800">
-                                {s.replace('_', ' ')}
-                              </option>
-                            ))}
-                          </select>
+                            options={CYCLE_STATUSES.map((s) => ({
+                              value: s,
+                              label: s.replace('_', ' '),
+                              folder: 'Cycle Workflow Status',
+                            }))}
+                            allowClear={false}
+                            className="min-w-[155px]"
+                            searchPlaceholder="Change status..."
+                          />
                         ) : (
                           <span
                             className={cn(

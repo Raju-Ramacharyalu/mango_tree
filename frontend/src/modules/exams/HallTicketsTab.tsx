@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -508,28 +509,35 @@ export function HallTicketsTab({ institutionId, cycle, canIssue, canPrint }: Pro
             className="w-full rounded-md border border-slate-300 pl-8 pr-3 py-1.5 text-xs"
           />
         </div>
-        <select
+        <OpenBookSelect
           value={programFilter}
-          onChange={(e) => setProgramFilter(e.target.value)}
-          className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-        >
-          <option value="ALL">All Programs</option>
-          {programOptions.map(([code, name]) => (
-            <option key={code} value={code}>
-              {code} — {name}
-            </option>
-          ))}
-        </select>
-        <select
+          onChange={(v) => setProgramFilter(v || 'ALL')}
+          options={[
+            { value: 'ALL', label: 'All Programs', folder: 'All Programs' },
+            ...programOptions.map(([code, name]) => ({
+              value: code,
+              label: `${code} — ${name}`,
+              folder: 'Programs',
+              searchText: `${code} ${name}`.toLowerCase(),
+            })),
+          ]}
+          allowClear={false}
+          className="min-w-[180px]"
+          searchPlaceholder="Search program..."
+        />
+        <OpenBookSelect
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
-        >
-          <option value="ALL">All Statuses</option>
-          <option value="ISSUED">Issued</option>
-          <option value="WITHHELD">Withheld</option>
-          <option value="REVOKED">Revoked</option>
-        </select>
+          onChange={(v) => setStatusFilter(v || 'ALL')}
+          options={[
+            { value: 'ALL', label: 'All Statuses', folder: 'All Statuses' },
+            { value: 'ISSUED', label: 'Issued', folder: 'Hall Ticket Status' },
+            { value: 'WITHHELD', label: 'Withheld', folder: 'Hall Ticket Status' },
+            { value: 'REVOKED', label: 'Revoked', folder: 'Hall Ticket Status' },
+          ]}
+          allowClear={false}
+          className="min-w-[155px]"
+          searchPlaceholder="Search status..."
+        />
       </div>
 
       {/* Tickets Table */}

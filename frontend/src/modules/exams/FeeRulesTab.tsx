@@ -1,3 +1,4 @@
+import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Edit2, Trash2, X, Check, Receipt } from 'lucide-react'
@@ -232,48 +233,50 @@ export function FeeRulesTab({ institutionId, cycles, canManage }: Props) {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Cycle Type</label>
-              <select
+              <OpenBookSelect
                 value={form.cycle_type}
-                onChange={(e) => setForm({ ...form, cycle_type: e.target.value as ExamCycleType })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-              >
-                {CYCLE_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => v && setForm({ ...form, cycle_type: v as ExamCycleType })}
+                options={CYCLE_TYPES.map((t) => ({ value: t, label: t, folder: 'Exam Cycle Types' }))}
+                allowClear={false}
+                searchPlaceholder="Search cycle type..."
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Specific Cycle (Optional)</label>
-              <select
+              <OpenBookSelect
                 value={form.exam_cycle_id}
-                onChange={(e) => setForm({ ...form, exam_cycle_id: e.target.value })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-              >
-                <option value="">All {form.cycle_type} Cycles (Default)</option>
-                {cycles.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} ({c.cycle_type})
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setForm({ ...form, exam_cycle_id: v })}
+                options={[
+                  {
+                    value: '',
+                    label: `All ${form.cycle_type} Cycles (Default)`,
+                    folder: 'Default Scope',
+                  },
+                  ...cycles.map((c) => ({
+                    value: c.id,
+                    label: `${c.code} — ${c.name}`,
+                    folder: `${c.cycle_type} Cycles`,
+                    badge: c.cycle_type,
+                    searchText: `${c.code} ${c.name} ${c.cycle_type}`.toLowerCase(),
+                  })),
+                ]}
+                placeholder={`All ${form.cycle_type} Cycles (Default)`}
+                searchPlaceholder="Search specific cycle..."
+              />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Program Level</label>
-              <select
+              <OpenBookSelect
                 value={form.program_level}
-                onChange={(e) => setForm({ ...form, program_level: e.target.value })}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-              >
-                <option value="">All Levels</option>
-                {PROGRAM_LEVELS.map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {lvl}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setForm({ ...form, program_level: v })}
+                options={[
+                  { value: '', label: 'All Levels', folder: 'Program Levels' },
+                  ...PROGRAM_LEVELS.map((lvl) => ({ value: lvl, label: lvl, folder: 'Program Levels' })),
+                ]}
+                placeholder="All Levels"
+                searchPlaceholder="Search level..."
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Application Fee</label>
