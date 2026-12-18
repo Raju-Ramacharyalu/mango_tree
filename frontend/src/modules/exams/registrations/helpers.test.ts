@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { CourseCatalogOption, ExamFeeRule } from '@/types/exams'
 import {
   computeCourseFee,
+  isAuditCourse,
   computeRegistrationFeeSummary,
   mapCycleToCourseCategory,
   resolveFeeRule,
@@ -114,5 +115,25 @@ describe('registrations helpers', () => {
     expect(mapCycleToCourseCategory('ARREAR')).toBe('ARREAR')
     expect(mapCycleToCourseCategory('SUPPLEMENTARY')).toBe('ARREAR')
     expect(mapCycleToCourseCategory('MAKEUP')).toBe('ARREAR')
+  })
+
+  it('exempts AUDIT special courses from exam subject fees while charging standard fees for EQUIVALENCE/OE', () => {
+    const rule = {
+      id: 'r1',
+      institution_id: 'i1',
+      exam_cycle_id: null,
+      cycle_type: 'REGULAR',
+      program_level: 'UG',
+      application_fee: 100,
+      grade_card_fee: 150,
+      first_attempt_subject_fee: 400,
+      subsequent_attempt_subject_fee: 500,
+      online_course_fee: 0,
+      late_fee: 0,
+      is_active: true,
+    } as never
+    expect(isAuditCourse({ category_code: 'AUDIT' })).toBe(true)
+    expect(computeCourseFee({ is_online: false, category_code: 'AUDIT', course_slot_type: 'AUDIT' }, 1, rule)).toBe(0)
+    expect(computeCourseFee({ is_online: false, category_code: 'EQUIVALENCE', course_slot_type: 'EQUIVALENCE' }, 1, rule)).toBe(400)
   })
 })

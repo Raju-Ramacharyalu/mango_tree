@@ -15,6 +15,7 @@ import type {
 } from '@/types/exams'
 import {
   computeCourseFee,
+  isAuditCourse,
   mapCycleToCourseCategory,
   resolveFeeRule,
   unwrap,
@@ -351,10 +352,10 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
       }
 
       const catalogById = new Map(coursesCatalog.map((c) => [c.id, c]))
-      const phase1Rows = await fetchAllRows<{ student_id: string; course_id: string }>((from, to) =>
+      const phase1Rows = await fetchAllRows<{ student_id: string; course_id: string; course_slot_type?: string | null }>((from, to) =>
         supabase
           .from('academic_course_registrations')
-          .select('student_id, course_id')
+          .select('student_id, course_id, course_slot_type')
           .eq('institution_id', institutionId)
           .eq('academic_year', activeAcademicYear)
           .eq('term', activeTerm)
@@ -363,12 +364,12 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
           .order('id', { ascending: true })
           .range(from, to)
       )
-      const phase1ByStudent = new Map<string, CourseCatalogOption[]>()
+      const phase1ByStudent = new Map<string, Array<CourseCatalogOption & { course_slot_type?: string | null }>>()
       for (const row of phase1Rows ?? []) {
         const crs = catalogById.get(row.course_id)
         if (!crs) continue
         const list = phase1ByStudent.get(row.student_id) ?? []
-        if (!list.some((x) => x.id === crs.id)) list.push(crs)
+        if (!list.some((x) => x.id === crs.id)) list.push({ ...crs, course_slot_type: row.course_slot_type ?? null })
         phase1ByStudent.set(row.student_id, list)
       }
 
@@ -415,21 +416,25 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
         if (insertedHeaders && insertedHeaders.length > 0) {
           const coursePayload = insertedHeaders.flatMap((h) => {
             const stuCourses = phase1ByStudent.get(h.student_id as string) ?? cohortCourses
-            return stuCourses.map((c) => ({
-              institution_id: institutionId,
-              exam_cycle_id: cycle.id,
-              registration_id: h.id as string,
-              student_id: h.student_id as string,
-              course_id: c.id,
-              academic_period_id: periodId,
-              attempt_number: 1,
-              registration_category: defaultCategory,
-              is_online_exempt: c.is_online,
-              subject_fee: computeCourseFee(c, 1, rule),
-              eligibility_status: c.is_online ? 'EXEMPT' : 'ELIGIBLE',
-              created_by: session?.user.id ?? null,
-              updated_by: session?.user.id ?? null,
-            }))
+            return stuCourses.map((c) => {
+              const auditExempt = isAuditCourse(c)
+              const exempt = Boolean(c.is_online || auditExempt)
+              return {
+                institution_id: institutionId,
+                exam_cycle_id: cycle.id,
+                registration_id: h.id as string,
+                student_id: h.student_id as string,
+                course_id: c.id,
+                academic_period_id: periodId,
+                attempt_number: 1,
+                registration_category: defaultCategory,
+                is_online_exempt: exempt,
+                subject_fee: computeCourseFee(c, 1, rule),
+                eligibility_status: exempt ? 'EXEMPT' : 'ELIGIBLE',
+                created_by: session?.user.id ?? null,
+                updated_by: session?.user.id ?? null,
+              }
+            })
           })
           if (coursePayload.length > 0) {
             const { error: cErr } = await supabase.from('exam_registration_courses').insert(coursePayload)

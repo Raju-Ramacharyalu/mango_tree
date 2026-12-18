@@ -95,12 +95,21 @@ export function resolveFeeRule(
   )
 }
 
+export function isAuditCourse(
+  course: Pick<CourseCatalogOption, 'category_code'> & { course_slot_type?: string | null }
+): boolean {
+  const slot = String(course.course_slot_type ?? '').trim().toUpperCase()
+  const cat = String(course.category_code ?? '').trim().toUpperCase()
+  return slot === 'AUDIT' || cat === 'AUDIT'
+}
+
 export function computeCourseFee(
-  course: Pick<CourseCatalogOption, 'is_online'>,
+  course: Pick<CourseCatalogOption, 'is_online'> & { category_code?: string | null; course_slot_type?: string | null },
   attemptNumber: number,
   rule: ExamFeeRule | null
 ): number {
   if (!rule) return 0
+  if (isAuditCourse({ category_code: course.category_code ?? null, course_slot_type: course.course_slot_type })) return 0
   if (course.is_online) return Number(rule.online_course_fee || 0)
   return attemptNumber <= 1
     ? Number(rule.first_attempt_subject_fee || 0)

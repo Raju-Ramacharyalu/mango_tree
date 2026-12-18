@@ -11,7 +11,7 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react'
-import { supabase, fetchAllRows } from '@/services/supabase'
+import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { ExamCycle } from '@/types/exams'
 import type {
@@ -82,7 +82,7 @@ export function CieVerificationTab({
           course_id, course_code, semester_number, section_name, staff_profile_id, faculty_code,
           max_cie_marks, status, submitted_at, approved_at,
           programs (code),
-          course_catalog (title),
+          course_catalog (title, offering_academic_unit_id),
           staff_profiles (full_name)
         `)
         .eq('institution_id', institutionId)
@@ -92,7 +92,7 @@ export function CieVerificationTab({
       if (error) throw error
       return (data ?? []).map((row) => {
         const prog = unwrap(row.programs as { code: string } | { code: string }[] | null)
-        const crs = unwrap(row.course_catalog as { title: string } | { title: string }[] | null)
+        const crs = unwrap(row.course_catalog as { title: string; offering_academic_unit_id?: string | null } | { title: string; offering_academic_unit_id?: string | null }[] | null)
         const st = unwrap(row.staff_profiles as { full_name: string } | { full_name: string }[] | null)
         return {
           id: row.id as string,
@@ -102,7 +102,8 @@ export function CieVerificationTab({
           term: row.term as 'ODD' | 'EVEN' | 'SUMMER',
           program_id: row.program_id as string,
           program_code: prog?.code ?? 'GEN',
-          academic_unit_id: (row.academic_unit_id as string | null) ?? null,
+          academic_unit_id: (row.academic_unit_id as string | null) ?? crs?.offering_academic_unit_id ?? null,
+          offering_academic_unit_id: crs?.offering_academic_unit_id ?? null,
           course_id: row.course_id as string,
           course_code: row.course_code as string,
           course_title: crs?.title ?? 'Course',
@@ -123,7 +124,13 @@ export function CieVerificationTab({
   const visibleSubmissions = useMemo(() => {
     return submissions.filter((s) => {
       if (isFirstYearDean && s.semester_number > 2) return false
-      if (!isFirstYearDean && scopedUnitId && s.academic_unit_id && s.academic_unit_id !== scopedUnitId) {
+      const offUnit = (s as CieSubmissionRow & { offering_academic_unit_id?: string | null }).offering_academic_unit_id
+      if (
+        !isFirstYearDean &&
+        scopedUnitId &&
+        s.academic_unit_id !== scopedUnitId &&
+        offUnit !== scopedUnitId
+      ) {
         return false
       }
       return true
@@ -197,51 +204,24 @@ export function CieVerificationTab({
         }
       }
 
-      // Fetch active enrolled students in this program & semester/section
-      const enrollData = await fetchAllRows<Record<string, unknown>>((from, to) =>
-        supabase
-          .from('student_enrollments')
-          .select(`
-            student_id,
-            students (registration_number, full_name, deleted_at),
-            academic_periods (sequence_number, legacy_semester_id),
-            academic_sections (section_name)
-          `)
-          .eq('institution_id', institutionId)
-          .eq('program_id', alloc.program_id)
-          .eq('is_current', true)
-          .order('id', { ascending: true })
-          .range(from, to)
-      )
+      // Load unified roster (supports cross-dept OE, PE, Spec, Audit, Equivalence + standard Core sections)
+      const { data: rpcRoster, error: rpcErr } = await supabase.rpc('get_faculty_section_roster', {
+        p_institution_id: institutionId,
+        p_allocation_id: alloc.id,
+      })
+      if (rpcErr) throw rpcErr
+      const rpcStudents = ((rpcRoster as { students?: Array<{ student_id: string; usn: string; full_name: string }> } | null)?.students ?? [])
 
       const rows: CieMarkRow[] = []
       const seen = new Set<string>()
-      for (const e of enrollData ?? []) {
-        const stu = unwrap(
-          e.students as
-            | { registration_number: string; full_name: string; deleted_at: string | null }
-            | { registration_number: string; full_name: string; deleted_at: string | null }[]
-            | null
-        )
-        if (!stu || stu.deleted_at) continue
-        const per = unwrap(
-          e.academic_periods as
-            | { sequence_number: number; legacy_semester_id: number | null }
-            | { sequence_number: number; legacy_semester_id: number | null }[]
-            | null
-        )
-        const sec = unwrap(e.academic_sections as { section_name: string } | { section_name: string }[] | null)
-        const stuSem = Number(per?.legacy_semester_id ?? per?.sequence_number ?? 0)
-        if (stuSem !== alloc.semester_number) continue
-        if (sec?.section_name && sec.section_name.toUpperCase() !== alloc.section_name.toUpperCase()) continue
-
-        const sid = e.student_id as string
+      for (const stu of rpcStudents) {
+        const sid = stu.student_id
         seen.add(sid)
         const prev = existingMap.get(sid)
         rows.push(
           prev ?? {
             student_id: sid,
-            usn: stu.registration_number,
+            usn: stu.usn,
             full_name: stu.full_name,
             theory_marks: 0,
             practical_marks: 0,

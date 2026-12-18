@@ -46,6 +46,8 @@ export interface RosterStudent {
   student_id: string
   usn: string
   full_name: string
+  home_program_code?: string | null
+  course_slot_type?: string | null
 }
 
 export interface CumulativeAttendanceRow extends RosterStudent {

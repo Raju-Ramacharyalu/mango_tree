@@ -120,6 +120,8 @@ export function FacultyCourseBookPanel({
         student_id: s.student_id,
         usn: s.usn,
         full_name: s.full_name,
+        home_program_code: s.home_program_code ?? null,
+        course_slot_type: s.course_slot_type ?? null,
       }))
     },
   })

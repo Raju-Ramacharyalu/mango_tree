@@ -123,10 +123,13 @@ export interface SectionRosterResponse {
     submitted_at: string | null
     approved_at: string | null
   } | null
+  roster_source?: 'SECTION_ENROLLMENT' | 'ELECTIVE_MAP' | 'CROSS_DEPT_OFFERING'
   students: Array<{
     student_id: string
     usn: string
     full_name: string
+    home_program_code?: string | null
+    course_slot_type?: string | null
     theory_marks: number
     practical_marks: number
     total_marks: number

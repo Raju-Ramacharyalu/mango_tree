@@ -307,7 +307,19 @@ export function CourseBookAttendanceTab({
                       )}
                     >
                       <div className="min-w-0">
-                        <p className="font-mono text-xs font-extrabold text-slate-900">{s.usn}</p>
+                        <p className="font-mono text-xs font-extrabold text-slate-900 flex flex-wrap items-center gap-1">
+                          <span>{s.usn}</span>
+                          {s.home_program_code && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-700">
+                              {s.home_program_code}
+                            </span>
+                          )}
+                          {s.course_slot_type && s.course_slot_type !== 'CORE' && (
+                            <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[9px] font-bold text-violet-800">
+                              {s.course_slot_type.replace('_', ' ')}
+                            </span>
+                          )}
+                        </p>
                         <p className="text-[11px] text-slate-600 truncate">{s.full_name}</p>
                       </div>
                       <span className={cn('rounded-lg border px-2.5 py-1 text-xs font-extrabold shrink-0', meta.cls)}>
