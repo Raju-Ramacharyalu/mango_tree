@@ -22,6 +22,7 @@ export interface CourseCategory {
   is_credit_bearing: boolean
   is_elective: boolean
   is_online: boolean
+  is_special_course?: boolean
   default_max_cie: number
   default_max_see: number
   default_total_marks: number
@@ -210,9 +211,13 @@ export interface CurriculumCourse {
   max_external_marks: number
   total_marks: number
   exam_duration_hours: number
+  course_slot_type?: string
+  is_special_course?: boolean
+  elective_basket_code?: string | null
   is_elective: boolean
   is_lab: boolean
   is_active: boolean
+  program_specializations?: { id: string; code: string; name: string } | { id: string; code: string; name: string }[] | null
   course_catalog?: { id: string; course_code: string; title: string } | { id: string; course_code: string; title: string }[] | null
   academic_periods?: { id: string; code: string; name: string; sequence_number: number } | { id: string; code: string; name: string; sequence_number: number }[] | null
   course_categories?: { id: string; code: string; name: string } | { id: string; code: string; name: string }[] | null

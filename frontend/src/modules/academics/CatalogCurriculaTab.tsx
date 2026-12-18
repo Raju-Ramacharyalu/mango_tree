@@ -2,6 +2,13 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
+import {
+  COURSE_SLOT_MAP,
+  COURSE_SLOT_TYPES,
+  inferSlotFromCategoryCode,
+  isSpecialCourseSlot,
+  type CourseSlotType,
+} from '@/modules/governance/studentMappingHelpers'
 import type {
   AcademicPeriod,
   AcademicPeriodType,
@@ -39,6 +46,10 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
   const [mapCourseId, setMapCourseId] = useState('')
   const [mapPeriodId, setMapPeriodId] = useState('')
   const [mapCategoryId, setMapCategoryId] = useState('')
+  const [mapSlotType, setMapSlotType] = useState<CourseSlotType>('CORE')
+  const [mapBasketCode, setMapBasketCode] = useState('')
+  const [mapSpecId, setMapSpecId] = useState('')
+  const [mappedFilter, setMappedFilter] = useState<'ALL' | 'STANDARD' | 'ELECTIVES' | 'SPECIAL'>('ALL')
   const [mapCredits, setMapCredits] = useState(3)
   const [mapCie, setMapCie] = useState(50)
   const [mapSee, setMapSee] = useState(50)
@@ -152,13 +163,41 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
     queryFn: async () => {
       const { data, error } = await supabase
         .from('curriculum_courses')
-        .select('*, course_catalog(id, course_code, title), academic_periods(id, code, name, sequence_number), course_categories(id, code, name)')
+        .select('*, course_catalog(id, course_code, title), academic_periods(id, code, name, sequence_number), course_categories(id, code, name), program_specializations(id, code, name)')
         .eq('curriculum_id', activeCurriculum!.id)
         .order('created_at')
       if (error) throw error
       return (data ?? []) as unknown as CurriculumCourse[]
     },
   })
+
+  const { data: activeProgramSpecs = [] } = useQuery<Array<{ id: string; code: string; name: string }>>({
+    queryKey: ['curriculum-program-specs', institutionId, activeCurriculum?.program_id],
+    enabled: Boolean(activeCurriculum?.program_id),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('program_specializations')
+        .select('id, code, name')
+        .eq('institution_id', institutionId)
+        .eq('program_id', activeCurriculum!.program_id)
+        .eq('is_active', true)
+        .order('code')
+      if (error) throw error
+      return (data ?? []) as Array<{ id: string; code: string; name: string }>
+    },
+  })
+
+  const filteredMappedCourses = mappedCourses.filter((mc) => {
+    const slot = (mc.course_slot_type || inferSlotFromCategoryCode(getSingle(mc.course_categories)?.code)) as CourseSlotType
+    if (mappedFilter === 'ALL') return true
+    if (mappedFilter === 'SPECIAL') return Boolean(mc.is_special_course) || isSpecialCourseSlot(slot)
+    if (mappedFilter === 'ELECTIVES') return ['PE', 'OE', 'SPEC_ELECTIVE'].includes(slot) || mc.is_elective
+    return !Boolean(mc.is_special_course) && !isSpecialCourseSlot(slot) && !['PE', 'OE', 'SPEC_ELECTIVE'].includes(slot)
+  })
+
+  const specialCoursesCount = mappedCourses.filter((mc) =>
+    Boolean(mc.is_special_course) || isSpecialCourseSlot(mc.course_slot_type || getSingle(mc.course_categories)?.code)
+  ).length
 
   const addCatalogMutation = useMutation({
     mutationFn: async () => {
@@ -217,9 +256,11 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
     setMapCategoryId(catId)
     const found = categories.find((c) => c.id === catId)
     if (found) {
+      setMapSlotType(inferSlotFromCategoryCode(found.code))
       setMapCie(found.is_online ? 0 : found.default_max_cie)
       setMapSee(found.is_online ? 0 : found.default_max_see)
       setMapTotal(found.default_total_marks)
+      if (found.code.toUpperCase() === 'AUDIT') setMapCredits(0)
     }
   }
 
@@ -231,23 +272,31 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
       }
       const selectedCat = categories.find((c) => c.id === mapCategoryId)
       const isOnline = selectedCat?.is_online ?? false
+      const isSpecial = isSpecialCourseSlot(mapSlotType)
+      const isElectiveSlot = ['PE', 'OE', 'SPEC_ELECTIVE'].includes(mapSlotType) || (selectedCat?.is_elective ?? false)
       const { error } = await supabase.from('curriculum_courses').insert({
         institution_id: institutionId,
         curriculum_id: activeCurriculum.id,
         course_id: mapCourseId,
         academic_period_id: mapPeriodId,
+        program_specialization_id: mapSpecId || null,
         course_category_id: mapCategoryId || null,
-        credits: mapCredits,
+        course_slot_type: mapSlotType,
+        is_special_course: isSpecial,
+        elective_basket_code: mapBasketCode.trim().toUpperCase() || null,
+        credits: mapSlotType === 'AUDIT' ? 0 : mapCredits,
         max_internal_marks: isOnline ? 0 : mapCie,
         max_external_marks: isOnline ? 0 : mapSee,
         total_marks: mapTotal > 0 ? mapTotal : 100,
-        is_elective: selectedCat?.is_elective ?? false,
-        is_lab: selectedCat?.code === 'LAB',
+        is_elective: isElectiveSlot,
+        is_lab: mapSlotType === 'LAB' || selectedCat?.code === 'LAB',
+        is_integrated: mapSlotType === 'INTEGRATED',
       })
       if (error) throw error
     },
     onSuccess: () => {
       setMapCourseId('')
+      setMapBasketCode('')
       queryClient.invalidateQueries({ queryKey: ['curriculum-courses', activeCurriculum?.id] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to map course to curriculum'),
@@ -528,6 +577,55 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
                       </option>
                     ))}
                   </select>
+                  <select
+                    value={mapSlotType}
+                    onChange={(e) => {
+                      const next = e.target.value as CourseSlotType
+                      setMapSlotType(next)
+                      if (next === 'AUDIT') {
+                        setMapCredits(0)
+                        setMapSee(0)
+                      }
+                    }}
+                    className="rounded border border-indigo-300 bg-indigo-50/40 px-2 py-1.5 font-semibold text-indigo-950 col-span-2"
+                    title="Scheme Course Type / Special Course Classification"
+                  >
+                    <optgroup label="Standard Courses">
+                      {COURSE_SLOT_TYPES.filter((s) => s.group === 'Standard').map((s) => (
+                        <option key={s.code} value={s.code}>{s.label}</option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Electives &amp; Specialization Tracks">
+                      {COURSE_SLOT_TYPES.filter((s) => s.group === 'Elective & Track').map((s) => (
+                        <option key={s.code} value={s.code}>{s.label}</option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Special Courses (Audit &amp; Equivalence)">
+                      {COURSE_SLOT_TYPES.filter((s) => s.group === 'Special Courses').map((s) => (
+                        <option key={s.code} value={s.code}>{s.label}</option>
+                      ))}
+                    </optgroup>
+                  </select>
+                  <input
+                    value={mapBasketCode}
+                    onChange={(e) => setMapBasketCode(e.target.value)}
+                    placeholder="Basket (PE-1 / OE-1 / AUDIT-1)"
+                    className="rounded border border-slate-300 bg-white px-2 py-1.5 font-mono uppercase col-span-2"
+                  />
+                  {activeProgramSpecs.length > 0 && (
+                    <select
+                      value={mapSpecId}
+                      onChange={(e) => setMapSpecId(e.target.value)}
+                      className="rounded border border-fuchsia-300 bg-fuchsia-50/40 px-2 py-1.5 col-span-2"
+                    >
+                      <option value="">All Specializations (Common)</option>
+                      {activeProgramSpecs.map((sp) => (
+                        <option key={sp.id} value={sp.id}>
+                          Spec: {sp.code} — {sp.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
                   <label className="space-y-0.5">
                     <span className="text-[11px] text-slate-500">Credits</span>
@@ -576,27 +674,55 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
                 </div>
               )}
 
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="inline-flex flex-wrap rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `All (${mappedCourses.length})` },
+                      { id: 'STANDARD', label: 'Core & Labs' },
+                      { id: 'ELECTIVES', label: 'Electives (PE / OE / Spec)' },
+                      { id: 'SPECIAL', label: `Special Courses · Audit & Equivalence (${specialCoursesCount})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setMappedFilter(f.id)}
+                      className={`rounded px-2.5 py-1 font-semibold transition ${
+                        mappedFilter === f.id
+                          ? f.id === 'SPECIAL'
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-indigo-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2">Period</th>
                       <th className="px-3 py-2">Course</th>
-                      <th className="px-3 py-2">Category</th>
+                      <th className="px-3 py-2">Course Type / Special Slot</th>
                       <th className="px-3 py-2">Credits</th>
                       <th className="px-3 py-2">CIE / SEE / Total</th>
                       {canManage && <th className="px-3 py-2 text-right">Remove</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {mappedCourses.length === 0 ? (
+                    {filteredMappedCourses.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
                           No courses mapped to this curriculum yet.
                         </td>
                       </tr>
                     ) : (
-                      mappedCourses.map((mc) => {
+                      filteredMappedCourses.map((mc) => {
                         const course = getSingle(mc.course_catalog)
                         const period = getSingle(mc.academic_periods)
                         const cat = getSingle(mc.course_categories)
@@ -607,7 +733,28 @@ export function CatalogCurriculaTab({ institutionId, canManage }: { institutionI
                               <span className="font-mono font-semibold text-slate-800">{course?.course_code}</span>
                               <span className="text-slate-600 ml-1.5">{course?.title}</span>
                             </td>
-                            <td className="px-3 py-2 text-slate-600">{cat?.code ?? '—'}</td>
+                            <td className="px-3 py-2">
+                              {(() => {
+                                const slot = (mc.course_slot_type || inferSlotFromCategoryCode(cat?.code)) as CourseSlotType
+                                const meta = COURSE_SLOT_MAP.get(slot)
+                                const spec = getSingle(mc.program_specializations)
+                                return (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta?.badgeCls ?? 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+                                      {meta?.shortLabel ?? (cat?.code ?? 'Core')}
+                                    </span>
+                                    {mc.elective_basket_code && (
+                                      <span className="font-mono text-[10px] text-slate-500">[{mc.elective_basket_code}]</span>
+                                    )}
+                                    {spec && (
+                                      <span className="rounded bg-fuchsia-50 border border-fuchsia-200 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-800">
+                                        {spec.code}
+                                      </span>
+                                    )}
+                                  </div>
+                                )
+                              })()}
+                            </td>
                             <td className="px-3 py-2 font-mono">{mc.credits}</td>
                             <td className="px-3 py-2 font-mono text-slate-700">
                               {mc.max_internal_marks} / {mc.max_external_marks} / {mc.total_marks}

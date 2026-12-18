@@ -558,6 +558,7 @@ export function GovernancePage({
           academicYear={academicYear}
           term={term}
           programs={programs}
+          units={units}
           courses={courses}
           staff={staff}
           allocations={allocations}

@@ -32,6 +32,8 @@ export interface InstitutionRoleRecord {
   code: string
   name: string
   description: string | null
+  org_tier?: string | null
+  office_group?: string | null
   is_system: boolean
   is_active: boolean
   role_permissions?: Array<{ id: string; permission_code: string }>

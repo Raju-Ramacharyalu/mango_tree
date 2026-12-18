@@ -6,10 +6,12 @@ import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { OpenBookSelect, buildCourseFolderOptions, buildStaffFolderOptions } from '@/components/OpenBookSelect'
 import { StudentSectionAllotmentPanel } from './StudentSectionAllotmentPanel'
+import { StudentElectiveMappingPanel } from './StudentElectiveMappingPanel'
 import type { ExamCycle } from '@/types/exams'
 import type {
   GovernanceProgramRow,
   GovernanceStaffRow,
+  GovernanceUnitRow,
   SectionAllocationRow,
 } from '@/types/governance'
 
@@ -19,6 +21,7 @@ interface Props {
   academicYear: string
   term: 'ODD' | 'EVEN'
   programs: GovernanceProgramRow[]
+  units?: GovernanceUnitRow[]
   courses: Array<{ id: string; course_code: string; title: string; default_credits: number; course_type?: string; unit_code?: string | null; unit_name?: string | null }>
   staff: GovernanceStaffRow[]
   allocations: SectionAllocationRow[]
@@ -35,6 +38,7 @@ export function SectionAllocationsTab({
   academicYear,
   term,
   programs,
+  units = [],
   courses,
   staff,
   allocations,
@@ -49,7 +53,7 @@ export function SectionAllocationsTab({
   const csvRef = useRef<HTMLInputElement | null>(null)
   const [importingCsv, setImportingCsv] = useState(false)
 
-  const [subView, setSubView] = useState<'FACULTY' | 'STUDENTS'>('FACULTY')
+  const [subView, setSubView] = useState<'FACULTY' | 'STUDENTS' | 'ELECTIVES'>('FACULTY')
   const [programId, setProgramId] = useState('')
   const [semesterNumber, setSemesterNumber] = useState(isFirstYearDean ? 1 : 3)
   const [sectionName, setSectionName] = useState('A')
@@ -268,6 +272,15 @@ export function SectionAllocationsTab({
         >
           Student → Section Allotment (A / B / C)
         </button>
+        <button
+          type="button"
+          onClick={() => setSubView('ELECTIVES')}
+          className={`rounded px-3 py-1.5 font-semibold transition ${
+            subView === 'ELECTIVES' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Specializations &amp; Electives (PE / OE / Audit / Eq)
+        </button>
       </div>
 
       {subView === 'STUDENTS' ? (
@@ -276,6 +289,19 @@ export function SectionAllocationsTab({
           academicYear={academicYear}
           programs={visiblePrograms}
           allowedSemesters={allowedSemesters}
+          canManage={canManage}
+        />
+      ) : subView === 'ELECTIVES' ? (
+        <StudentElectiveMappingPanel
+          institutionId={institutionId}
+          academicYear={academicYear}
+          term={term}
+          programs={visiblePrograms}
+          units={units}
+          courses={courses}
+          allowedSemesters={allowedSemesters}
+          scopedUnitId={scopedUnitId}
+          preferredDept={preferredDept}
           canManage={canManage}
         />
       ) : (

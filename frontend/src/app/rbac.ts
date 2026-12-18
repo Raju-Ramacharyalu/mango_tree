@@ -60,6 +60,9 @@ export const ROLE_FALLBACK_META: Record<string, { tier: WorkspaceTier; scope: Ro
   ADMISSIONS_COUNSELOR: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
   HR_COORDINATOR: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
   OPERATIONS_STAFF: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
+  SECURITY_ESTATE: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
+  LIBRARIAN: { tier: 'LEAD_TEAM', scope: 'INSTITUTION' },
+  LIBRARY_STAFF: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
   FINANCE_CLERK: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
   DEPT_COORDINATOR: { tier: 'OPERATIONAL', scope: 'ACADEMIC_UNIT' },
   EXAM_STAFF: { tier: 'OPERATIONAL', scope: 'INSTITUTION' },
@@ -243,7 +246,7 @@ export function resolveUserAccess(params: {
   const isExamStaff = hasRole('EXAM_STAFF')
   const isDeptCoordinator = hasRole('DEPT_COORDINATOR')
   const isHrCoordinator = hasRole('HR_COORDINATOR')
-  const isOperationsStaff = hasRole('OPERATIONS_STAFF')
+  const isOperationsStaff = hasRole('OPERATIONS_STAFF', 'SECURITY_ESTATE')
   const isFaculty = hasRole('FACULTY')
   const isEvaluator = hasRole('EVALUATOR')
   const isStudent = hasRole('STUDENT')
