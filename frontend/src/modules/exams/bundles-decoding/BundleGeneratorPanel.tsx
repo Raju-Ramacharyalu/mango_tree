@@ -5,7 +5,9 @@ import {
   Download,
   FileSpreadsheet,
   Folder,
+  FolderArchive,
   FolderOpen,
+  FolderPlus,
   Play,
   Barcode,
   QrCode,
@@ -60,6 +62,9 @@ interface Props {
   isExportingZip: boolean
   onDownloadHybridZip: (subset?: ExamScriptBundle[]) => void
   onPrintQrCovers: (subset?: ExamScriptBundle[]) => void
+  isCreatingBlueprint: boolean
+  onCreateScanFoldersOnDisk: () => void
+  onDownloadScanBlueprintZip: () => void
   bulkExcelInputRef: RefObject<HTMLInputElement | null>
   autoDecodeOnExcelUpload: boolean
   onAutoDecodeOnExcelUploadChange: (v: boolean) => void
@@ -109,6 +114,9 @@ export function BundleGeneratorPanel({
   isExportingZip,
   onDownloadHybridZip,
   onPrintQrCovers,
+  isCreatingBlueprint,
+  onCreateScanFoldersOnDisk,
+  onDownloadScanBlueprintZip,
   bulkExcelInputRef,
   autoDecodeOnExcelUpload,
   onAutoDecodeOnExcelUploadChange,
@@ -397,6 +405,28 @@ export function BundleGeneratorPanel({
           >
             <QrCode className="h-3.5 w-3.5" />
             Print All QR Covers (A4)
+          </button>
+
+          <button
+            type="button"
+            disabled={isCreatingBlueprint || filteredBundles.length === 0}
+            onClick={onCreateScanFoldersOnDisk}
+            title="Directly create Scans/<CYCLE>/<COURSE_CODE>/ folders and checklists on your local drive or LAN share (Chrome/Edge)"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <FolderPlus className="h-3.5 w-3.5 text-amber-600" />
+            {isCreatingBlueprint ? 'Creating Folders...' : 'Create Scan Folders'}
+          </button>
+
+          <button
+            type="button"
+            disabled={isCreatingBlueprint || filteredBundles.length === 0}
+            onClick={onDownloadScanBlueprintZip}
+            title="Download ready-to-extract Scans/<CYCLE>/<COURSE_CODE>/ folder blueprint ZIP with checklists & Windows/Mac scripts"
+            className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+          >
+            <FolderArchive className="h-3.5 w-3.5" />
+            Scan Blueprint (.zip)
           </button>
         </div>
 

@@ -38,6 +38,11 @@ import { fetchPriorCieLookupMaps, resolvePriorCieMarks } from './results-proc/ci
 import { BundleGeneratorPanel } from './bundles-decoding/BundleGeneratorPanel'
 import { BundleEvaluationPanel } from './bundles-decoding/BundleEvaluationPanel'
 import { CoeScanIndexerModal } from './digital-osm/CoeScanIndexerModal'
+import {
+  createScanFoldersOnDisk,
+  downloadScanBlueprintZip,
+  supportsWritableDirectoryPicker,
+} from './digital-osm/scanFolderBlueprint'
 
 interface Props {
   institutionId: string
@@ -62,6 +67,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
   const [usePocketShortDummy, setUsePocketShortDummy] = useState(true)
   const [autoDecodeOnExcelUpload, setAutoDecodeOnExcelUpload] = useState(true)
   const [isExportingZip, setIsExportingZip] = useState(false)
+  const [isCreatingBlueprint, setIsCreatingBlueprint] = useState(false)
   const [isImportingExcel, setIsImportingExcel] = useState(false)
   const [requireLockedFormA, setRequireLockedFormA] = useState(true)
   const [selectedPatternCode, setSelectedPatternCode] = useState('VTU_10Q_5MOD_OR')
@@ -1016,6 +1022,41 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     )
   }
 
+  const handleDownloadScanBlueprintZip = async () => {
+    if (!cycle || filteredBundles.length === 0) return
+    setIsCreatingBlueprint(true)
+    try {
+      const res = await downloadScanBlueprintZip(cycle.code, filteredBundles)
+      setNotice(
+        `Downloaded ${res.zipFileName} (${res.courseCount} Course Code folder(s), ${res.bundleCount} bundle checklist(s), 00_SCAN_MANIFEST.csv & Windows/Mac helper scripts).`
+      )
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to generate Scan Folder Blueprint ZIP')
+    } finally {
+      setIsCreatingBlueprint(false)
+    }
+  }
+
+  const handleCreateScanFoldersOnDisk = async () => {
+    if (!cycle || filteredBundles.length === 0) return
+    if (!supportsWritableDirectoryPicker()) {
+      await handleDownloadScanBlueprintZip()
+      return
+    }
+    setIsCreatingBlueprint(true)
+    try {
+      const res = await createScanFoldersOnDisk(cycle.code, filteredBundles)
+      setNotice(
+        `Created ${res.courseCount} Course Code folder(s) & checklists inside "${res.rootName}/Scans/${res.cycleFolder}/" (${res.bundleCount} bundle(s) ready for scanning).`
+      )
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      setNotice(err instanceof Error ? err.message : 'Failed to create scan folders on disk')
+    } finally {
+      setIsCreatingBlueprint(false)
+    }
+  }
+
   const openBundleInEvaluation = (b: ExamScriptBundle) => {
     setSelectedBundleId(b.id)
     setEvaluatorDraftName(b.evaluator_name ?? '')
@@ -1076,6 +1117,9 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           isExportingZip={isExportingZip}
           onDownloadHybridZip={handleDownloadHybridZip}
           onPrintQrCovers={handlePrintAllQrCovers}
+          isCreatingBlueprint={isCreatingBlueprint}
+          onCreateScanFoldersOnDisk={() => void handleCreateScanFoldersOnDisk()}
+          onDownloadScanBlueprintZip={() => void handleDownloadScanBlueprintZip()}
           bulkExcelInputRef={bulkExcelInputRef}
           autoDecodeOnExcelUpload={autoDecodeOnExcelUpload}
           onAutoDecodeOnExcelUploadChange={setAutoDecodeOnExcelUpload}
