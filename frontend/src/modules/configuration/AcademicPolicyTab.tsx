@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Save, CheckCircle2, AlertTriangle, Plus, Trash2, SlidersHorizontal } from 'lucide-react'
+import { useAppStore } from '@/app/useAppStore'
+import { SchemeContextBar } from '@/components/SchemeContextBar'
+import { useAcademicSchemeMatrix } from '@/services/schemeContext'
 import {
   GENERIC_DEFAULT_POLICY,
   renderPolicyClause,
@@ -18,7 +21,9 @@ interface Props {
 
 export function AcademicPolicyTab({ institutionId, institutionName = 'Institution', canManage }: Props) {
   const queryClient = useQueryClient()
+  const { activeAcademicYear, activeTerm } = useAppStore()
   const { data: livePolicy, isLoading } = useInstitutionPolicy(institutionId)
+  const { data: schemeMatrixData } = useAcademicSchemeMatrix(institutionId, activeAcademicYear, activeTerm)
 
   const [affiliationLine, setAffiliationLine] = useState('')
   const [addressLines, setAddressLines] = useState('')
@@ -431,9 +436,24 @@ export function AcademicPolicyTab({ institutionId, institutionName = 'Institutio
         </div>
       </div>
 
+      <div className="space-y-2">
+        <h3 className="font-bold text-slate-900 text-xs">
+          5. Running Cohort-to-Scheme Matrix (AY {activeAcademicYear} · {activeTerm})
+        </h3>
+        <SchemeContextBar
+          institutionId={institutionId}
+          academicYear={activeAcademicYear}
+          term={activeTerm}
+          matrix={schemeMatrixData?.rows ?? []}
+          isCustomSaved={Boolean(schemeMatrixData?.isCustomSaved)}
+          canEdit={canManage}
+          defaultExpanded={true}
+        />
+      </div>
+
       <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
         <h3 className="font-bold text-slate-900 border-b border-slate-100 pb-2">
-          5. Course Registration Print Undertaking Clauses (1 per line)
+          6. Course Registration Print Undertaking Clauses (1 per line)
         </h3>
         <p className="text-[11px] text-slate-500">
           Supports dynamic placeholders: <code>{'{{institution_name}}'}</code> and <code>{'{{min_attendance_pct}}'}</code>.

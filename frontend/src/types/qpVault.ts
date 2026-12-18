@@ -13,7 +13,12 @@ export interface InstitutionVaultKey {
 export interface BoeNominationRow {
   id: string
   institution_id: string
-  exam_cycle_id: string
+  exam_cycle_id: string | null
+  academic_year?: string | null
+  term?: 'ODD' | 'EVEN' | 'SUMMER' | 'SPECIAL' | null
+  scheme_year?: number | null
+  program_level?: string | null
+  semester_number?: number | null
   course_id: string | null
   course_code: string
   academic_unit_id: string | null

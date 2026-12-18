@@ -20,6 +20,13 @@ import { CieVerificationTab } from './CieVerificationTab'
 import { IaVaultAllocationsTab } from '@/modules/qp-vault/IaVaultAllocationsTab'
 import { BoeAppointmentsTab } from '@/modules/qp-vault/BoeAppointmentsTab'
 import { GovernanceRolesTab } from './GovernanceRolesTab'
+import { OpenBookSelect } from '@/components/OpenBookSelect'
+import { SchemeContextBar } from '@/components/SchemeContextBar'
+import {
+  useAcademicSchemeMatrix,
+  useCourseSchemeMappings,
+  type GovernanceScopeFilter,
+} from '@/services/schemeContext'
 import { cn } from '@/utils/cn'
 
 type GovernanceTab = 'curriculum' | 'allocations' | 'ia-allocations' | 'boe-nominations' | 'faculty-360' | 'cadre-vacancies' | 'cie' | 'roles-committees'
@@ -170,14 +177,14 @@ export function GovernancePage({
   })
 
   const { data: courses = [] } = useQuery<
-    Array<{ id: string; course_code: string; title: string; default_credits: number; course_type: string; unit_code: string | null; unit_name: string | null }>
+    Array<{ id: string; course_code: string; title: string; default_credits: number; course_type: string; academic_unit_id: string | null; unit_code: string | null; unit_name: string | null }>
   >({
     queryKey: ['governance_courses', activeInstitutionId],
     enabled: Boolean(activeInstitutionId),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, course_categories(code), academic_units(code, name)')
+        .select('id, course_code, title, default_credits, academic_unit_id, course_categories(code), academic_units(code, name)')
         .eq('institution_id', activeInstitutionId!)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -192,6 +199,7 @@ export function GovernancePage({
           title: c.title as string,
           default_credits: Number(c.default_credits ?? 0),
           course_type: cat?.code ?? 'THEORY',
+          academic_unit_id: (c.academic_unit_id as string | null) ?? null,
           unit_code: u?.code ?? null,
           unit_name: u?.name ?? null,
         }
@@ -296,6 +304,8 @@ export function GovernancePage({
   })
 
   const activeCycle = cycles.find((c) => c.id === activeExamCycleId) ?? cycles[0] ?? null
+  const { data: schemeMatrixData } = useAcademicSchemeMatrix(activeInstitutionId, academicYear, term)
+  const { data: courseSchemeMappings } = useCourseSchemeMappings(activeInstitutionId)
 
   const sectionTeacherMap = useMemo(() => {
     const map = new Map<string, string[]>()
@@ -357,17 +367,29 @@ export function GovernancePage({
   })
 
   const { data: boeNominations = [] } = useQuery<BoeNominationRow[]>({
-    queryKey: ['boe_nominations', activeInstitutionId, activeCycle?.id],
-    enabled: Boolean(activeInstitutionId && activeCycle?.id && effectiveActiveTab === 'boe-nominations'),
+    queryKey: ['boe_nominations', activeInstitutionId, academicYear, term],
+    enabled: Boolean(activeInstitutionId && effectiveActiveTab === 'boe-nominations'),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('boe_nominations')
         .select('*')
         .eq('institution_id', activeInstitutionId!)
-        .eq('exam_cycle_id', activeCycle!.id)
+        .eq('academic_year', academicYear)
+        .eq('term', term)
         .order('created_at', { ascending: false })
-      if (error) throw error
-      return (data ?? []) as BoeNominationRow[]
+      if (!error) return (data ?? []) as BoeNominationRow[]
+      // Graceful fallback before migration 0072 is executed
+      if (activeCycle?.id) {
+        const fb = await supabase
+          .from('boe_nominations')
+          .select('*')
+          .eq('institution_id', activeInstitutionId!)
+          .eq('exam_cycle_id', activeCycle.id)
+          .order('created_at', { ascending: false })
+        if (fb.error) throw fb.error
+        return (fb.data ?? []) as BoeNominationRow[]
+      }
+      return []
     },
   })
 
@@ -400,7 +422,36 @@ export function GovernancePage({
     instRoles.some((r) => ['PRINCIPAL_DIRECTOR', 'VICE_PRINCIPAL', 'EXAM_CONTROLLER', 'ACADEMIC_ADMIN'].includes(r))
   const isLeadOrAdmin = access.effectiveTier === 'ALL' || access.effectiveTier === 'LEAD_TEAM'
   const canEnterCie = access.effectiveTier !== 'MANAGEMENT'
-  const showCyclePicker = effectiveActiveTab === 'ia-allocations' || effectiveActiveTab === 'boe-nominations' || effectiveActiveTab === 'cie'
+  const showCyclePicker = effectiveActiveTab === 'ia-allocations' || effectiveActiveTab === 'cie'
+  const canEditSchemeMatrix =
+    canManageRoles || instRoles.includes('DEAN_ACADEMICS')
+  const effectiveIsInstWide = Boolean(isInstitutionWideLead || myGovScope?.is_institution_wide)
+  const resolvedAllowedUnitIds = Array.from(
+    new Set(
+      [
+        ...(scopedUnitId ? [scopedUnitId] : []),
+        ...programs
+          .filter((p) => (myGovScope?.boe_program_ids ?? []).includes(p.id) || (myGovScope?.bos_program_ids ?? []).includes(p.id))
+          .map((p) => p.academic_unit_id)
+          .filter((id): id is string => Boolean(id)),
+      ]
+    )
+  )
+  const lockedDeptUnit = resolvedAllowedUnitIds.length === 1 ? units.find((u) => u.id === resolvedAllowedUnitIds[0]) ?? null : null
+  const bosScope: GovernanceScopeFilter = {
+    isInstitutionWide: effectiveIsInstWide,
+    isFirstYear: isFirstYearDean || Boolean(myGovScope?.is_first_year),
+    allowedProgramIds: myGovScope?.bos_program_ids ?? [],
+    allowedCourseIds: myGovScope?.bos_course_ids ?? [],
+    allowedUnitIds: resolvedAllowedUnitIds,
+  }
+  const boeScope: GovernanceScopeFilter = {
+    isInstitutionWide: effectiveIsInstWide,
+    isFirstYear: isFirstYearDean || Boolean(myGovScope?.is_first_year),
+    allowedProgramIds: myGovScope?.boe_program_ids ?? [],
+    allowedCourseIds: myGovScope?.boe_course_ids ?? [],
+    allowedUnitIds: resolvedAllowedUnitIds,
+  }
 
   return (
     <div className="space-y-5">
@@ -429,30 +480,44 @@ export function GovernancePage({
             onChange={(e) => setActiveAcademicTerm(e.target.value, term)}
             className="w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
           />
-          <select
+          <OpenBookSelect
             value={term}
-            onChange={(e) => setActiveAcademicTerm(academicYear, e.target.value as 'ODD' | 'EVEN')}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-          >
-            <option value="ODD">ODD Term</option>
-            <option value="EVEN">EVEN Term</option>
-          </select>
+            onChange={(v) => v && setActiveAcademicTerm(academicYear, v as 'ODD' | 'EVEN')}
+            options={[
+              { value: 'ODD', label: 'ODD Term', folder: 'Academic Term' },
+              { value: 'EVEN', label: 'EVEN Term', folder: 'Academic Term' },
+            ]}
+            allowClear={false}
+            className="w-28"
+            searchPlaceholder="Term..."
+          />
           {showCyclePicker && cycles.length > 0 && (
-            <select
+            <OpenBookSelect
               value={activeCycle?.id ?? ''}
-              onChange={(e) => setActiveExamCycle(e.target.value || null)}
-              className="rounded-md border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-medium text-indigo-950 max-w-xs"
-              title="Linked Exam Cycle"
-            >
-              {cycles.map((c) => (
-                <option key={c.id} value={c.id}>
-                  Cycle: {c.code} ({c.cycle_type})
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setActiveExamCycle(v || null)}
+              options={cycles.map((c) => ({
+                value: c.id,
+                label: `Cycle: ${c.code} (${c.cycle_type})`,
+                folder: c.status === 'ARCHIVED' || c.status === 'COMPLETED' ? 'Archived Cycles' : 'Active Cycles',
+                badge: c.status,
+              }))}
+              priorityFolder="Active Cycles"
+              allowClear={false}
+              className="min-w-[220px]"
+              searchPlaceholder="Search exam cycle..."
+            />
           )}
         </div>
       </div>
+
+      <SchemeContextBar
+        institutionId={activeInstitutionId}
+        academicYear={academicYear}
+        term={term}
+        matrix={schemeMatrixData?.rows ?? []}
+        isCustomSaved={Boolean(schemeMatrixData?.isCustomSaved)}
+        canEdit={canEditSchemeMatrix}
+      />
 
       <div className="border-b border-slate-200 flex gap-5 text-sm overflow-x-auto">
         {visibleGovTabs.map(({ id, label, icon: Icon }) => (
@@ -479,6 +544,9 @@ export function GovernancePage({
           academicYear={academicYear}
           term={term}
           courses={courses}
+          schemeMatrix={schemeMatrixData?.rows}
+          courseSchemeMappings={courseSchemeMappings}
+          governanceScope={bosScope}
           preferredDept={preferredDept}
           canEdit={isLeadOrAdmin}
         />
@@ -519,10 +587,18 @@ export function GovernancePage({
         <BoeAppointmentsTab
           institutionId={activeInstitutionId}
           institutionName={instName}
+          academicYear={academicYear}
+          term={term}
           cycle={activeCycle}
           courses={courses}
           staff={staff}
+          units={units}
           nominations={boeNominations}
+          schemeMatrix={schemeMatrixData?.rows}
+          courseSchemeMappings={courseSchemeMappings}
+          governanceScope={boeScope}
+          lockedDepartmentName={lockedDeptUnit?.name ?? activeMembership?.staffScope?.academic_unit_name ?? null}
+          lockedUnitId={lockedDeptUnit?.id ?? scopedUnitId}
           preferredDept={preferredDept}
           canNominate={isLeadOrAdmin}
           canCoeApprove={false}

@@ -16,6 +16,8 @@ import { SeeProgressTab } from './SeeProgressTab'
 import { IaVaultAllocationsTab } from './IaVaultAllocationsTab'
 import { SecurityVaultTab } from './SecurityVaultTab'
 import { DispatchPackagerTab } from './DispatchPackagerTab'
+import { OpenBookSelect } from '@/components/OpenBookSelect'
+import { useAcademicSchemeMatrix, useCourseSchemeMappings } from '@/services/schemeContext'
 import { cn } from '@/utils/cn'
 
 type CoeVaultTab = 'security' | 'boe' | 'packager' | 'see-progress' | 'ia-vault'
@@ -29,6 +31,8 @@ export function QpVaultPage() {
   const {
     context,
     activeInstitutionId,
+    activeAcademicYear,
+    activeTerm,
     activeExamCycleId,
     setActiveExamCycle,
     platformRoles,
@@ -68,6 +72,22 @@ export function QpVaultPage() {
   })
 
   const activeCycle = cycles.find((c) => c.id === activeExamCycleId) ?? cycles[0] ?? null
+  const { data: schemeMatrixData } = useAcademicSchemeMatrix(activeInstitutionId, activeAcademicYear, activeTerm)
+  const { data: courseSchemeMappings } = useCourseSchemeMappings(activeInstitutionId)
+  const { data: vaultUnits = [] } = useQuery<Array<{ id: string; code: string; name: string }>>({
+    queryKey: ['qp_vault_units', activeInstitutionId],
+    enabled: Boolean(activeInstitutionId && canCoeVault),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('academic_units')
+        .select('id, code, name')
+        .eq('institution_id', activeInstitutionId!)
+        .is('deleted_at', null)
+        .order('name')
+      if (error) throw error
+      return (data ?? []) as Array<{ id: string; code: string; name: string }>
+    },
+  })
 
   const { data: vaultKey = null } = useQuery<InstitutionVaultKey | null>({
     queryKey: ['institution_vault_key', activeInstitutionId],
@@ -84,14 +104,14 @@ export function QpVaultPage() {
   })
 
   const { data: courses = [] } = useQuery<
-    Array<{ id: string; course_code: string; title: string; course_type: string; unit_code: string | null; unit_name: string | null }>
+    Array<{ id: string; course_code: string; title: string; course_type: string; academic_unit_id: string | null; unit_code: string | null; unit_name: string | null }>
   >({
     queryKey: ['qp_vault_courses', activeInstitutionId],
     enabled: Boolean(activeInstitutionId && canCoeVault),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, course_categories(code), academic_units(code, name)')
+        .select('id, course_code, title, academic_unit_id, course_categories(code), academic_units(code, name)')
         .eq('institution_id', activeInstitutionId!)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -105,6 +125,7 @@ export function QpVaultPage() {
           course_code: c.course_code as string,
           title: c.title as string,
           course_type: cat?.code ?? 'THEORY',
+          academic_unit_id: (c.academic_unit_id as string | null) ?? null,
           unit_code: u?.code ?? null,
           unit_name: u?.name ?? null,
         }
@@ -171,17 +192,28 @@ export function QpVaultPage() {
   }, [sectionTeachers])
 
   const { data: nominations = [] } = useQuery<BoeNominationRow[]>({
-    queryKey: ['boe_nominations', activeInstitutionId, activeCycle?.id],
-    enabled: Boolean(activeInstitutionId && activeCycle?.id && canCoeVault),
+    queryKey: ['boe_nominations', activeInstitutionId, activeAcademicYear, activeTerm, activeCycle?.id],
+    enabled: Boolean(activeInstitutionId && canCoeVault),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('boe_nominations')
         .select('*')
         .eq('institution_id', activeInstitutionId!)
-        .eq('exam_cycle_id', activeCycle!.id)
+        .eq('academic_year', activeAcademicYear)
+        .eq('term', activeTerm)
         .order('created_at', { ascending: false })
-      if (error) throw error
-      return (data ?? []) as BoeNominationRow[]
+      if (!error) return (data ?? []) as BoeNominationRow[]
+      if (activeCycle?.id) {
+        const fb = await supabase
+          .from('boe_nominations')
+          .select('*')
+          .eq('institution_id', activeInstitutionId!)
+          .eq('exam_cycle_id', activeCycle.id)
+          .order('created_at', { ascending: false })
+        if (fb.error) throw fb.error
+        return (fb.data ?? []) as BoeNominationRow[]
+      }
+      return []
     },
   })
 
@@ -302,18 +334,20 @@ export function QpVaultPage() {
           {cycles.length > 0 && (
             <div className="flex items-center gap-2">
               <label className="text-xs font-medium text-slate-600">Exam Cycle:</label>
-              <select
+              <OpenBookSelect
                 value={activeCycle?.id ?? ''}
-                onChange={(e) => setActiveExamCycle(e.target.value || null)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 max-w-xs"
-              >
-                {cycles.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.status === 'ARCHIVED' || c.status === 'COMPLETED' ? '[Archived] ' : c.is_default_active ? '★ ' : ''}
-                    {c.code} — {c.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setActiveExamCycle(v || null)}
+                options={cycles.map((c) => ({
+                  value: c.id,
+                  label: `${c.is_default_active ? '★ ' : ''}${c.code} — ${c.name}`,
+                  folder: c.status === 'ARCHIVED' || c.status === 'COMPLETED' ? 'Archived Cycles' : 'Active Cycles',
+                  badge: c.status,
+                }))}
+                priorityFolder="Active Cycles"
+                allowClear={false}
+                className="min-w-[240px]"
+                searchPlaceholder="Search exam cycle..."
+              />
             </div>
           )}
           <span
@@ -373,10 +407,15 @@ export function QpVaultPage() {
         <BoeAppointmentsTab
           institutionId={activeInstitutionId}
           institutionName={instName}
+          academicYear={activeAcademicYear}
+          term={activeTerm}
           cycle={activeCycle}
           courses={courses}
           staff={staff}
+          units={vaultUnits}
           nominations={nominations}
+          schemeMatrix={schemeMatrixData?.rows}
+          courseSchemeMappings={courseSchemeMappings}
           canNominate={canCoeVault}
           canCoeApprove={canCoeVault}
         />

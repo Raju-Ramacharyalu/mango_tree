@@ -14,7 +14,14 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
-import { OpenBookSelect, buildCourseFolderOptions } from '@/components/OpenBookSelect'
+import { OpenBookSelect, type OpenBookOption } from '@/components/OpenBookSelect'
+import {
+  buildDefaultSchemeMatrix,
+  filterAndBuildContextualCourseOptions,
+  type CourseSchemeMapping,
+  type GovernanceScopeFilter,
+  type SchemeMatrixEntry,
+} from '@/services/schemeContext'
 import type {
   BloomsLevel,
   CourseOutcomeDraft,
@@ -31,7 +38,10 @@ interface Props {
   institutionId: string
   academicYear: string
   term: 'ODD' | 'EVEN'
-  courses: Array<{ id: string; course_code: string; title: string; default_credits: number; course_type?: string; unit_code?: string | null; unit_name?: string | null }>
+  courses: Array<{ id: string; course_code: string; title: string; default_credits: number; course_type?: string; academic_unit_id?: string | null; unit_code?: string | null; unit_name?: string | null }>
+  schemeMatrix?: SchemeMatrixEntry[]
+  courseSchemeMappings?: Map<string, CourseSchemeMapping[]>
+  governanceScope?: GovernanceScopeFilter | null
   preferredDept?: string | string[] | null
   canEdit: boolean
 }
@@ -73,10 +83,11 @@ function defaultRubrics(): EvaluationRubricDraft[] {
   ]
 }
 
-export function CurriculumMasterTab({ institutionId, academicYear, term, courses, preferredDept, canEdit }: Props) {
+export function CurriculumMasterTab({ institutionId, academicYear, term, courses, schemeMatrix, courseSchemeMappings, governanceScope, preferredDept, canEdit }: Props) {
   const queryClient = useQueryClient()
   const { session } = useAppStore()
 
+  const [schemeFilter, setSchemeFilter] = useState<'ACTIVE_CONTEXT' | 'ALL' | number>('ACTIVE_CONTEXT')
   const [selectedCourseId, setSelectedCourseId] = useState('')
   const [syllabusType, setSyllabusType] = useState<SyllabusFormat>('THEORY')
   const [approvalStatus, setApprovalStatus] = useState<SyllabusApprovalStatus>('DRAFT')
@@ -106,7 +117,42 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
     },
   })
 
-  const courseFolderOptions = useMemo(() => buildCourseFolderOptions(courses), [courses])
+  const effectiveMatrix = useMemo(
+    () => (schemeMatrix && schemeMatrix.length > 0 ? schemeMatrix : buildDefaultSchemeMatrix(academicYear, term)),
+    [schemeMatrix, academicYear, term]
+  )
+  const emptyMappings = useMemo(() => new Map<string, CourseSchemeMapping[]>(), [])
+  const contextualCourses = useMemo(
+    () =>
+      filterAndBuildContextualCourseOptions({
+        courses,
+        mappingsByCourseId: courseSchemeMappings ?? emptyMappings,
+        matrix: effectiveMatrix,
+        schemeFilter,
+        scope: governanceScope,
+        groupWithSchemePrefix: schemeFilter === 'ALL',
+      }),
+    [courses, courseSchemeMappings, emptyMappings, effectiveMatrix, schemeFilter, governanceScope]
+  )
+  const courseFolderOptions = contextualCourses.options
+  const bosSchemeOptions: OpenBookOption[] = useMemo(() => {
+    const activeSchemes = Array.from(new Set(effectiveMatrix.map((m) => m.scheme_year))).sort((a, b) => b - a)
+    return [
+      {
+        value: 'ACTIVE_CONTEXT',
+        label: `Active AY ${academicYear} (${term}) Running Schemes (${activeSchemes.map((s) => `${s}S`).join(', ')})`,
+        folder: 'Context Scope',
+        badge: 'DEFAULT',
+      },
+      ...contextualCourses.availableSchemes.map((sy) => ({
+        value: String(sy),
+        label: `${sy} Scheme Courses Only`,
+        folder: 'Specific Scheme Year',
+        badge: `${sy}S`,
+      })),
+      { value: 'ALL', label: 'All Schemes (Archive / Legacy)', folder: 'Context Scope' },
+    ]
+  }, [effectiveMatrix, academicYear, term, contextualCourses.availableSchemes])
 
   const { data: loadedCurriculum, isFetching } = useQuery({
     queryKey: ['course_curriculum_bundle', institutionId, selectedCourseId, academicYear, term],
@@ -375,7 +421,29 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
         <label className="block text-xs font-semibold text-slate-700">
           Select Course ({academicYear} · {term} Term — Department Open-Book Folders)
         </label>
-        <OpenBookSelect
+        <div className="mb-2.5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+              <div className="md:col-span-5">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  BOS Scheme Year Context ({contextualCourses.filteredCourses.length} course(s) shown)
+                </label>
+                <OpenBookSelect
+                  value={String(schemeFilter)}
+                  onChange={(v) => {
+                    if (!v || v === 'ACTIVE_CONTEXT') setSchemeFilter('ACTIVE_CONTEXT')
+                    else if (v === 'ALL') setSchemeFilter('ALL')
+                    else setSchemeFilter(Number(v))
+                  }}
+                  options={bosSchemeOptions}
+                  priorityFolder="Context Scope"
+                  allowClear={false}
+                  searchPlaceholder="Select scheme year..."
+                />
+              </div>
+              <div className="md:col-span-7">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Select Course (Filtered by Scheme Year &amp; BOS Department Scope)
+                </label>
+                <OpenBookSelect
           value={selectedCourseId}
           onChange={(val) => {
             setSelectedCourseId(val)
@@ -387,6 +455,8 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
           placeholder="-- Open Department Folder & Select Course --"
           searchPlaceholder="Search course code, title, sem (S1-S8), or department..."
         />
+              </div>
+            </div>
       </div>
 
       {!selectedCourseId ? (
