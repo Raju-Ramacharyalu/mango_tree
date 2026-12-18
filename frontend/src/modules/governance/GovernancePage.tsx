@@ -184,7 +184,7 @@ export function GovernancePage({
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, academic_unit_id, course_categories(code), academic_units(code, name)')
+        .select('id, course_code, title, default_credits, offering_academic_unit_id, course_categories(code), academic_units(code, name)')
         .eq('institution_id', activeInstitutionId!)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -199,7 +199,7 @@ export function GovernancePage({
           title: c.title as string,
           default_credits: Number(c.default_credits ?? 0),
           course_type: cat?.code ?? 'THEORY',
-          academic_unit_id: (c.academic_unit_id as string | null) ?? null,
+          academic_unit_id: (c.offering_academic_unit_id as string | null) ?? null,
           unit_code: u?.code ?? null,
           unit_name: u?.name ?? null,
         }

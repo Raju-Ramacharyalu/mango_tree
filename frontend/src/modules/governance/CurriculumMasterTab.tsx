@@ -129,6 +129,7 @@ export function CurriculumMasterTab({ institutionId, academicYear, term, courses
         mappingsByCourseId: courseSchemeMappings ?? emptyMappings,
         matrix: effectiveMatrix,
         schemeFilter,
+        matchMode: 'ACTIVE_SCHEMES_ONLY',
         scope: governanceScope,
         groupWithSchemePrefix: schemeFilter === 'ALL',
       }),

@@ -80,6 +80,15 @@ export function buildDefaultSchemeMatrix(
   return rows
 }
 
+export function normalizeSchemeYear(val: number | string | null | undefined): number | null {
+  if (val === null || val === undefined || val === '') return null
+  const n = Number(val)
+  if (!Number.isFinite(n)) return null
+  if (n >= 1900) return n % 100
+  if (n >= 10 && n <= 99) return Math.floor(n)
+  return null
+}
+
 export function inferSchemeYearFromCourseCode(courseCode: string): number | null {
   const code = courseCode.trim().toUpperCase()
   const lead = code.match(/^(1[89]|2[0-9])[A-Z]/)
@@ -217,6 +226,7 @@ export function filterAndBuildContextualCourseOptions<T extends ContextCourseIte
   mappingsByCourseId: Map<string, CourseSchemeMapping[]>
   matrix: SchemeMatrixEntry[]
   schemeFilter: 'ACTIVE_CONTEXT' | 'ALL' | number
+  matchMode?: 'EXACT_SEM_AND_SCHEME' | 'ACTIVE_SCHEMES_ONLY'
   scope?: GovernanceScopeFilter | null
   groupWithSchemePrefix?: boolean
 }): {
@@ -225,7 +235,7 @@ export function filterAndBuildContextualCourseOptions<T extends ContextCourseIte
   options: OpenBookOption[]
   availableSchemes: number[]
 } {
-  const { courses, mappingsByCourseId, matrix, schemeFilter, scope, groupWithSchemePrefix = false } = params
+  const { courses, mappingsByCourseId, matrix, schemeFilter, matchMode = 'EXACT_SEM_AND_SCHEME', scope, groupWithSchemePrefix = false } = params
   const metaByCourseId = new Map<string, ResolvedCourseMeta>()
   const allSchemesSet = new Set<number>(matrix.map((m) => m.scheme_year))
 
@@ -239,10 +249,18 @@ export function filterAndBuildContextualCourseOptions<T extends ContextCourseIte
     }
   }
 
+  const activeSchemeSet = new Set(
+    matrix.filter((m) => m.is_active !== false).map((m) => normalizeSchemeYear(m.scheme_year)).filter((n): n is number => n !== null)
+  )
   const filteredCourses = scopedCourses.filter((c) => {
     const meta = metaByCourseId.get(c.id)!
     if (schemeFilter === 'ALL') return true
-    if (schemeFilter === 'ACTIVE_CONTEXT') return meta.matchesActiveMatrix
+    if (schemeFilter === 'ACTIVE_CONTEXT') {
+      if (matchMode === 'ACTIVE_SCHEMES_ONLY') {
+        return meta.schemeYears.some((sy) => activeSchemeSet.has(sy))
+      }
+      return meta.matchesActiveMatrix
+    }
     return meta.schemeYears.includes(schemeFilter)
   })
 
@@ -358,13 +376,14 @@ export function useCourseSchemeMappings(institutionId: string | null | undefined
             }>
           | null
         const cur = Array.isArray(curRaw) ? curRaw[0] : curRaw
-        if (!cur || !cur.scheme_batch) continue
+        const normScheme = normalizeSchemeYear(cur?.scheme_batch)
+        if (!cur || normScheme === null) continue
         const progRaw = cur.programs
         const prog = Array.isArray(progRaw) ? progRaw[0] : progRaw
 
         const entry: CourseSchemeMapping = {
           course_id: courseId,
-          scheme_year: Number(cur.scheme_batch),
+          scheme_year: normScheme,
           semester_number: per?.sequence_number ? Number(per.sequence_number) : null,
           program_id: cur.program_id ?? null,
           program_code: prog?.code ?? null,
