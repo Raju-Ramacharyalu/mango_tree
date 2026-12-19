@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Book, BookOpen, UserCog, ClipboardCheck, Landmark, FileCheck2, Users, ShieldCheck } from 'lucide-react'
+import { Book, BookOpen, UserCog, ClipboardCheck, Landmark, FileCheck2, Users, ShieldCheck, Layers } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
@@ -19,6 +19,7 @@ import { CadreComplianceTab } from './CadreComplianceTab'
 import { CieVerificationTab } from './CieVerificationTab'
 import { IaVaultAllocationsTab } from '@/modules/qp-vault/IaVaultAllocationsTab'
 import { BoeAppointmentsTab } from '@/modules/qp-vault/BoeAppointmentsTab'
+import { QuestionBankJitTab } from '@/modules/qp-vault/QuestionBankJitTab'
 import { GovernanceRolesTab } from './GovernanceRolesTab'
 import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { SchemeContextBar } from '@/components/SchemeContextBar'
@@ -30,6 +31,7 @@ import {
 import { cn } from '@/utils/cn'
 
 type GovernanceTab = 'curriculum' | 'allocations' | 'ia-allocations' | 'boe-nominations' | 'faculty-360' | 'cadre-vacancies' | 'cie' | 'roles-committees'
+  | 'qbank'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -82,6 +84,7 @@ export function GovernancePage({
           ? [
               { id: 'curriculum' as const, label: 'BOS Syllabus & CIE Rubrics', icon: Book },
               { id: 'boe-nominations' as const, label: 'BOE Setter Nominations', icon: Users },
+    { id: 'qbank' as GovernanceTab, label: 'Question Bank & Blueprints', icon: Layers },
               ...(canManageRolesEarly
                 ? [{ id: 'roles-committees' as const, label: 'Committee Appointments', icon: ShieldCheck }]
                 : []),
@@ -603,6 +606,23 @@ export function GovernancePage({
           preferredDept={preferredDept}
           canNominate={isLeadOrAdmin}
           canCoeApprove={false}
+        />
+      )}
+      {effectiveActiveTab === 'qbank' && (
+        <QuestionBankJitTab
+          institutionId={activeInstitutionId}
+          institutionName={instName}
+          academicYear={academicYear}
+          term={term}
+          cycle={activeCycle}
+          courses={courses}
+          schemeMatrix={schemeMatrixData?.rows}
+          courseSchemeMappings={courseSchemeMappings}
+          governanceScope={boeScope}
+          preferredDept={preferredDept}
+          canAuthor={isLeadOrAdmin}
+          canBoeApprove={isLeadOrAdmin}
+          canGenerateJit={false}
         />
       )}
       {effectiveActiveTab === 'cadre-vacancies' && (

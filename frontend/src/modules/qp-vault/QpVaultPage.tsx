@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Shield, Users, Activity, BookOpen, KeyRound, Package, Lock } from 'lucide-react'
+import { Shield, Users, Activity, BookOpen, KeyRound, Package, Lock, Shuffle } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
@@ -16,11 +16,12 @@ import { SeeProgressTab } from './SeeProgressTab'
 import { IaVaultAllocationsTab } from './IaVaultAllocationsTab'
 import { SecurityVaultTab } from './SecurityVaultTab'
 import { DispatchPackagerTab } from './DispatchPackagerTab'
+import { QuestionBankJitTab } from './QuestionBankJitTab'
 import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useAcademicSchemeMatrix, useCourseSchemeMappings } from '@/services/schemeContext'
 import { cn } from '@/utils/cn'
 
-type CoeVaultTab = 'security' | 'boe' | 'packager' | 'see-progress' | 'ia-vault'
+type CoeVaultTab = 'security' | 'boe' | 'jit-generator' | 'packager' | 'see-progress' | 'ia-vault'
 
 function unwrap<T>(val: T | T[] | null | undefined): T | null {
   if (!val) return null
@@ -314,6 +315,7 @@ export function QpVaultPage() {
   const tabs: Array<{ id: CoeVaultTab; label: string; icon: typeof KeyRound }> = [
     { id: 'security', label: 'Security Vault (.pem)', icon: KeyRound },
     { id: 'boe', label: 'COE BOE Selection & Orders', icon: Users },
+    { id: 'jit-generator', label: 'Question Bank & JIT QP', icon: Shuffle },
     { id: 'packager', label: 'Dispatch & Packager', icon: Package },
     { id: 'see-progress', label: 'SEE Progress & Decrypt', icon: Activity },
     { id: 'ia-vault', label: 'IA Vault Decrypt & OMR Keys', icon: BookOpen },
@@ -418,6 +420,21 @@ export function QpVaultPage() {
           courseSchemeMappings={courseSchemeMappings}
           canNominate={canCoeVault}
           canCoeApprove={canCoeVault}
+        />
+      )}
+      {activeTab === 'jit-generator' && (
+        <QuestionBankJitTab
+          institutionId={activeInstitutionId}
+          institutionName={instName}
+          academicYear={activeAcademicYear}
+          term={activeTerm}
+          cycle={activeCycle}
+          courses={courses}
+          schemeMatrix={schemeMatrixData?.rows}
+          courseSchemeMappings={courseSchemeMappings}
+          canAuthor={canCoeVault}
+          canBoeApprove={canCoeVault}
+          canGenerateJit={canCoeVault}
         />
       )}
       {activeTab === 'packager' && (

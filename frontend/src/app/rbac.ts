@@ -32,6 +32,7 @@ export type GovernanceTabId =
   | 'allocations'
   | 'ia-allocations'
   | 'boe-nominations'
+  | 'qbank'
   | 'faculty-360'
   | 'cadre-vacancies'
   | 'cie'
@@ -119,6 +120,7 @@ export const ALL_GOVERNANCE_TABS: GovernanceTabId[] = [
   'cadre-vacancies',
   'curriculum',
   'boe-nominations',
+  'qbank',
   'roles-committees',
 ]
 
@@ -520,7 +522,7 @@ export function resolveUserAccess(params: {
       }
       ALL_EXAM_TABS.forEach((t) => examTabs.add(t))
       ALL_OPERATIONS_TABS.forEach((t) => operationsTabs.add(t))
-      ;(['boe-nominations', 'roles-committees', 'curriculum'] as GovernanceTabId[]).forEach((t) => governanceTabs.add(t))
+      ;(['boe-nominations', 'qbank', 'roles-committees', 'curriculum'] as GovernanceTabId[]).forEach((t) => governanceTabs.add(t))
       canManageCycles = true
       canManageFees = true
       canManageRegistrations = true
@@ -576,6 +578,7 @@ export function resolveUserAccess(params: {
       routes.add('/committees')
       routes.add('/faculty-portal')
       governanceTabs.add('boe-nominations')
+      governanceTabs.add('qbank')
     }
 
     if (isFinanceController) {
