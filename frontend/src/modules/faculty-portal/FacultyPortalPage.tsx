@@ -22,6 +22,7 @@ import {
   ExternalLink,
   CalendarCheck2,
   Handshake,
+  Layers,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -39,6 +40,9 @@ const FacultyIaDrafterPanel = lazy(() =>
 const FacultyGrowthAgreementsPanel = lazy(() =>
   import('./FacultyGrowthAgreementsPanel').then((m) => ({ default: m.FacultyGrowthAgreementsPanel }))
 )
+const FacultyQuestionBankPanel = lazy(() =>
+  import('./FacultyQuestionBankPanel').then((m) => ({ default: m.FacultyQuestionBankPanel }))
+)
 
 function FacultyPanelFallback() {
   return (
@@ -51,7 +55,7 @@ import { cn } from '@/utils/cn'
 import { AcademicCalendarBanner, type CalendarBannerAction } from '@/modules/academics/AcademicCalendarBanner'
 import { resolveCohortScope } from '@/modules/academics/calendarHelpers'
 
-type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements'
+type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements' | 'qbank'
 
 interface FeedItem {
   id: string
@@ -68,7 +72,7 @@ interface FeedItem {
 export function FacultyPortalPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { context, activeInstitutionId, activeExamCycleId, memberships } = useAppStore()
+  const { context, activeInstitutionId, activeAcademicYear, activeTerm, activeExamCycleId, memberships } = useAppStore()
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
 
   const [view, setView] = useState<FacultyView>('home')
@@ -369,6 +373,20 @@ export function FacultyPortalPage() {
       </div>
     )
   }
+    if (view === 'qbank') {
+      return (
+        <FacultyQuestionBankPanel
+          institutionId={activeInstitutionId}
+          academicYear={activeAcademicYear}
+          term={activeTerm === 'EVEN' ? 'EVEN' : 'ODD'}
+          faculty={fac}
+          allocations={allocations}
+          syllabi={syllabi}
+          isPreviewMode={Boolean(activePreviewCode)}
+          onBack={() => setView('home')}
+        />
+      )
+    }
     if (view === 'ia_drafter') {
       if (iaAllocations.length === 0) {
         return (
@@ -843,6 +861,37 @@ export function FacultyPortalPage() {
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setView('qbank')}
+                className="w-full rounded-2xl bg-indigo-50 border border-indigo-200 px-3.5 py-3 text-left flex items-center justify-between gap-2 hover:bg-indigo-100 transition"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="h-9 w-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                    <Layers className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-indigo-950 truncate">Question Bank Contributions</p>
+                    <p className="text-[10px] text-indigo-700 truncate">Submit Scheme-Year LaTeX &amp; OMR items to BOE</p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('qbank')}
+                className="w-full rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-emerald-100 transition mb-2"
+              >
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-emerald-950">Scheme-Year Question Bank</p>
+                    <p className="text-[10px] text-emerald-800">Author LaTeX / OMR items &amp; track BOE scrutiny</p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-emerald-800 shrink-0">Contribute →</span>
+              </button>
 
               {allocations.length > 0 && (
                 <div className="rounded-2xl bg-slate-200 p-4 space-y-2">
