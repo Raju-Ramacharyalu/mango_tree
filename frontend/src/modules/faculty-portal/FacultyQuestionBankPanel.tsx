@@ -175,6 +175,7 @@ export function FacultyQuestionBankPanel({
   })
 
   const stats = useMemo(() => summarizeFacultyContributions(myQuestions), [myQuestions])
+  const firstRejectedQuestion = useMemo(() => myQuestions.find((q) => q.status === 'REJECTED') ?? null, [myQuestions])
 
   const filteredQuestions = useMemo(() => {
     return myQuestions.filter((q) => {
@@ -470,6 +471,40 @@ export function FacultyQuestionBankPanel({
               </div>
             </div>
           </div>
+
+          {stats.rejected > 0 && !editingId && (
+            <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-rose-950">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    BOE Action Required: {stats.rejected} question{stats.rejected === 1 ? '' : 's'} returned for revision
+                  </p>
+                  <p className="text-[11px] text-rose-800">
+                    Review the BOE scrutiny remarks, update the question, and re-submit for approval.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('REJECTED')}
+                  className="rounded-md border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-800 hover:bg-rose-100"
+                >
+                  Filter Needs Revision ({stats.rejected})
+                </button>
+                {firstRejectedQuestion && (
+                  <button
+                    type="button"
+                    onClick={() => handleEditQuestion(firstRejectedQuestion)}
+                    className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-3 py-1 font-bold text-white hover:bg-rose-700"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Revise Returned Question
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {notice && (
             <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800">
@@ -784,7 +819,13 @@ export function FacultyQuestionBankPanel({
                   const badge = STATUS_BADGE[q.status]
                   const editable = canFacultyEditQuestion(q.status)
                   return (
-                    <div key={q.id} className="p-3.5 hover:bg-slate-50/70 flex flex-wrap items-start justify-between gap-3">
+                    <div
+                      key={q.id}
+                      className={cn(
+                        'p-3.5 hover:bg-slate-50/70 flex flex-wrap items-start justify-between gap-3',
+                        q.status === 'REJECTED' && 'bg-rose-50/40 border-l-4 border-l-rose-400'
+                      )}
+                    >
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-900">

@@ -34,6 +34,8 @@ import {
 import {
   assemblePaperFromBank,
   BLUEPRINT_PRESETS,
+  BOE_REJECTION_PRESETS,
+  buildBoeStatusUpdatePatch,
   buildJitPrintableBodyHtml,
   generateSeedHash,
   normalizeImportRow,
@@ -154,6 +156,8 @@ export function QuestionBankJitTab({
   const [qOpts, setQOpts] = useState<[string, string, string, string]>(['', '', '', ''])
   const [qCorrectOpt, setQCorrectOpt] = useState('A')
   const [showLatexPreview, setShowLatexPreview] = useState(true)
+  const [rejectingId, setRejectingId] = useState<string | null>(null)
+  const [rejectionRemarks, setRejectionRemarks] = useState('')
 
   const [presetKey, setPresetKey] = useState(BLUEPRINT_PRESETS[0].key)
   const [bpName, setBpName] = useState('Standard 100M Blueprint')
@@ -329,24 +333,39 @@ export function QuestionBankJitTab({
   })
 
   const updateStatusMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: QuestionStatus }) => {
-      const patch: Record<string, unknown> = {
+    mutationFn: async ({
+      id,
+      status,
+      remarks,
+    }: {
+      id: string
+      status: QuestionStatus
+      remarks?: string | null
+    }) => {
+      const patch = buildBoeStatusUpdatePatch({
         status,
-        updated_by: session?.user.id ?? null,
-      }
-      if (status === 'BOE_APPROVED') {
-        patch.boe_approved_by = session?.user.id ?? null
-        patch.boe_approved_at = new Date().toISOString()
-      }
+        userId: session?.user.id ?? null,
+        remarks,
+      })
       const { error } = await supabase
         .from('qp_question_bank')
         .update(patch)
         .eq('id', id)
         .eq('institution_id', institutionId)
       if (error) throw error
+      return { status }
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       setErrorMsg(null)
+      setRejectingId(null)
+      setRejectionRemarks('')
+      setNotice(
+        res.status === 'REJECTED'
+          ? 'Returned question to faculty with BOE scrutiny remarks for revision.'
+          : res.status === 'BOE_APPROVED'
+            ? 'Question approved by BOE and unlocked for COE JIT assembly.'
+            : null
+      )
       queryClient.invalidateQueries({ queryKey: ['qp_question_bank', institutionId, selectedCourseId, selectedSchemeYear] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Status update failed'),
@@ -362,6 +381,7 @@ export function QuestionBankJitTab({
           status: 'BOE_APPROVED',
           boe_approved_by: session?.user.id ?? null,
           boe_approved_at: new Date().toISOString(),
+          boe_remarks: null,
           updated_by: session?.user.id ?? null,
         })
         .eq('institution_id', institutionId)
@@ -1046,81 +1066,171 @@ export function QuestionBankJitTab({
                     </div>
                   ) : (
                     filteredQuestions.map((q) => (
-                      <div key={q.id} className="p-3.5 hover:bg-slate-50/70 flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-900">
-                              M{q.module_number}
-                            </span>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
-                              {q.max_marks}M
-                            </span>
-                            <span className="rounded bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
-                              {q.co_code} · {q.bloom_level}
-                            </span>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                              {q.question_type}
-                            </span>
-                            <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-bold', STATUS_BADGES[q.status])}>
-                              {q.status.replace('_', ' ')}
-                            </span>
-                            {q.usage_count > 0 && (
-                              <span className="rounded bg-violet-50 border border-violet-200 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
-                                Used {q.usage_count}×
+                      <div key={q.id} className="p-3.5 hover:bg-slate-50/70 space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-900">
+                                M{q.module_number}
                               </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                                {q.max_marks}M
+                              </span>
+                              <span className="rounded bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                                {q.co_code} · {q.bloom_level}
+                              </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                {q.question_type}
+                              </span>
+                              <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-bold', STATUS_BADGES[q.status])}>
+                                {q.status.replace('_', ' ')}
+                              </span>
+                              {q.usage_count > 0 && (
+                                <span className="rounded bg-violet-50 border border-violet-200 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
+                                  Used {q.usage_count}×
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="text-xs text-slate-900 leading-relaxed"
+                              dangerouslySetInnerHTML={{ __html: renderLatexRichHtml(q.question_text) }}
+                            />
+                            {q.options_json && q.options_json.length > 0 && (
+                              <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-600 pl-2">
+                                {q.options_json.map((opt, idx) => {
+                                  const ltr = String.fromCharCode(65 + idx)
+                                  return (
+                                    <span key={idx} className={q.correct_option === ltr ? 'font-bold text-emerald-700' : ''}>
+                                      ({ltr}) {opt}
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            )}
+                            {q.boe_remarks && (
+                              <p
+                                className={cn(
+                                  'text-[11px] rounded px-2.5 py-1.5 border',
+                                  q.status === 'REJECTED'
+                                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                                )}
+                              >
+                                <strong>
+                                  {q.status === 'REJECTED'
+                                    ? 'BOE Rejection Remarks:'
+                                    : 'Previous BOE Note (Revised by Faculty):'}
+                                </strong>{' '}
+                                {q.boe_remarks}
+                              </p>
                             )}
                           </div>
-                          <div
-                            className="text-xs text-slate-900 leading-relaxed"
-                            dangerouslySetInnerHTML={{ __html: renderLatexRichHtml(q.question_text) }}
-                          />
-                          {q.options_json && q.options_json.length > 0 && (
-                            <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-600 pl-2">
-                              {q.options_json.map((opt, idx) => {
-                                const ltr = String.fromCharCode(65 + idx)
-                                return (
-                                  <span key={idx} className={q.correct_option === ltr ? 'font-bold text-emerald-700' : ''}>
-                                    ({ltr}) {opt}
-                                  </span>
-                                )
-                              })}
+
+                          {canBoeApprove && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {q.status !== 'BOE_APPROVED' && (
+                                <button
+                                  type="button"
+                                  disabled={updateStatusMutation.isPending}
+                                  onClick={() => updateStatusMutation.mutate({ id: q.id, status: 'BOE_APPROVED' })}
+                                  className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (rejectingId === q.id) {
+                                    setRejectingId(null)
+                                    setRejectionRemarks('')
+                                  } else {
+                                    setRejectingId(q.id)
+                                    setRejectionRemarks(q.boe_remarks ?? '')
+                                  }
+                                }}
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition',
+                                  rejectingId === q.id
+                                    ? 'border-rose-400 bg-rose-100 text-rose-900'
+                                    : 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                                )}
+                                title="Return to faculty with BOE scrutiny remarks"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                {q.status === 'REJECTED' ? 'Edit Remarks' : 'Reject'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (window.confirm('Delete this question from the bank?')) {
+                                    deleteQuestionMutation.mutate(q.id)
+                                  }
+                                }}
+                                className="p-1 rounded text-slate-400 hover:text-red-600"
+                                title="Delete"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           )}
                         </div>
 
-                        {canBoeApprove && (
-                          <div className="flex items-center gap-1 shrink-0">
-                            {q.status !== 'BOE_APPROVED' && (
+                        {canBoeApprove && rejectingId === q.id && (
+                          <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 space-y-2">
+                            <p className="text-[11px] font-bold text-rose-950">
+                              BOE Scrutiny Feedback — flows straight into the Faculty Revision Banner
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {BOE_REJECTION_PRESETS.map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() =>
+                                    setRejectionRemarks((prev) =>
+                                      prev.trim() ? (prev.includes(preset) ? prev : `${prev.trim()}; ${preset}`) : preset
+                                    )
+                                  }
+                                  className="rounded-full border border-rose-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-100"
+                                >
+                                  + {preset}
+                                </button>
+                              ))}
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={rejectionRemarks}
+                              onChange={(e) => setRejectionRemarks(e.target.value)}
+                              placeholder="Enter specific revision instructions for the faculty author (e.g., adjust sub-part marks to 6M+4M, correct LaTeX formula)..."
+                              className="w-full rounded border border-rose-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                            />
+                            <div className="flex flex-wrap items-center justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => updateStatusMutation.mutate({ id: q.id, status: 'BOE_APPROVED' })}
-                                className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                onClick={() => {
+                                  setRejectingId(null)
+                                  setRejectionRemarks('')
+                                }}
+                                className="rounded border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
-                                Approve
+                                Cancel
                               </button>
-                            )}
-                            {q.status !== 'REJECTED' && (
                               <button
                                 type="button"
-                                onClick={() => updateStatusMutation.mutate({ id: q.id, status: 'REJECTED' })}
-                                className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                                title="Reject"
-                              >
-                                <XCircle className="h-4 w-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm('Delete this question from the bank?')) {
-                                  deleteQuestionMutation.mutate(q.id)
+                                disabled={updateStatusMutation.isPending}
+                                onClick={() =>
+                                  updateStatusMutation.mutate({
+                                    id: q.id,
+                                    status: 'REJECTED',
+                                    remarks: rejectionRemarks,
+                                  })
                                 }
-                              }}
-                              className="p-1 rounded text-slate-400 hover:text-red-600"
-                              title="Delete"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                                className="inline-flex items-center gap-1 rounded bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-40"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                {updateStatusMutation.isPending ? 'Saving...' : 'Confirm Reject & Send Feedback'}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>

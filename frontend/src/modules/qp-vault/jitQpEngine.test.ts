@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   assemblePaperFromBank,
   BLUEPRINT_PRESETS,
+  BOE_REJECTION_PRESETS,
+  buildBoeStatusUpdatePatch,
   normalizeImportRow,
   type QuestionBankItem,
 } from './jitQpEngine'
@@ -123,5 +125,34 @@ describe('jitQpEngine (Scheme-Year Isolation, Anti-Repeat & Blueprint Assembly)'
     expect(parsed?.co_code).toBe('CO3')
     expect(parsed?.options_json).toEqual(['Merge Sort', 'Bubble Sort'])
     expect(parsed?.correct_option).toBe('A')
+  })
+
+  it('builds BOE rejection remarks patches and clears stale remarks on approval', () => {
+    expect(BOE_REJECTION_PRESETS.length).toBeGreaterThanOrEqual(4)
+
+    const rejCustom = buildBoeStatusUpdatePatch({
+      status: 'REJECTED',
+      userId: 'boe-1',
+      remarks: '  Fix integral bounds in LaTeX  ',
+    })
+    expect(rejCustom.status).toBe('REJECTED')
+    expect(rejCustom.boe_remarks).toBe('Fix integral bounds in LaTeX')
+    expect(rejCustom.boe_approved_by).toBeNull()
+
+    const rejDefault = buildBoeStatusUpdatePatch({
+      status: 'REJECTED',
+      userId: 'boe-1',
+      remarks: '   ',
+    })
+    expect(rejDefault.boe_remarks).toBe('Returned by BOE for revision.')
+
+    const approved = buildBoeStatusUpdatePatch({
+      status: 'BOE_APPROVED',
+      userId: 'boe-1',
+      remarks: 'ignored',
+    })
+    expect(approved.status).toBe('BOE_APPROVED')
+    expect(approved.boe_approved_by).toBe('boe-1')
+    expect(approved.boe_remarks).toBeNull()
   })
 })

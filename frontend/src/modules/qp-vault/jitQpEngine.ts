@@ -712,3 +712,35 @@ export function buildJitPrintableBodyHtml(params: {
     </table>
   `
 }
+
+export const BOE_REJECTION_PRESETS: readonly string[] = [
+  'Marks weightage does not match question depth',
+  'Bloom level (RBT) or CO mapping mismatch',
+  'LaTeX / equation formatting error or typo',
+  'Out of syllabus or assigned to wrong module',
+  'Missing or incomplete Scheme of Valuation / answer key',
+  'Duplicate or too similar to an existing bank question',
+] as const
+
+export function buildBoeStatusUpdatePatch(params: {
+  status: QuestionStatus
+  userId: string | null
+  remarks?: string | null
+}): Record<string, unknown> {
+  const { status, userId, remarks } = params
+  const trimmed = (remarks ?? '').trim()
+  const patch: Record<string, unknown> = {
+    status,
+    updated_by: userId,
+  }
+  if (status === 'BOE_APPROVED') {
+    patch.boe_approved_by = userId
+    patch.boe_approved_at = new Date().toISOString()
+    patch.boe_remarks = null
+  } else if (status === 'REJECTED') {
+    patch.boe_approved_by = null
+    patch.boe_approved_at = null
+    patch.boe_remarks = trimmed || 'Returned by BOE for revision.'
+  }
+  return patch
+}
