@@ -35,7 +35,14 @@ import {
   assemblePaperFromBank,
   BLUEPRINT_PRESETS,
   BOE_REJECTION_PRESETS,
+  buildA3BookletDocumentHtml,
+  buildA3BookletPages,
   buildBoeStatusUpdatePatch,
+  buildOmrAnswerKeyCsv,
+  buildOmrMasterKeyTableHtml,
+  generateOmrVersionPack,
+  OMR_VERSION_CODES,
+  type OmrVersionCode,
   buildJitPrintableBodyHtml,
   generateSeedHash,
   normalizeImportRow,
@@ -172,6 +179,7 @@ export function QuestionBankJitTab({
   const [targetSetLabel, setTargetSetLabel] = useState<SetLabel>('SET_A')
   const [avoidOtherSets, setAvoidOtherSets] = useState(true)
   const [livePreview, setLivePreview] = useState<JitAssemblyPayload | null>(null)
+  const [shuffleOmrOptions, setShuffleOmrOptions] = useState(true)
 
   const distinctSchemes = useMemo(() => {
     const s = new Set<number>([26, 25, 24, 22])
@@ -662,6 +670,129 @@ export function QuestionBankJitTab({
     const a = document.createElement('a')
     a.href = url
     a.download = `${academicYear}_${payload.course_code}_${payload.scheme_year}S_${payload.set_label}_${payload.seed_hash}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const liveOmrPack = useMemo(() => {
+    if (!livePreview || livePreview.paper_format !== 'OMR') return null
+    return generateOmrVersionPack(livePreview, { shuffleOptions: shuffleOmrOptions })
+  }, [livePreview, shuffleOmrOptions])
+
+  const handlePrintA3Booklet = async (
+    payload: JitAssemblyPayload,
+    omrVersionFilter: OmrVersionCode | 'ALL' = 'ALL'
+  ) => {
+    const branding = await fetchInstitutionBranding(institutionId, institutionName)
+    const booklets: Array<{ courseCode: string; footerTag: string; pages: ReturnType<typeof buildA3BookletPages> }> = []
+
+    if (payload.paper_format === 'OMR') {
+      const pack = generateOmrVersionPack(payload, { shuffleOptions: shuffleOmrOptions })
+      const targetCodes: OmrVersionCode[] =
+        omrVersionFilter === 'ALL' ? [...OMR_VERSION_CODES] : [omrVersionFilter]
+      for (const code of targetCodes) {
+        const ver = pack.versions[code]
+        const headerHtml = renderBrandedHeaderHtml(
+          branding,
+          `OMR OBJECTIVE EXAMINATION — VERSION ${code}`,
+          `AY ${academicYear} (${term}) · ${payload.scheme_year} Scheme · ${payload.set_label}`
+        )
+        booklets.push({
+          courseCode: payload.course_code,
+          footerTag: `${payload.set_label} · VERSION ${code}`,
+          pages: buildA3BookletPages({
+            payload,
+            headerHtml,
+            academicYear,
+            term,
+            cycleCode: cycle?.code ?? null,
+            omrVersion: ver,
+          }),
+        })
+      }
+    } else {
+      const headerHtml = renderBrandedHeaderHtml(
+        branding,
+        `SEMESTER END EXAMINATION QUESTION PAPER (${payload.set_label})`,
+        `AY ${academicYear} (${term}) · ${payload.scheme_year} Scheme`
+      )
+      booklets.push({
+        courseCode: payload.course_code,
+        footerTag: `${payload.set_label} · ${payload.scheme_year} Scheme`,
+        pages: buildA3BookletPages({
+          payload,
+          headerHtml,
+          academicYear,
+          term,
+          cycleCode: cycle?.code ?? null,
+        }),
+      })
+    }
+
+    const suffix =
+      payload.paper_format === 'OMR'
+        ? omrVersionFilter === 'ALL'
+          ? 'A3_BOOKLET_ALL_ABCD'
+          : `A3_BOOKLET_VER_${omrVersionFilter}`
+        : 'A3_BOOKLET'
+    const docHtml = buildA3BookletDocumentHtml({
+      title: `${payload.course_code}_${payload.scheme_year}S_${payload.set_label}_${suffix}`,
+      booklets,
+    })
+
+    const w = window.open('', '_blank')
+    if (!w) {
+      setErrorMsg('Popup blocked by browser. Allow popups to open the A3 4-page booklet print preview.')
+      return
+    }
+    w.document.open()
+    w.document.write(docHtml)
+    w.document.close()
+  }
+
+  const handlePrintOmrMasterKey = async (payload: JitAssemblyPayload) => {
+    const branding = await fetchInstitutionBranding(institutionId, institutionName)
+    const pack = generateOmrVersionPack(payload, { shuffleOptions: shuffleOmrOptions })
+    const keyHtml = buildOmrMasterKeyTableHtml({
+      pack,
+      academicYear,
+      term,
+      cycleCode: cycle?.code ?? null,
+    })
+    openBrandedPrintWindow({
+      title: `${payload.course_code}_${payload.set_label}_OMR_MASTER_KEYS_ABCD`,
+      branding,
+      watermarkMode: 'fixed',
+      bodyHtml: `
+        ${renderBrandedHeaderHtml(
+          branding,
+          `CONFIDENTIAL — OMR A/B/C/D MASTER ANSWER KEYS (${payload.set_label})`,
+          `AY ${academicYear} (${term}) · ${payload.scheme_year} Scheme`
+        )}
+        ${keyHtml}
+      `,
+    })
+  }
+
+  const handleDownloadOmrKeysCsv = (payload: JitAssemblyPayload) => {
+    const pack = generateOmrVersionPack(payload, { shuffleOptions: shuffleOmrOptions })
+    const csv = buildOmrAnswerKeyCsv(pack)
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `OMR_Keys_${payload.course_code}_${payload.scheme_year}S_${payload.set_label}_${payload.seed_hash}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const handleExportOmrPackJson = (payload: JitAssemblyPayload) => {
+    const pack = generateOmrVersionPack(payload, { shuffleOptions: shuffleOmrOptions })
+    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `OMR_ABCD_Pack_${payload.course_code}_${payload.scheme_year}S_${payload.set_label}_${payload.seed_hash}.json`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -1553,6 +1684,15 @@ export function QuestionBankJitTab({
                       </button>
                       <button
                         type="button"
+                        onClick={() => void handlePrintA3Booklet(livePreview, 'ALL')}
+                        className="inline-flex items-center gap-1 rounded border border-violet-300 bg-violet-50 px-3 py-1.5 font-semibold text-violet-900 hover:bg-violet-100"
+                        title="A3 Landscape 4-Page Booklet (Sheet 1: P4|P1, Sheet 2: P2|P3)"
+                      >
+                        <BookOpenCheck className="h-3.5 w-3.5" />
+                        {livePreview.paper_format === 'OMR' ? 'A3 Booklets (A–D)' : 'Print A3 4-Pg Booklet'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handlePrintPaper(livePreview, true)}
                         className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
                       >
@@ -1584,6 +1724,111 @@ export function QuestionBankJitTab({
                           <li key={i}>{s}</li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {liveOmrPack && (
+                    <div className="rounded-lg border border-violet-200 bg-violet-50/60 p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-violet-950 flex items-center gap-1.5">
+                            <Shuffle className="h-3.5 w-3.5 text-violet-700" />
+                            OMR A/B/C/D Version Shuffling &amp; Per-Version Answer Keys ({liveOmrPack.versions.A.total_questions} Qs)
+                          </p>
+                          <p className="text-[11px] text-violet-800">
+                            Version A = master sequence; Versions B, C, D deterministically permute questions
+                            {shuffleOmrOptions ? ' + options with auto-remapped keys.' : ' (options preserved).'}
+                          </p>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 rounded border border-violet-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-900">
+                          <input
+                            type="checkbox"
+                            checked={shuffleOmrOptions}
+                            onChange={(e) => setShuffleOmrOptions(e.target.checked)}
+                          />
+                          Shuffle Options &amp; Remap Keys
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handlePrintA3Booklet(livePreview, 'ALL')}
+                          className="inline-flex items-center gap-1 rounded bg-violet-700 px-3 py-1.5 font-bold text-white hover:bg-violet-800"
+                        >
+                          <BookOpenCheck className="h-3.5 w-3.5" /> Print All 4 Booklets (A–D · 8 A3 Sheets)
+                        </button>
+                        {OMR_VERSION_CODES.map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => void handlePrintA3Booklet(livePreview, code)}
+                            className="inline-flex items-center gap-1 rounded border border-violet-300 bg-white px-2.5 py-1.5 font-semibold text-violet-900 hover:bg-violet-100"
+                          >
+                            <Printer className="h-3 w-3" /> Ver {code} A3
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => void handlePrintOmrMasterKey(livePreview)}
+                          className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-900 hover:bg-emerald-100"
+                        >
+                          <Printer className="h-3 w-3" /> A–D Master Key PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadOmrKeysCsv(livePreview)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800 hover:bg-slate-50"
+                        >
+                          <Download className="h-3 w-3" /> Keys CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportOmrPackJson(livePreview)}
+                          className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-900 hover:bg-indigo-100"
+                        >
+                          <FileJson className="h-3 w-3" /> A–D Pack JSON
+                        </button>
+                      </div>
+
+                      {liveOmrPack.versions.A.total_questions > 0 && (
+                        <div className="overflow-x-auto rounded border border-violet-200 bg-white">
+                          <table className="w-full text-center text-[11px]">
+                            <thead className="bg-violet-50 border-b border-violet-200 text-violet-950">
+                              <tr>
+                                <th className="px-2 py-1 text-left">Ver / Q#</th>
+                                {Array.from(
+                                  { length: Math.min(10, liveOmrPack.versions.A.total_questions) },
+                                  (_, i) => (
+                                    <th key={i} className="px-1.5 py-1 font-mono">Q{i + 1}</th>
+                                  )
+                                )}
+                                {liveOmrPack.versions.A.total_questions > 10 && (
+                                  <th className="px-2 py-1 text-slate-400">...</th>
+                                )}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-mono font-bold">
+                              {OMR_VERSION_CODES.map((code) => (
+                                <tr key={code}>
+                                  <td className="px-2 py-1 text-left text-violet-900">Ver {code}</td>
+                                  {Array.from(
+                                    { length: Math.min(10, liveOmrPack.versions.A.total_questions) },
+                                    (_, i) => (
+                                      <td key={i} className="px-1.5 py-1 text-emerald-700">
+                                        {liveOmrPack.versions[code].answer_key[i + 1] ?? '-'}
+                                      </td>
+                                    )
+                                  )}
+                                  {liveOmrPack.versions.A.total_questions > 10 && (
+                                    <td className="px-2 py-1 text-slate-400">+{liveOmrPack.versions.A.total_questions - 10}</td>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1675,6 +1920,33 @@ export function QuestionBankJitTab({
                           >
                             <Printer className="h-3 w-3" /> QP PDF
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => void handlePrintA3Booklet(asm.assembled_payload_json, 'ALL')}
+                            className="inline-flex items-center gap-1 rounded border border-violet-300 bg-violet-50 px-2.5 py-1 font-semibold text-violet-900 hover:bg-violet-100"
+                            title="A3 4-Page Booklet Print (Sheet 1: P4|P1, Sheet 2: P2|P3)"
+                          >
+                            <BookOpenCheck className="h-3 w-3" />
+                            {asm.paper_format === 'OMR' ? 'A3 (A–D)' : 'A3 Booklet'}
+                          </button>
+                          {asm.paper_format === 'OMR' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handlePrintOmrMasterKey(asm.assembled_payload_json)}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100"
+                              >
+                                <Printer className="h-3 w-3" /> A–D Keys PDF
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadOmrKeysCsv(asm.assembled_payload_json)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <Download className="h-3 w-3" /> Keys CSV
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handlePrintPaper(asm.assembled_payload_json, true)}

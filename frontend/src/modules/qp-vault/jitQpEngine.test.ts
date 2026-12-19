@@ -3,7 +3,12 @@ import {
   assemblePaperFromBank,
   BLUEPRINT_PRESETS,
   BOE_REJECTION_PRESETS,
+  buildA3BookletDocumentHtml,
+  buildA3BookletPages,
   buildBoeStatusUpdatePatch,
+  buildOmrAnswerKeyCsv,
+  generateOmrVersionPack,
+  OMR_VERSION_CODES,
   normalizeImportRow,
   type QuestionBankItem,
 } from './jitQpEngine'
@@ -154,5 +159,98 @@ describe('jitQpEngine (Scheme-Year Isolation, Anti-Repeat & Blueprint Assembly)'
     expect(approved.status).toBe('BOE_APPROVED')
     expect(approved.boe_approved_by).toBe('boe-1')
     expect(approved.boe_remarks).toBeNull()
+  })
+
+  it('generates deterministic OMR A/B/C/D versions with remapped option keys, CSV export, and A3 4-page booklet imposition', () => {
+    const omrBank: QuestionBankItem[] = Array.from({ length: 12 }, (_, idx) => {
+      const m = (idx % 3) + 1
+      return makeQ({
+        id: `omr-${idx + 1}`,
+        module_number: m,
+        question_type: 'OMR',
+        max_marks: 1,
+        question_text: `MCQ stem ${idx + 1} with $x^2 + ${idx}$`,
+        options_json: [`Alpha-${idx + 1}`, `Beta-${idx + 1}`, `Gamma-${idx + 1}`, `Delta-${idx + 1}`],
+        correct_option: (['A', 'B', 'C', 'D'] as const)[idx % 4],
+      })
+    })
+
+    const assembled = assemblePaperFromBank({
+      bank: omrBank,
+      blueprint: {
+        course_code: 'OMR101',
+        scheme_year: 25,
+        paper_format: 'OMR',
+        total_marks: 12,
+        duration_minutes: 60,
+        instructions_text: 'Answer all 12 MCQs.',
+        slots_json: [1, 2, 3].map((m) => ({
+          slot_no: m,
+          section_label: `Module ${m}`,
+          module_number: m,
+          marks_target: 4,
+          has_or_pair: false,
+          question_type: 'OMR',
+          bloom_levels: ['L1', 'L2'],
+          co_codes: [`CO${m}`],
+          mcq_count: 4,
+        })),
+      },
+      courseTitle: 'Foundations OMR',
+      setLabel: 'SET_A',
+      seedHash: 'OMR-SEED-77',
+    })
+
+    const pack1 = generateOmrVersionPack(assembled, { shuffleOptions: true })
+    const pack2 = generateOmrVersionPack(assembled, { shuffleOptions: true })
+
+    expect(pack1.versions.B.answer_key).toEqual(pack2.versions.B.answer_key)
+    expect(pack1.versions.A.total_questions).toBe(12)
+
+    const masterAnswerTextById = new Map<string, string>()
+    for (const item of pack1.versions.A.items) {
+      const ans = item.options.find((o) => o.label === item.correct_option)
+      expect(ans).toBeDefined()
+      masterAnswerTextById.set(item.question_id, ans!.text)
+    }
+
+    const orderSigs = new Set<string>()
+    for (const code of OMR_VERSION_CODES) {
+      const ver = pack1.versions[code]
+      expect(ver.items).toHaveLength(12)
+      orderSigs.add(ver.items.map((x) => x.question_id).join(','))
+      for (const it of ver.items) {
+        const mapped = it.options.find((o) => o.label === it.correct_option)
+        expect(mapped?.text).toBe(masterAnswerTextById.get(it.question_id))
+        expect(ver.answer_key[it.q_no]).toBe(it.correct_option)
+      }
+    }
+    expect(orderSigs.size).toBe(4)
+
+    const csvLines = buildOmrAnswerKeyCsv(pack1).split('\r\n')
+    expect(csvLines[0]).toBe('Q_No,Version_A,Version_B,Version_C,Version_D')
+    expect(csvLines).toHaveLength(13)
+
+    const pages = buildA3BookletPages({
+      payload: assembled,
+      headerHtml: '<div>INSTITUTION HEADER</div>',
+      academicYear: '2026-27',
+      term: 'ODD',
+      omrVersion: pack1.versions.B,
+    })
+    expect(pages.imposition).toEqual([
+      [4, 1],
+      [2, 3],
+    ])
+    expect(pages.page1).toContain('VERSION B')
+    expect(pages.page4).toContain('END OF QUESTION PAPER')
+
+    const docHtml = buildA3BookletDocumentHtml({
+      title: 'OMR101_A3_BOOKLET',
+      booklets: [{ courseCode: 'OMR101', footerTag: 'SET_A · VERSION B', pages }],
+    })
+    expect(docHtml).toContain('@page { size: A3 landscape; margin: 0; }')
+    expect(docHtml).toContain('Page 4 of 4')
+    expect(docHtml).toContain('Page 1 of 4')
   })
 })

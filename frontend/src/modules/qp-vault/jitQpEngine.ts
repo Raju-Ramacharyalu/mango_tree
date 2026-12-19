@@ -744,3 +744,580 @@ export function buildBoeStatusUpdatePatch(params: {
   }
   return patch
 }
+
+export type OmrVersionCode = 'A' | 'B' | 'C' | 'D'
+export const OMR_VERSION_CODES: readonly OmrVersionCode[] = ['A', 'B', 'C', 'D'] as const
+
+export interface ShuffledOmrOption {
+  label: string
+  text: string
+  original_label: string
+}
+
+export interface ShuffledOmrItem {
+  q_no: number
+  original_q_no: number
+  question_id: string
+  module_number: number
+  co_code: string
+  bloom_level: BloomLevel
+  max_marks: number
+  question_text: string
+  options: ShuffledOmrOption[]
+  correct_option: string | null
+  answer_scheme_text: string | null
+}
+
+export interface OmrVersionBundle {
+  version_code: OmrVersionCode
+  version_seed: string
+  course_code: string
+  course_title: string
+  scheme_year: number
+  set_label: SetLabel
+  total_questions: number
+  total_marks: number
+  duration_minutes: number
+  instructions_text: string
+  items: ShuffledOmrItem[]
+  answer_key: Record<number, string>
+}
+
+export interface OmrVersionPack {
+  course_code: string
+  course_title: string
+  scheme_year: number
+  set_label: SetLabel
+  seed_hash: string
+  shuffle_options: boolean
+  versions: Record<OmrVersionCode, OmrVersionBundle>
+}
+
+function fisherYatesShuffle<T>(items: readonly T[], rand: () => number): T[] {
+  const arr = [...items]
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+  }
+  return arr
+}
+
+export function extractFlatOmrQuestions(payload: JitAssemblyPayload): QuestionBankItem[] {
+  const flat: QuestionBankItem[] = []
+  for (const blk of payload.blocks) {
+    for (const part of blk.main_parts) {
+      flat.push(part.question)
+    }
+  }
+  return flat
+}
+
+export function generateOmrVersionPack(
+  payload: JitAssemblyPayload,
+  options?: { shuffleOptions?: boolean; shuffleVersionA?: boolean }
+): OmrVersionPack {
+  const shuffleOptions = options?.shuffleOptions ?? true
+  const shuffleVersionA = options?.shuffleVersionA ?? false
+  const masterItems = extractFlatOmrQuestions(payload).map((q, idx) => ({
+    q,
+    original_q_no: idx + 1,
+  }))
+
+  const seenOrders = new Set<string>()
+  const versions = {} as Record<OmrVersionCode, OmrVersionBundle>
+
+  for (const vCode of OMR_VERSION_CODES) {
+    const versionSeed = `${payload.seed_hash}:OMR:V${vCode}`
+    const rand = createPrng(versionSeed)
+
+    let ordered = [...masterItems]
+    if (vCode !== 'A' || shuffleVersionA) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const candidate = fisherYatesShuffle(masterItems, rand)
+        const sig = candidate.map((x) => x.q.id).join(',')
+        if (!seenOrders.has(sig) || masterItems.length < 3) {
+          ordered = candidate
+          break
+        }
+      }
+    }
+    seenOrders.add(ordered.map((x) => x.q.id).join(','))
+
+    const answerKey: Record<number, string> = {}
+    const shuffledItems: ShuffledOmrItem[] = ordered.map(({ q, original_q_no }, idx) => {
+      const qNo = idx + 1
+      const rawOpts = (q.options_json ?? []).map((text, optIdx) => ({
+        original_label: String.fromCharCode(65 + optIdx),
+        text,
+      }))
+      const shouldShuffleOpts = shuffleOptions && (vCode !== 'A' || shuffleVersionA) && rawOpts.length >= 2
+      const permOpts = shouldShuffleOpts ? fisherYatesShuffle(rawOpts, rand) : rawOpts
+
+      let newCorrect: string | null = q.correct_option ? q.correct_option.trim().toUpperCase() : null
+      const mappedOpts: ShuffledOmrOption[] = permOpts.map((opt, newIdx) => {
+        const label = String.fromCharCode(65 + newIdx)
+        if (q.correct_option && opt.original_label === q.correct_option.trim().toUpperCase()) {
+          newCorrect = label
+        }
+        return {
+          label,
+          text: opt.text,
+          original_label: opt.original_label,
+        }
+      })
+
+      if (newCorrect) {
+        answerKey[qNo] = newCorrect
+      }
+
+      return {
+        q_no: qNo,
+        original_q_no,
+        question_id: q.id,
+        module_number: q.module_number,
+        co_code: q.co_code,
+        bloom_level: q.bloom_level,
+        max_marks: Number(q.max_marks),
+        question_text: q.question_text,
+        options: mappedOpts,
+        correct_option: newCorrect,
+        answer_scheme_text: q.answer_scheme_text,
+      }
+    })
+
+    versions[vCode] = {
+      version_code: vCode,
+      version_seed: versionSeed,
+      course_code: payload.course_code,
+      course_title: payload.course_title,
+      scheme_year: payload.scheme_year,
+      set_label: payload.set_label,
+      total_questions: shuffledItems.length,
+      total_marks: shuffledItems.reduce((s, it) => s + it.max_marks, 0) || payload.total_marks,
+      duration_minutes: payload.duration_minutes,
+      instructions_text: payload.instructions_text,
+      items: shuffledItems,
+      answer_key: answerKey,
+    }
+  }
+
+  return {
+    course_code: payload.course_code,
+    course_title: payload.course_title,
+    scheme_year: payload.scheme_year,
+    set_label: payload.set_label,
+    seed_hash: payload.seed_hash,
+    shuffle_options: shuffleOptions,
+    versions,
+  }
+}
+
+export function buildOmrAnswerKeyCsv(pack: OmrVersionPack): string {
+  const totalQ = pack.versions.A.total_questions
+  const rows: string[] = ['Q_No,Version_A,Version_B,Version_C,Version_D']
+  for (let i = 1; i <= totalQ; i++) {
+    rows.push(
+      [
+        i,
+        pack.versions.A.answer_key[i] ?? '',
+        pack.versions.B.answer_key[i] ?? '',
+        pack.versions.C.answer_key[i] ?? '',
+        pack.versions.D.answer_key[i] ?? '',
+      ].join(',')
+    )
+  }
+  return rows.join('\r\n')
+}
+
+export function buildOmrMasterKeyTableHtml(params: {
+  pack: OmrVersionPack
+  academicYear: string
+  term: string
+  cycleCode?: string | null
+}): string {
+  const { pack, academicYear, term, cycleCode } = params
+  const totalQ = pack.versions.A.total_questions
+  const half = Math.ceil(totalQ / 2)
+
+  const renderHalfTable = (start: number, end: number) => {
+    const body = []
+    for (let i = start; i <= end; i++) {
+      body.push(`
+        <tr>
+          <td style="border:1px solid #94a3b8; padding:4px 6px; text-align:center; font-weight:700; background:#f8fafc;">${i}</td>
+          <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:center; font-weight:700; color:#047857;">${pack.versions.A.answer_key[i] ?? '-'}</td>
+          <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:center; font-weight:700; color:#1d4ed8;">${pack.versions.B.answer_key[i] ?? '-'}</td>
+          <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:center; font-weight:700; color:#7c3aed;">${pack.versions.C.answer_key[i] ?? '-'}</td>
+          <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:center; font-weight:700; color:#b45309;">${pack.versions.D.answer_key[i] ?? '-'}</td>
+        </tr>
+      `)
+    }
+    return `
+      <table style="width:100%; border-collapse:collapse; font-size:11.5px;">
+        <thead>
+          <tr style="background:#e2e8f0;">
+            <th style="border:1px solid #94a3b8; padding:5px;">Q.No</th>
+            <th style="border:1px solid #94a3b8; padding:5px;">Ver A</th>
+            <th style="border:1px solid #94a3b8; padding:5px;">Ver B</th>
+            <th style="border:1px solid #94a3b8; padding:5px;">Ver C</th>
+            <th style="border:1px solid #94a3b8; padding:5px;">Ver D</th>
+          </tr>
+        </thead>
+        <tbody>${body.join('')}</tbody>
+      </table>
+    `
+  }
+
+  return `
+    <table style="width:100%; border-collapse:collapse; margin-bottom:12px; font-size:12px;">
+      <tr>
+        <td style="border:1px solid #334155; padding:6px;"><strong>Course:</strong> ${pack.course_code} — ${pack.course_title}</td>
+        <td style="border:1px solid #334155; padding:6px;"><strong>Scheme:</strong> ${pack.scheme_year} Scheme</td>
+      </tr>
+      <tr>
+        <td style="border:1px solid #334155; padding:6px;"><strong>Set / Seed:</strong> ${pack.set_label} (${pack.seed_hash})</td>
+        <td style="border:1px solid #334155; padding:6px;"><strong>AY / Term:</strong> ${academicYear} · ${term}${cycleCode ? ` · ${cycleCode}` : ''} · <strong>Total Qs:</strong> ${totalQ}</td>
+      </tr>
+    </table>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start;">
+      ${renderHalfTable(1, half)}
+      ${half < totalQ ? renderHalfTable(half + 1, totalQ) : ''}
+    </div>
+    <p style="margin-top:14px; font-size:10.5px; color:#475569;">
+      <strong>COE Confidential Key Sheet:</strong> Option shuffling ${pack.shuffle_options ? 'ENABLED (per-version remapped keys)' : 'DISABLED (question-order shuffle only)'}. Version A represents the canonical master order.
+    </p>
+  `
+}
+
+export interface A3BookletPageSet {
+  page1: string
+  page2: string
+  page3: string
+  page4: string
+  imposition: [[4, 1], [2, 3]]
+}
+
+function estimateBlockWeight(blk: AssembledSlotBlock): number {
+  const partTextLen =
+    blk.main_parts.reduce((s, p) => s + p.question.question_text.length + 120, 0) +
+    blk.or_parts.reduce((s, p) => s + p.question.question_text.length + 120, 0)
+  return Math.max(220, partTextLen + (blk.has_or_pair ? 140 : 60))
+}
+
+function paginateBlocksToFourPages(
+  blocks: AssembledSlotBlock[]
+): [AssembledSlotBlock[], AssembledSlotBlock[], AssembledSlotBlock[], AssembledSlotBlock[]] {
+  const pages: [AssembledSlotBlock[], AssembledSlotBlock[], AssembledSlotBlock[], AssembledSlotBlock[]] = [[], [], [], []]
+  if (blocks.length === 0) return pages
+
+  const weights = blocks.map(estimateBlockWeight)
+  const totalWeight = weights.reduce((a, b) => a + b, 0)
+  const budgets = [totalWeight * 0.19, totalWeight * 0.30, totalWeight * 0.30, Number.POSITIVE_INFINITY]
+
+  let pageIdx = 0
+  let currentWeight = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const w = weights[i]
+    if (pageIdx < 3 && pages[pageIdx].length > 0 && currentWeight + w > budgets[pageIdx]) {
+      pageIdx += 1
+      currentWeight = 0
+    }
+    pages[pageIdx].push(blocks[i])
+    currentWeight += w
+  }
+  return pages
+}
+
+function paginateOmrItemsToFourPages(
+  items: ShuffledOmrItem[]
+): [ShuffledOmrItem[], ShuffledOmrItem[], ShuffledOmrItem[], ShuffledOmrItem[]] {
+  const n = items.length
+  if (n === 0) return [[], [], [], []]
+  const p1End = Math.max(1, Math.round(n * 0.20))
+  const p2End = Math.min(n, p1End + Math.max(1, Math.round(n * 0.30)))
+  const p3End = Math.min(n, p2End + Math.max(1, Math.round(n * 0.30)))
+  return [
+    items.slice(0, p1End),
+    items.slice(p1End, p2End),
+    items.slice(p2End, p3End),
+    items.slice(p3End),
+  ]
+}
+
+function renderUsnBoxStrip(): string {
+  const boxes = Array.from(
+    { length: 10 },
+    () => '<span style="display:inline-block; width:17px; height:18px; border:1px solid #334155; margin-left:-1px;"></span>'
+  ).join('')
+  return `
+    <div style="display:flex; align-items:center; justify-content:space-between; margin:4px 0 6px; font-size:10.5px;">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <strong>USN:</strong>
+        <span style="display:inline-flex;">${boxes}</span>
+      </div>
+      <span style="font-size:9.5px; color:#475569;">A3 4-Page Booklet · Duplex Flip Short Edge</span>
+    </div>
+  `
+}
+
+function renderDescriptiveTableForBlocks(blocks: AssembledSlotBlock[]): string {
+  if (blocks.length === 0) {
+    return `
+      <div style="margin-top:24px; border:1px dashed #94a3b8; border-radius:6px; padding:18px; text-align:center; color:#475569; font-size:11px;">
+        <p style="font-weight:700; letter-spacing:1px; margin:0 0 6px;">SPACE FOR ROUGH WORK</p>
+        <p style="margin:0; font-size:10px;">(Do not write anything on the question paper except your USN)</p>
+      </div>
+    `
+  }
+
+  const renderPartsRows = (qNo: number, parts: AssembledQuestionPart[]) =>
+    parts
+      .map(
+        (p, idx) => `
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:4px 5px; width:38px; text-align:center; vertical-align:top; font-weight:700;">
+              ${idx === 0 ? `Q.${qNo}` : ''}${p.part_label ? `(${p.part_label})` : ''}
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:4px 6px; vertical-align:top; line-height:1.38;">
+              ${renderLatexRichHtml(p.question.question_text)}
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:4px; width:34px; text-align:center; vertical-align:top; font-weight:700;">${p.question.max_marks}</td>
+            <td style="border:1px solid #cbd5e1; padding:4px; width:34px; text-align:center; vertical-align:top; font-size:9.5px;">${p.question.co_code}</td>
+            <td style="border:1px solid #cbd5e1; padding:4px; width:28px; text-align:center; vertical-align:top; font-size:9.5px;">${p.question.bloom_level}</td>
+          </tr>
+        `
+      )
+      .join('')
+
+  const body = blocks
+    .map((blk) => {
+      const hdr = `
+        <tr style="background:#f1f5f9;">
+          <td colspan="5" style="border:1px solid #94a3b8; padding:3.5px 6px; font-weight:700; text-align:center; text-transform:uppercase; font-size:10px;">
+            ${blk.section_label} (${blk.marks_target} Marks)
+          </td>
+        </tr>
+      `
+      const mainHtml = renderPartsRows(blk.main_q_no, blk.main_parts)
+      const orHtml =
+        blk.has_or_pair && blk.or_q_no !== null
+          ? `
+            <tr>
+              <td colspan="5" style="border:1px solid #cbd5e1; padding:2px; text-align:center; font-weight:700; letter-spacing:2px; background:#fafafa; font-size:9.5px;">OR</td>
+            </tr>
+            ${renderPartsRows(blk.or_q_no, blk.or_parts)}
+          `
+          : ''
+      return hdr + mainHtml + orHtml
+    })
+    .join('')
+
+  return `
+    <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
+      <thead>
+        <tr style="background:#e2e8f0;">
+          <th style="border:1px solid #94a3b8; padding:4px; width:38px;">Q.No</th>
+          <th style="border:1px solid #94a3b8; padding:4px; text-align:left;">Question</th>
+          <th style="border:1px solid #94a3b8; padding:4px; width:34px;">M</th>
+          <th style="border:1px solid #94a3b8; padding:4px; width:34px;">CO</th>
+          <th style="border:1px solid #94a3b8; padding:4px; width:28px;">RBT</th>
+        </tr>
+      </thead>
+      <tbody>${body}</tbody>
+    </table>
+  `
+}
+
+function renderOmrPageItems(items: ShuffledOmrItem[]): string {
+  if (items.length === 0) {
+    return `
+      <div style="margin-top:24px; border:1px dashed #94a3b8; border-radius:6px; padding:18px; text-align:center; color:#475569; font-size:11px;">
+        <p style="font-weight:700; letter-spacing:1px; margin:0 0 6px;">SPACE FOR ROUGH WORK</p>
+        <p style="margin:0; font-size:10px;">Mark your answers clearly on the separate OMR Answer Sheet.</p>
+      </div>
+    `
+  }
+
+  return `
+    <div style="column-count:2; column-gap:12px; font-size:9.8px; line-height:1.32;">
+      ${items
+        .map(
+          (it) => `
+          <div style="break-inside:avoid; margin-bottom:7px; padding-bottom:4px; border-bottom:0.5px dotted #e2e8f0;">
+            <div><strong>${it.q_no}.</strong> ${renderLatexRichHtml(it.question_text)}</div>
+            <div style="margin-top:2px; padding-left:8px; display:grid; grid-template-columns:1fr 1fr; gap:1px 6px;">
+              ${it.options.map((o) => `<div><strong>(${o.label})</strong> ${renderLatexRichHtml(o.text)}</div>`).join('')}
+            </div>
+          </div>
+        `
+        )
+        .join('')}
+    </div>
+  `
+}
+
+export function buildA3BookletPages(params: {
+  payload: JitAssemblyPayload
+  headerHtml: string
+  academicYear: string
+  term: string
+  cycleCode?: string | null
+  omrVersion?: OmrVersionBundle | null
+}): A3BookletPageSet {
+  const { payload, headerHtml, academicYear, term, cycleCode, omrVersion } = params
+  const durHrs =
+    payload.duration_minutes % 60 === 0
+      ? `${payload.duration_minutes / 60} Hrs`
+      : `${payload.duration_minutes} Mins`
+
+  const versionBadge = omrVersion
+    ? `<span style="display:inline-block; border:2px solid #0f172a; padding:2px 8px; font-size:12px; font-weight:800; letter-spacing:1px; background:#f8fafc;">VERSION ${omrVersion.version_code}</span>`
+    : `<span style="font-size:10px; font-weight:700;">${payload.set_label}</span>`
+
+  const coverMeta = `
+    ${headerHtml}
+    ${renderUsnBoxStrip()}
+    <table style="width:100%; border-collapse:collapse; margin-bottom:6px; font-size:10.5px;">
+      <tr>
+        <td style="border:1px solid #334155; padding:4px 6px;"><strong>Course Code:</strong> ${payload.course_code}</td>
+        <td style="border:1px solid #334155; padding:4px 6px;"><strong>Scheme:</strong> ${payload.scheme_year} Scheme</td>
+        <td style="border:1px solid #334155; padding:4px 6px; text-align:center;">${versionBadge}</td>
+      </tr>
+      <tr>
+        <td colspan="2" style="border:1px solid #334155; padding:4px 6px;"><strong>Course Title:</strong> ${payload.course_title}</td>
+        <td style="border:1px solid #334155; padding:4px 6px;"><strong>AY:</strong> ${academicYear} (${term})${cycleCode ? ` · ${cycleCode}` : ''}</td>
+      </tr>
+      <tr>
+        <td style="border:1px solid #334155; padding:4px 6px;"><strong>Duration:</strong> ${durHrs}</td>
+        <td style="border:1px solid #334155; padding:4px 6px;"><strong>Max Marks:</strong> ${omrVersion ? omrVersion.total_marks : payload.total_marks}</td>
+        <td style="border:1px solid #334155; padding:4px 6px;"><strong>Seed:</strong> ${omrVersion ? omrVersion.version_seed : payload.seed_hash}</td>
+      </tr>
+    </table>
+    <p style="font-size:9.8px; margin:3px 0 7px; font-style:italic; color:#1e293b;"><strong>Note:</strong> ${payload.instructions_text}</p>
+  `
+
+  let p1Body = ''
+  let p2Body = ''
+  let p3Body = ''
+  let p4Body = ''
+
+  if (omrVersion) {
+    const [o1, o2, o3, o4] = paginateOmrItemsToFourPages(omrVersion.items)
+    p1Body = renderOmrPageItems(o1)
+    p2Body = renderOmrPageItems(o2)
+    p3Body = renderOmrPageItems(o3)
+    p4Body = renderOmrPageItems(o4)
+  } else {
+    const [b1, b2, b3, b4] = paginateBlocksToFourPages(payload.blocks)
+    p1Body = renderDescriptiveTableForBlocks(b1)
+    p2Body = renderDescriptiveTableForBlocks(b2)
+    p3Body = renderDescriptiveTableForBlocks(b3)
+    p4Body = renderDescriptiveTableForBlocks(b4)
+  }
+
+  return {
+    page1: `${coverMeta}${p1Body}`,
+    page2: p2Body,
+    page3: p3Body,
+    page4: `${p4Body}<div style="margin-top:10px; text-align:center; font-size:10px; font-weight:700; letter-spacing:2px; color:#334155;">***** END OF QUESTION PAPER *****</div>`,
+    imposition: [
+      [4, 1],
+      [2, 3],
+    ],
+  }
+}
+
+export function buildA3BookletDocumentHtml(params: {
+  title: string
+  booklets: Array<{
+    courseCode: string
+    footerTag: string
+    pages: A3BookletPageSet
+  }>
+}): string {
+  const { title, booklets } = params
+
+  const renderHalf = (pageNum: number, content: string, courseCode: string, footerTag: string) => `
+    <div class="a4-half">
+      <div class="a4-content">${content}</div>
+      <div class="a4-footer">
+        <span>${courseCode} · ${footerTag}</span>
+        <span>Page ${pageNum} of 4</span>
+      </div>
+    </div>
+  `
+
+  const sheetsHtml = booklets
+    .map(
+      ({ courseCode, footerTag, pages }) => `
+        <section class="a3-sheet">
+          ${renderHalf(4, pages.page4, courseCode, footerTag)}
+          <div class="fold-guide"></div>
+          ${renderHalf(1, pages.page1, courseCode, footerTag)}
+        </section>
+        <section class="a3-sheet">
+          ${renderHalf(2, pages.page2, courseCode, footerTag)}
+          <div class="fold-guide"></div>
+          ${renderHalf(3, pages.page3, courseCode, footerTag)}
+        </section>
+      `
+    )
+    .join('')
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${title}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <style>
+    @page { size: A3 landscape; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 0; font-family: 'Times New Roman', Georgia, serif; color: #0f172a; background: #e2e8f0; }
+    .print-toolbar {
+      position: sticky; top: 0; z-index: 50; background: #0f172a; color: #f8fafc;
+      padding: 10px 18px; display: flex; align-items: center; justify-content: space-between;
+      font-family: system-ui, -apple-system, sans-serif; font-size: 12px;
+    }
+    .print-toolbar button {
+      background: #10b981; color: #fff; border: none; border-radius: 6px; padding: 7px 14px;
+      font-weight: 700; cursor: pointer; font-size: 12px;
+    }
+    .a3-sheet {
+      width: 420mm; height: 297mm; margin: 12px auto; background: #ffffff;
+      display: grid; grid-template-columns: 209.5mm 1mm 209.5mm;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.2);
+      page-break-after: always; break-after: page; overflow: hidden;
+    }
+    .fold-guide {
+      border-left: 1px dashed #cbd5e1; height: 100%;
+    }
+    .a4-half {
+      width: 209.5mm; height: 297mm; padding: 9mm 10mm 8mm;
+      display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;
+    }
+    .a4-content { flex: 1; overflow: hidden; }
+    .a4-footer {
+      border-top: 1px solid #cbd5e1; padding-top: 4px; margin-top: 6px;
+      display: flex; justify-content: space-between; font-size: 9.5px; color: #475569;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    @media print {
+      body { background: #ffffff; }
+      .print-toolbar { display: none !important; }
+      .a3-sheet { margin: 0; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-toolbar">
+    <div>
+      <strong>A3 4-Page Booklet Print Mode</strong> — Imposition: Sheet 1 [Page 4 | Page 1], Sheet 2 [Page 2 | Page 3].
+      Set printer to <strong>A3 Landscape · Scale 100% · Duplex Flip on Short Edge</strong>.
+    </div>
+    <button type="button" onclick="window.print()">Print A3 Booklet(s)</button>
+  </div>
+  ${sheetsHtml}
+</body>
+</html>`
+}
