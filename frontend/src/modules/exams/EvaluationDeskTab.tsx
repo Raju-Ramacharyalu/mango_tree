@@ -18,6 +18,7 @@ import {
   Minimize2,
   Keyboard,
   ScanEye,
+  Sparkles,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { OpenBookSelect, buildBundleCourseFolderOptions, buildEvaluationPatternFolderOptions } from '@/components/OpenBookSelect'
@@ -48,6 +49,7 @@ import { EvalScriptQueue } from './eval-desk/EvalScriptQueue'
 import { EvalFocusCard } from './eval-desk/EvalFocusCard'
 import { EvalFullGrid } from './eval-desk/EvalFullGrid'
 import { CustomPatternModal } from './eval-desk/CustomPatternModal'
+import { OmrEvaluatorPanel } from './OmrEvaluatorPanel'
 import { OsmPdfViewer } from './digital-osm/OsmPdfViewer'
 import type { BlindOsmBundleMeta, BookletSourceAdapter, OsmAnnotation } from './digital-osm/types'
 
@@ -83,6 +85,7 @@ export function EvaluationDeskTab({
   const [activeScriptId, setActiveScriptId] = useState<string>('')
   const [showShortcuts, setShowShortcuts] = useState(true)
   const [showCustomModal, setShowCustomModal] = useState(false)
+  const [showOmrScorer, setShowOmrScorer] = useState(false)
 
   const { data: customPatterns = [] } = useQuery<EvaluationPatternConfig[]>({
     queryKey: ['exam_evaluation_patterns', institutionId],
@@ -985,6 +988,22 @@ export function EvaluationDeskTab({
                     e.target.value = ''
                   }}
                 />
+                {isDirectOmr && !isBundleLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOmrScorer((v) => !v)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-semibold transition',
+                      showOmrScorer
+                        ? 'border-violet-600 bg-violet-700 text-white'
+                        : 'border-violet-300 bg-violet-50 text-violet-900 hover:bg-violet-100'
+                    )}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {showOmrScorer ? 'Hide OMR A–D Scorer' : 'OMR A–D Auto-Score'}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={isBundleLocked}
@@ -1035,6 +1054,36 @@ export function EvaluationDeskTab({
               </div>
             )}
           </div>
+
+          {isDirectOmr && showOmrScorer && (
+            <OmrEvaluatorPanel
+              mode="BLIND_BUNDLE"
+              institutionId={institutionId}
+              cycle={cycle}
+              activeBundle={activeBundle}
+              gradableScripts={gradableScripts}
+              isBundleLocked={isBundleLocked}
+              onApplyToBundleDrafts={(entries) => {
+                setDrafts((prev) => {
+                  const next = { ...prev }
+                  for (const e of entries) {
+                    const sc = gradableScripts.find((s) => s.id === e.scriptId)
+                    if (!sc) continue
+                    const cur = prev[sc.id] ?? getDraft(sc)
+                    next[sc.id] = {
+                      ...cur,
+                      directRaw: Math.min(activePattern.max_raw_marks, Math.max(0, e.rawMarks)),
+                      dirty: true,
+                    }
+                  }
+                  return next
+                })
+                setNotice(
+                  `Auto-scored ${entries.length} blind OMR script(s) using JIT Version A/B/C/D keys. Click "Save All" to persist.`
+                )
+              }}
+            />
+          )}
 
           {viewMode === 'FOCUS' ? (
             loadingScripts ? (

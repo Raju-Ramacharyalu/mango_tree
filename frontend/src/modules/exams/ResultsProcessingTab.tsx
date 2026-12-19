@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs'
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
-import { Award, CheckCircle2, ClipboardEdit, Trophy } from 'lucide-react'
+import { Award, CheckCircle2, ClipboardEdit, Sparkles, Trophy } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type {
@@ -24,6 +24,7 @@ import { ResultsControlBar } from './results-proc/ResultsControlBar'
 import { CourseLedgerTable } from './results-proc/CourseLedgerTable'
 import { fetchPriorCieLookupMaps, resolvePriorCieMarks } from './results-proc/cieLookupHelpers'
 import { SemesterResultsTable } from './results-proc/SemesterResultsTable'
+import { OmrEvaluatorPanel } from './OmrEvaluatorPanel'
 
 interface Props {
   institutionId: string
@@ -50,7 +51,7 @@ export function ResultsProcessingTab({
     (activeMembership?.roles ?? []).some((r) => r === 'INSTITUTION_ADMIN' || r === 'PRINCIPAL_DIRECTOR')
   const cieCsvRef = useRef<HTMLInputElement | null>(null)
 
-  const [subTab, setSubTab] = useState<'LEDGER' | 'SEMESTER' | 'RANK_LEDGER'>('LEDGER')
+  const [subTab, setSubTab] = useState<'LEDGER' | 'SEMESTER' | 'RANK_LEDGER' | 'OMR_EVAL'>('LEDGER')
   const [programFilter, setProgramFilter] = useState('ALL')
   const [courseFilter, setCourseFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
@@ -864,6 +865,17 @@ export function ResultsProcessingTab({
             <Trophy className="h-3.5 w-3.5" />
             Rank Lists &amp; A3 Ledger
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('OMR_EVAL')}
+            className={cn(
+              'inline-flex items-center gap-1 rounded px-3 py-1.5 font-medium',
+              subTab === 'OMR_EVAL' ? 'bg-violet-700 text-white' : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            OMR Evaluator (A–D)
+          </button>
         </div>
       </div>
 
@@ -874,9 +886,10 @@ export function ResultsProcessingTab({
         </div>
       )}
 
-      <ResultsControlBar
-        cycle={cycle}
-        subTab={subTab}
+      {subTab !== 'OMR_EVAL' && (
+        <ResultsControlBar
+          cycle={cycle}
+          subTab={subTab}
         minCiePct={minCiePct}
         minSeePct={minSeePct}
         minTotalPct={minTotalPct}
@@ -933,8 +946,20 @@ export function ResultsProcessingTab({
             ])
           )
         }
-        onPrintGradeCards={() => handlePrintBatch(filteredSemester)}
-      />
+          onPrintGradeCards={() => handlePrintBatch(filteredSemester)}
+        />
+      )}
+
+      {subTab === 'OMR_EVAL' && (
+        <OmrEvaluatorPanel
+          mode="RESULTS_LEDGER"
+          institutionId={institutionId}
+          cycle={cycle}
+          courseResults={courseResults}
+          canPostMarks={canEnterCie || canPublish}
+          onMarksPosted={(msg) => setNotice(msg)}
+        />
+      )}
 
       {subTab === 'RANK_LEDGER' && (
         <RankAndLedgerPanel

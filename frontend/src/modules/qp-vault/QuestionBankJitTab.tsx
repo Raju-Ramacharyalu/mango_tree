@@ -11,6 +11,7 @@ import {
   Lock,
   Plus,
   Printer,
+  Send,
   Shuffle,
   Sliders,
   Trash2,
@@ -59,6 +60,7 @@ import {
   type SetLabel,
 } from './jitQpEngine'
 import type { ExamCycle } from '@/types/exams'
+import { buildPublishedOmrKeyPayload, type OmrAssessmentScope } from '@/modules/exams/omrScoringEngine'
 import { cn } from '@/utils/cn'
 
 interface CourseOption {
@@ -180,6 +182,7 @@ export function QuestionBankJitTab({
   const [avoidOtherSets, setAvoidOtherSets] = useState(true)
   const [livePreview, setLivePreview] = useState<JitAssemblyPayload | null>(null)
   const [shuffleOmrOptions, setShuffleOmrOptions] = useState(true)
+  const [omrPublishScope, setOmrPublishScope] = useState<OmrAssessmentScope>('SEE')
 
   const distinctSchemes = useMemo(() => {
     const s = new Set<number>([26, 25, 24, 22])
@@ -678,6 +681,74 @@ export function QuestionBankJitTab({
     if (!livePreview || livePreview.paper_format !== 'OMR') return null
     return generateOmrVersionPack(livePreview, { shuffleOptions: shuffleOmrOptions })
   }, [livePreview, shuffleOmrOptions])
+
+  const { data: publishedOmrSeeds = [] } = useQuery<Array<{ seed_hash: string; assessment_scope: string }>>({
+    queryKey: ['omr_published_seeds', institutionId, selectedCourseId],
+    enabled: Boolean(institutionId && selectedCourseId && canGenerateJit),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('omr_published_keys')
+        .select('seed_hash, assessment_scope')
+        .eq('institution_id', institutionId)
+        .eq('course_id', selectedCourseId)
+        .eq('is_active', true)
+      if (error) {
+        if (error.message.includes('omr_published_keys')) return []
+        throw error
+      }
+      return (data ?? []) as Array<{ seed_hash: string; assessment_scope: string }>
+    },
+  })
+
+  const publishedSeedSet = useMemo(
+    () => new Set(publishedOmrSeeds.map((r) => `${r.seed_hash}::${r.assessment_scope}`)),
+    [publishedOmrSeeds]
+  )
+
+  const publishOmrKeyMutation = useMutation({
+    mutationFn: async ({
+      payload,
+      sourceAssemblyId,
+      scope,
+    }: {
+      payload: JitAssemblyPayload
+      sourceAssemblyId?: string | null
+      scope: OmrAssessmentScope
+    }) => {
+      const pack = generateOmrVersionPack(payload, { shuffleOptions: shuffleOmrOptions })
+      const row = buildPublishedOmrKeyPayload({
+        pack,
+        institutionId,
+        examCycleId: cycle?.id ?? null,
+        academicYear,
+        term,
+        courseId: selectedCourse?.id ?? null,
+        assessmentScope: scope,
+        scaleToMarks: 50,
+        sourceAssemblyId: sourceAssemblyId ?? null,
+        publishedBy: session?.user.id ?? null,
+      })
+      const { error } = await supabase
+        .from('omr_published_keys')
+        .upsert(row, { onConflict: 'institution_id,seed_hash,assessment_scope' })
+      if (error) {
+        if (error.message.includes('omr_published_keys')) {
+          throw new Error('Run supabase/migrations/0077_omr_published_keys_and_evaluator.sql in Supabase SQL Editor first.')
+        }
+        throw error
+      }
+      return { seedHash: payload.seed_hash, scope, totalQ: row.total_questions }
+    },
+    onSuccess: (res) => {
+      setErrorMsg(null)
+      setNotice(
+        `Published OMR A/B/C/D Master Keys (${res.totalQ} Qs · ${res.scope} · ${res.seedHash}) directly to Evaluation Desk & Results Processing OMR Evaluator.`
+      )
+      queryClient.invalidateQueries({ queryKey: ['omr_published_seeds', institutionId, selectedCourseId] })
+      queryClient.invalidateQueries({ queryKey: ['omr_published_keys', institutionId] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to publish OMR keys'),
+  })
 
   const handlePrintA3Booklet = async (
     payload: JitAssemblyPayload,
@@ -1789,6 +1860,34 @@ export function QuestionBankJitTab({
                         >
                           <FileJson className="h-3 w-3" /> A–D Pack JSON
                         </button>
+                        <div className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50/80 p-0.5">
+                          <select
+                            value={omrPublishScope}
+                            onChange={(e) => setOmrPublishScope(e.target.value as OmrAssessmentScope)}
+                            className="rounded bg-white border border-emerald-200 px-1.5 py-1 text-[11px] font-bold text-emerald-900"
+                          >
+                            <option value="SEE">SEE</option>
+                            <option value="IA1">IA-1</option>
+                            <option value="IA2">IA-2</option>
+                            <option value="IA3">IA-3</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={publishOmrKeyMutation.isPending}
+                            onClick={() =>
+                              publishOmrKeyMutation.mutate({
+                                payload: livePreview,
+                                scope: omrPublishScope,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-40"
+                          >
+                            <Send className="h-3 w-3" />
+                            {publishedSeedSet.has(`${livePreview.seed_hash}::${omrPublishScope}`)
+                              ? `Re-Publish ${omrPublishScope} Keys`
+                              : `Publish ${omrPublishScope} Keys to Evaluator`}
+                          </button>
+                        </div>
                       </div>
 
                       {liveOmrPack.versions.A.total_questions > 0 && (
@@ -1944,6 +2043,23 @@ export function QuestionBankJitTab({
                                 className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
                               >
                                 <Download className="h-3 w-3" /> Keys CSV
+                              </button>
+                              <button
+                                type="button"
+                                disabled={publishOmrKeyMutation.isPending}
+                                onClick={() =>
+                                  publishOmrKeyMutation.mutate({
+                                    payload: asm.assembled_payload_json,
+                                    sourceAssemblyId: asm.id,
+                                    scope: omrPublishScope,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1 font-bold text-white hover:bg-emerald-800 disabled:opacity-40"
+                              >
+                                <Send className="h-3 w-3" />
+                                {publishedSeedSet.has(`${asm.seed_hash}::${omrPublishScope}`)
+                                  ? `Published (${omrPublishScope})`
+                                  : `Publish ${omrPublishScope} Keys`}
                               </button>
                             </>
                           )}
