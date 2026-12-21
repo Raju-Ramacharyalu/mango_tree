@@ -156,12 +156,12 @@ export function CourseRegistrationTab({
     },
   })
 
-  const { data: catalogCourses = [] } = useQuery<Array<CourseCatalogOption & { academic_unit_id?: string | null }>>({
+  const { data: catalogCourses = [] } = useQuery<CourseCatalogOption[]>({
     queryKey: ['front_office_course_catalog', institutionId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, academic_unit_id, course_categories(code, is_online)')
+        .select('id, course_code, title, default_credits, course_categories(code, is_online)')
         .eq('institution_id', institutionId)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -178,7 +178,6 @@ export function CourseRegistrationTab({
           default_credits: Number(row.default_credits ?? 0),
           is_online: Boolean(cat?.is_online),
           category_code: cat?.code ?? null,
-          academic_unit_id: (row.academic_unit_id as string | null) ?? null,
         }
       })
     },
@@ -458,7 +457,7 @@ export function CourseRegistrationTab({
 
       const { data: ccRows, error: ccErr } = await supabase
         .from('curriculum_courses')
-        .select('course_id, credits, is_elective, course_slot_type, program_specialization_id, course_categories(code, is_online)')
+        .select('course_id, credits, is_elective, course_slot_type, program_specialization_id, course_categories(code, is_online), course_catalog(id, course_code, title, default_credits, course_categories(code, is_online))')
         .eq('curriculum_id', matched.id)
         .eq('academic_period_id', periodId)
         .eq('is_active', true)
@@ -563,7 +562,37 @@ export function CourseRegistrationTab({
         if (assigned.length === 0) continue
         registeredStudents += 1
         for (const cc of assigned) {
-          const catObj = catalogById.get(cc.course_id as string)
+          const joinedCat = unwrap(
+            (cc as Record<string, unknown>).course_catalog as
+              | {
+                  id: string
+                  course_code: string
+                  title: string
+                  default_credits: number | null
+                  course_categories: { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null
+                }
+              | Array<{
+                  id: string
+                  course_code: string
+                  title: string
+                  default_credits: number | null
+                  course_categories: { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null
+                }>
+              | null
+          )
+          const joinedCCat = unwrap(joinedCat?.course_categories ?? null)
+          const catObj =
+            catalogById.get(cc.course_id as string) ??
+            (joinedCat
+              ? {
+                  id: joinedCat.id,
+                  course_code: joinedCat.course_code,
+                  title: joinedCat.title,
+                  default_credits: Number(joinedCat.default_credits ?? 0),
+                  is_online: Boolean(joinedCCat?.is_online),
+                  category_code: joinedCCat?.code ?? null,
+                }
+              : undefined)
           if (!catObj) continue
           const cCat = unwrap(
             cc.course_categories as { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null
@@ -792,7 +821,7 @@ export function CourseRegistrationTab({
               course_slot_type: inferredSlot,
               elective_basket_code: rec.basket_code,
               home_academic_unit_id: unitByProgId.get(stu.program_id) ?? null,
-              offering_academic_unit_id: crs.academic_unit_id ?? null,
+              offering_academic_unit_id: null,
               credits: inferredSlot === 'AUDIT' ? 0 : crs.default_credits,
               registration_source: 'CSV_ELECTIVE',
               status: 'ACTIVE',
