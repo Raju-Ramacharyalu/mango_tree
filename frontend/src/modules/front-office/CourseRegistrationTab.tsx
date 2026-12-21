@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
-import { AlertTriangle, BookOpen, CalendarClock, CheckCircle2, Sun, Upload, Zap } from 'lucide-react'
+import { AlertTriangle, BookOpen, CalendarClock, CheckCircle2, Download, Sparkles, Sun, Upload, Zap } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { CourseCatalogOption, ExamCycle } from '@/types/exams'
@@ -26,6 +26,13 @@ import { CourseRegWindowsPanel } from './course-reg/CourseRegWindowsPanel'
 import { CourseRegTrackerPanel } from './course-reg/CourseRegTrackerPanel'
 import { SingleStudentRegPanel } from './course-reg/SingleStudentRegPanel'
 import { SpecialCycleRegPanel } from './course-reg/SpecialCycleRegPanel'
+import {
+  buildElectiveTemplateCsv,
+  buildSpecializationTemplateCsv,
+  parseElectiveCsvRecords,
+  parseSpecializationCsvRecords,
+  resolveSpecializationId,
+} from './course-reg/csvUploadHelpers'
 
 interface Props {
   institutionId: string
@@ -53,6 +60,7 @@ export function CourseRegistrationTab({
     activeInstitutionId,
   } = useAppStore()
   const csvInputRef = useRef<HTMLInputElement | null>(null)
+  const specCsvInputRef = useRef<HTMLInputElement | null>(null)
 
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
   const canTriggerWindows =
@@ -148,12 +156,12 @@ export function CourseRegistrationTab({
     },
   })
 
-  const { data: catalogCourses = [] } = useQuery<CourseCatalogOption[]>({
+  const { data: catalogCourses = [] } = useQuery<Array<CourseCatalogOption & { academic_unit_id?: string | null }>>({
     queryKey: ['front_office_course_catalog', institutionId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('course_catalog')
-        .select('id, course_code, title, default_credits, course_categories(code, is_online)')
+        .select('id, course_code, title, default_credits, academic_unit_id, course_categories(code, is_online)')
         .eq('institution_id', institutionId)
         .is('deleted_at', null)
         .eq('is_active', true)
@@ -170,6 +178,7 @@ export function CourseRegistrationTab({
           default_credits: Number(row.default_credits ?? 0),
           is_online: Boolean(cat?.is_online),
           category_code: cat?.code ?? null,
+          academic_unit_id: (row.academic_unit_id as string | null) ?? null,
         }
       })
     },
@@ -449,52 +458,117 @@ export function CourseRegistrationTab({
 
       const { data: ccRows, error: ccErr } = await supabase
         .from('curriculum_courses')
-        .select('course_id, credits, is_elective, program_specialization_id, course_categories(code, is_online)')
+        .select('course_id, credits, is_elective, course_slot_type, program_specialization_id, course_categories(code, is_online)')
         .eq('curriculum_id', matched.id)
         .eq('academic_period_id', periodId)
         .eq('is_active', true)
       if (ccErr) throw ccErr
 
-      const hasSpecTracks = (ccRows ?? []).some((r) => Boolean(r.program_specialization_id))
-      if (hasSpecTracks) {
-        throw new Error(
-          `${filterBranch} Sem ${targetSem} requires Specialization Track selection (e.g. MCA/MBA Tracks). Let students choose their track in Student Portal or register individually in Single Student Desk.`
-        )
-      }
-
       const allMapped = ccRows ?? []
-      const hasElectives = allMapped.some((r) => {
-        const cat = unwrap(r.course_categories as { code: string } | { code: string }[] | null)
-        return Boolean(r.is_elective) || ['PE', 'OE'].includes(String(cat?.code ?? '').toUpperCase())
-      })
-      if (hasElectives) {
-        const proceed = window.confirm(
-          `${filterBranch} Sem ${targetSem} has PE/OE electives mapped. Auto-Register will assign ONLY Mandatory Core + Lateral courses to ${pendingStudents.length} pending student(s) (students can still pick PE/OE in Student Portal, or upload Electives via CSV). Continue?`
-        )
-        if (!proceed) return null
+      const hasSpecTracks = allMapped.some((r) => Boolean(r.program_specialization_id))
+
+      const enrSpecByStudent = new Map<string, { primary: string | null; secondary: string | null }>()
+      const validTrackSpecIds = new Set<string>(
+        allMapped.map((r) => r.program_specialization_id as string | null).filter((x): x is string => Boolean(x))
+      )
+
+      if (hasSpecTracks) {
+        const pendingIds = pendingStudents.map((s) => s.id)
+        for (let i = 0; i < pendingIds.length; i += 200) {
+          const { data: enrRows, error: eErr } = await supabase
+            .from('student_enrollments')
+            .select('student_id, program_specialization_id, secondary_specialization_id')
+            .eq('institution_id', institutionId)
+            .eq('is_current', true)
+            .in('student_id', pendingIds.slice(i, i + 200))
+          if (eErr) throw eErr
+          for (const er of enrRows ?? []) {
+            enrSpecByStudent.set(er.student_id as string, {
+              primary: (er.program_specialization_id as string | null) ?? null,
+              secondary: (er.secondary_specialization_id as string | null) ?? null,
+            })
+          }
+        }
       }
 
-      const coreRows = allMapped.filter((r) => {
+      const commonCoreRows = allMapped.filter((r) => {
+        if (r.program_specialization_id) return false
         const cat = unwrap(r.course_categories as { code: string } | { code: string }[] | null)
         const code = String(cat?.code ?? 'CORE').toUpperCase()
-        return !r.is_elective && !['PE', 'OE', 'LATERAL'].includes(code)
+        const slot = String((r as { course_slot_type?: string | null }).course_slot_type ?? '').toUpperCase()
+        return !r.is_elective && !['PE', 'OE', 'LATERAL', 'AUDIT', 'EQUIVALENCE'].includes(code) && !['PE', 'OE', 'AUDIT', 'EQUIVALENCE'].includes(slot)
       })
       const lateralRows = allMapped.filter((r) => {
         const cat = unwrap(r.course_categories as { code: string } | { code: string }[] | null)
         return String(cat?.code ?? '').toUpperCase() === 'LATERAL'
       })
-      if (coreRows.length === 0) throw new Error(`No mandatory Core courses mapped for ${filterBranch} Sem ${targetSem}.`)
+      const specRowsBySpecId = new Map<string, typeof allMapped>()
+      for (const r of allMapped) {
+        const spId = r.program_specialization_id as string | null
+        if (!spId) continue
+        const cat = unwrap(r.course_categories as { code: string } | { code: string }[] | null)
+        const code = String(cat?.code ?? '').toUpperCase()
+        const slot = String((r as { course_slot_type?: string | null }).course_slot_type ?? '').toUpperCase()
+        if (['PE', 'OE', 'AUDIT', 'EQUIVALENCE'].includes(code) || ['PE', 'OE', 'AUDIT', 'EQUIVALENCE'].includes(slot)) continue
+        const list = specRowsBySpecId.get(spId) ?? []
+        list.push(r)
+        specRowsBySpecId.set(spId, list)
+      }
+
+      const readyStudents = hasSpecTracks
+        ? pendingStudents.filter((s) => {
+            const sp = enrSpecByStudent.get(s.id)
+            return Boolean(
+              (sp?.primary && validTrackSpecIds.has(sp.primary)) ||
+                (sp?.secondary && validTrackSpecIds.has(sp.secondary))
+            )
+          })
+        : pendingStudents
+      const missingSpecCount = pendingStudents.length - readyStudents.length
+
+      if (hasSpecTracks && readyStudents.length === 0) {
+        throw new Error(
+          `None of the ${pendingStudents.length} pending student(s) in ${filterBranch} Sem ${targetSem} have a Specialization Track assigned yet. Upload a Specialization CSV above (or assign in Governance → Specializations & Electives) first.`
+        )
+      }
+
+      const hasElectives = allMapped.some((r) => {
+        if (r.program_specialization_id) return false
+        const cat = unwrap(r.course_categories as { code: string } | { code: string }[] | null)
+        return Boolean(r.is_elective) || ['PE', 'OE'].includes(String(cat?.code ?? '').toUpperCase())
+      })
+
+      if (hasSpecTracks && missingSpecCount > 0) {
+        const proceed = window.confirm(
+          `${readyStudents.length} student(s) in ${filterBranch} Sem ${targetSem} have Specialization Tracks assigned and will be bulk-registered with Common Core + Specialization courses. ${missingSpecCount} student(s) missing a specialization will be skipped. Continue?`
+        )
+        if (!proceed) return null
+      } else if (hasElectives) {
+        const proceed = window.confirm(
+          `${filterBranch} Sem ${targetSem} has PE/OE electives mapped. Auto-Register will assign Mandatory Core${hasSpecTracks ? ' + Specialization Track' : ''} + Lateral courses to ${readyStudents.length} student(s) (you can upload OE/PE via CSV right after). Continue?`
+        )
+        if (!proceed) return null
+      }
 
       const payloadMap = new Map<string, Record<string, unknown>>()
-      for (const stu of pendingStudents) {
+      let registeredStudents = 0
+      for (const stu of readyStudents) {
         const isLat = String(stu.student_category ?? '').toUpperCase() === 'LATERAL'
-        const assigned = isLat ? [...coreRows, ...lateralRows] : coreRows
+        const sp = enrSpecByStudent.get(stu.id)
+        const specCourses = [
+          ...(sp?.primary ? (specRowsBySpecId.get(sp.primary) ?? []) : []),
+          ...(sp?.secondary && sp.secondary !== sp.primary ? (specRowsBySpecId.get(sp.secondary) ?? []) : []),
+        ]
+        const assigned = [...commonCoreRows, ...specCourses, ...(isLat ? lateralRows : [])]
+        if (assigned.length === 0) continue
+        registeredStudents += 1
         for (const cc of assigned) {
           const catObj = catalogById.get(cc.course_id as string)
           if (!catObj) continue
           const cCat = unwrap(
             cc.course_categories as { code: string; is_online: boolean } | { code: string; is_online: boolean }[] | null
           )
+          const isSpecCourse = Boolean(cc.program_specialization_id)
           payloadMap.set(`${stu.id}::${catObj.id}`, {
             institution_id: institutionId,
             academic_year: activeAcademicYear.trim(),
@@ -505,7 +579,13 @@ export function CourseRegistrationTab({
             semester_number: targetSem,
             course_id: catObj.id,
             course_code: catObj.course_code,
-            course_type: cCat?.is_online || catObj.is_online ? 'ONLINE' : (cCat?.code ?? catObj.category_code ?? 'CORE'),
+            course_type: isSpecCourse
+              ? 'SPEC'
+              : cCat?.is_online || catObj.is_online
+                ? 'ONLINE'
+                : (cCat?.code ?? catObj.category_code ?? 'CORE'),
+            course_slot_type: isSpecCourse ? 'SPEC_ELECTIVE' : 'CORE',
+            program_specialization_id: (cc.program_specialization_id as string | null) ?? null,
             credits: Number(cc.credits ?? catObj.default_credits),
             registration_source: 'MANUAL',
             status: 'ACTIVE',
@@ -518,6 +598,9 @@ export function CourseRegistrationTab({
       }
 
       const uniqueRows = Array.from(payloadMap.values())
+      if (uniqueRows.length === 0) {
+        throw new Error(`No eligible Core or Specialization courses mapped for ${filterBranch} Sem ${targetSem}.`)
+      }
       const chunkSize = 400
       for (let i = 0; i < uniqueRows.length; i += chunkSize) {
         const { error } = await supabase
@@ -527,13 +610,13 @@ export function CourseRegistrationTab({
           })
         if (error) throw error
       }
-      return { studentsCount: pendingStudents.length, rowCount: uniqueRows.length }
+      return { studentsCount: registeredStudents, rowCount: uniqueRows.length, missingSpecCount }
     },
     onSuccess: (res) => {
       if (!res) return
       setErrorMsg(null)
       setNotice(
-        `Auto-registered ${res.studentsCount} pending student(s) in ${filterBranch} Sem ${filterSem} (${res.rowCount} course entries saved). You can now Bulk Print Official Copies.`
+        `Auto-registered ${res.studentsCount} student(s) in ${filterBranch} Sem ${filterSem} (${res.rowCount} Core/Spec course entries saved${res.missingSpecCount ? ` · ${res.missingSpecCount} missing specialization skipped` : ''}). You can now upload OE/PE CSV or Bulk Print.`
       )
       queryClient.invalidateQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
       queryClient.refetchQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
@@ -655,20 +738,33 @@ export function CourseRegistrationTab({
   })
 
   const handleBulkPhase1Csv = (file: File) => {
-    Papa.parse<Record<string, string>>(file, {
+    Papa.parse<Record<string, unknown>>(file, {
       header: true,
       skipEmptyLines: true,
       complete: async (parsed) => {
         try {
+          const parsedRows = parseElectiveCsvRecords(parsed.data)
+          if (parsedRows.length === 0) {
+            throw new Error(
+              'No valid rows found. Use columns: usn, pe_course_code, oe_course_code (wide) OR usn, course_code, slot_type (tall).'
+            )
+          }
+
+          const { data: progRows } = await supabase
+            .from('programs')
+            .select('id, academic_unit_id')
+            .eq('institution_id', institutionId)
+          const unitByProgId = new Map<string, string | null>(
+            (progRows ?? []).map((p) => [p.id as string, (p.academic_unit_id as string | null) ?? null])
+          )
+
           const payloadMap = new Map<string, Record<string, unknown>>()
           let skipped = 0
           let paritySkipped = 0
 
-          for (const rec of parsed.data) {
-            const usn = (rec.usn || rec.USN || rec.Registration_Number || '').trim().toUpperCase()
-            const code = (rec.course_code || rec.Course_Code || rec.COURSE_CODE || '').trim().toUpperCase()
-            const stu = studentByLookup.get(usn)
-            const crs = catalogByCode.get(code)
+          for (const rec of parsedRows) {
+            const stu = studentByLookup.get(rec.usn)
+            const crs = catalogByCode.get(rec.course_code)
             if (!stu || !stu.program_id || !crs || stu.enrollment_status !== 'ACTIVE') {
               skipped += 1
               continue
@@ -677,6 +773,11 @@ export function CourseRegistrationTab({
               paritySkipped += 1
               continue
             }
+            const inferredSlot =
+              rec.slot_type ??
+              (crs.category_code && ['PE', 'OE', 'SPEC_ELECTIVE', 'AUDIT', 'EQUIVALENCE'].includes(crs.category_code.toUpperCase())
+                ? crs.category_code.toUpperCase()
+                : 'PE')
             payloadMap.set(`${stu.id}::${crs.id}`, {
               institution_id: institutionId,
               academic_year: activeAcademicYear.trim(),
@@ -687,8 +788,12 @@ export function CourseRegistrationTab({
               semester_number: stu.current_sem,
               course_id: crs.id,
               course_code: crs.course_code,
-              course_type: crs.is_online ? 'ONLINE' : (crs.category_code ?? 'CORE'),
-              credits: crs.default_credits,
+              course_type: crs.is_online ? 'ONLINE' : inferredSlot,
+              course_slot_type: inferredSlot,
+              elective_basket_code: rec.basket_code,
+              home_academic_unit_id: unitByProgId.get(stu.program_id) ?? null,
+              offering_academic_unit_id: crs.academic_unit_id ?? null,
+              credits: inferredSlot === 'AUDIT' ? 0 : crs.default_credits,
               registration_source: 'CSV_ELECTIVE',
               status: 'ACTIVE',
               submitted_by_student: false,
@@ -710,18 +815,129 @@ export function CourseRegistrationTab({
           }
           setErrorMsg(null)
           setNotice(
-            `Bulk CSV sync complete: ${uniqueRows.length} course rows saved` +
+            `OE / PE / Elective CSV sync complete: ${uniqueRows.length} course rows saved` +
               (skipped ? ` · ${skipped} unmatched skipped` : '') +
-              (paritySkipped ? ` · ${paritySkipped} parity mismatch skipped` : '') +
+              (paritySkipped ? ` · ${paritySkipped} term-parity mismatch skipped` : '') +
               '.'
           )
           queryClient.invalidateQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
           queryClient.refetchQueries({ queryKey: ['term_academic_course_regs', institutionId, cleanAy, activeTerm] })
         } catch (err) {
-          setErrorMsg(extractErrorMessage(err, 'Bulk CSV import failed'))
+          setErrorMsg(extractErrorMessage(err, 'Bulk OE/PE CSV import failed'))
         }
       },
     })
+  }
+
+  const handleBulkSpecializationCsv = (file: File) => {
+    Papa.parse<Record<string, unknown>>(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (parsed) => {
+        try {
+          const parsedRows = parseSpecializationCsvRecords(parsed.data)
+          if (parsedRows.length === 0) {
+            throw new Error(
+              'No valid rows found. Required columns: usn, primary_specialization (optional: secondary_specialization).'
+            )
+          }
+
+          const { data: allSpecs, error: spErr } = await supabase
+            .from('program_specializations')
+            .select('id, program_id, code, name')
+            .eq('institution_id', institutionId)
+            .eq('is_active', true)
+          if (spErr) throw spErr
+
+          const specsByProgram = new Map<string, Array<{ id: string; code: string; name: string }>>()
+          for (const sp of allSpecs ?? []) {
+            const pid = sp.program_id as string
+            const list = specsByProgram.get(pid) ?? []
+            list.push({ id: sp.id as string, code: sp.code as string, name: sp.name as string })
+            specsByProgram.set(pid, list)
+          }
+
+          let updated = 0
+          let unmatchedStudent = 0
+          let unmatchedSpec = 0
+
+          for (const rec of parsedRows) {
+            const stu = studentByLookup.get(rec.usn)
+            if (!stu || !stu.program_id || !stu.enrollment_id) {
+              unmatchedStudent += 1
+              continue
+            }
+            const progSpecs = specsByProgram.get(stu.program_id) ?? []
+            const primaryId = resolveSpecializationId(rec.primary_spec, progSpecs)
+            if (!primaryId) {
+              unmatchedSpec += 1
+              continue
+            }
+            const secondaryId = rec.secondary_spec
+              ? resolveSpecializationId(rec.secondary_spec, progSpecs)
+              : null
+
+            const { error: uErr } = await supabase
+              .from('student_enrollments')
+              .update({
+                program_specialization_id: primaryId,
+                secondary_specialization_id: secondaryId && secondaryId !== primaryId ? secondaryId : null,
+                updated_by: session?.user.id ?? null,
+              })
+              .eq('id', stu.enrollment_id)
+              .eq('institution_id', institutionId)
+            if (uErr) throw uErr
+            updated += 1
+          }
+
+          setErrorMsg(null)
+          setNotice(
+            `MBA / MCA Specialization CSV sync complete: updated ${updated} student(s)` +
+              (unmatchedStudent ? ` · ${unmatchedStudent} USN unmatched` : '') +
+              (unmatchedSpec ? ` · ${unmatchedSpec} specialization code/name not found` : '') +
+              '. You can now click "Auto-Register Pending Core" to bulk-register their Core + Specialization subjects.'
+          )
+          queryClient.invalidateQueries({ queryKey: ['front_office_students', institutionId] })
+          queryClient.invalidateQueries({ queryKey: ['elective_cohort', institutionId] })
+        } catch (err) {
+          setErrorMsg(extractErrorMessage(err, 'Bulk Specialization CSV import failed'))
+        }
+      },
+    })
+  }
+
+  const downloadSpecTemplateCsv = async () => {
+    const sampleUsns = trackerCohort.slice(0, 2).map((r) => r.student.registration_number)
+    let specCodes: string[] = []
+    if (selectedProgramId) {
+      const { data } = await supabase
+        .from('program_specializations')
+        .select('code')
+        .eq('institution_id', institutionId)
+        .eq('program_id', selectedProgramId)
+        .eq('is_active', true)
+      specCodes = (data ?? []).map((r) => String(r.code ?? '')).filter((c) => c && c.toUpperCase() !== 'GENERAL')
+    }
+    const csv = buildSpecializationTemplateCsv(sampleUsns, specCodes)
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `MBA_MCA_Specializations_Template_${filterBranch || 'ALL'}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const downloadElectiveTemplateCsv = () => {
+    const sampleUsns = trackerCohort.slice(0, 2).map((r) => r.student.registration_number)
+    const csv = buildElectiveTemplateCsv(sampleUsns)
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `OE_PE_Electives_Template_${filterBranch || 'ALL'}_${activeAcademicYear}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   const saveSpecialCycleMutation = useMutation({
@@ -961,6 +1177,17 @@ export function CourseRegistrationTab({
             {canManage && (
               <>
                 <input
+                  ref={specCsvInputRef}
+                  type="file"
+                  accept=".csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) handleBulkSpecializationCsv(f)
+                    e.target.value = ''
+                  }}
+                />
+                <input
                   ref={csvInputRef}
                   type="file"
                   accept=".csv"
@@ -971,14 +1198,44 @@ export function CourseRegistrationTab({
                     e.target.value = ''
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={() => csvInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  Bulk CSV (usn, course_code)
-                </button>
+                <div className="inline-flex items-center rounded-md border border-violet-300 bg-violet-50/70 overflow-hidden text-xs">
+                  <button
+                    type="button"
+                    onClick={() => specCsvInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold text-violet-900 hover:bg-violet-100"
+                    title="Upload MBA/MCA Specialization CSV (usn, primary_specialization, secondary_specialization)"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    MBA/MCA Spec CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadSpecTemplateCsv()}
+                    className="border-l border-violet-200 px-2 py-1.5 text-violet-700 hover:bg-violet-100"
+                    title="Download MBA/MCA Specialization CSV Template"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50/70 overflow-hidden text-xs">
+                  <button
+                    type="button"
+                    onClick={() => csvInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold text-indigo-900 hover:bg-indigo-100"
+                    title="Upload OE / PE / Elective CSV (usn, pe_course_code, oe_course_code OR usn, course_code, slot_type)"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    OE / PE CSV Upload
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadElectiveTemplateCsv}
+                    className="border-l border-indigo-200 px-2 py-1.5 text-indigo-700 hover:bg-indigo-100"
+                    title="Download OE / PE CSV Template"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </>
             )}
           </div>

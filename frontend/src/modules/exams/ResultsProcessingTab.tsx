@@ -497,6 +497,7 @@ export function ResultsProcessingTab({
         evalOut: evaluateCourseGrade({
           is_online_exempt: row.is_online_exempt,
           current_status: row.result_status,
+          credits: row.credits,
           cie_marks: row.cie_marks,
           cie_max_marks: row.cie_max_marks,
           see_marks: row.see_marks,

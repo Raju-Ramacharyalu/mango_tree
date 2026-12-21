@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import Papa from 'papaparse'
 import {
   Sparkles,
+  Upload,
   Plus,
   Save,
   Trash2,
@@ -29,6 +31,13 @@ import {
 } from './studentMappingHelpers'
 import type { GovernanceProgramRow, GovernanceUnitRow } from '@/types/governance'
 import { cn } from '@/utils/cn'
+import {
+  buildElectiveTemplateCsv,
+  buildSpecializationTemplateCsv,
+  parseElectiveCsvRecords,
+  parseSpecializationCsvRecords,
+  resolveSpecializationId,
+} from '@/modules/front-office/course-reg/csvUploadHelpers'
 
 interface CourseItem {
   id: string
@@ -113,6 +122,8 @@ export function StudentElectiveMappingPanel({
   const { session } = useAppStore()
 
   const [mode, setMode] = useState<'SPECIALIZATIONS' | 'ELECTIVE_MAP' | 'SCOPE_ROSTER'>('SPECIALIZATIONS')
+  const specCsvRef = useRef<HTMLInputElement | null>(null)
+  const electiveCsvRef = useRef<HTMLInputElement | null>(null)
   const [programId, setProgramId] = useState(programs[0]?.id ?? '')
   const [semesterNumber, setSemesterNumber] = useState(allowedSemesters[0] ?? 3)
   const [notice, setNotice] = useState<string | null>(null)
@@ -501,6 +512,143 @@ export function StudentElectiveMappingPanel({
 
   const specById = useMemo(() => new Map(specializations.map((s) => [s.id, s])), [specializations])
 
+  const handleUploadSpecCsv = (file: File) => {
+    Papa.parse<Record<string, unknown>>(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (parsed) => {
+        try {
+          const rows = parseSpecializationCsvRecords(parsed.data)
+          if (rows.length === 0) {
+            throw new Error('No valid rows found. Required: usn, primary_specialization (optional: secondary_specialization).')
+          }
+          const cohortByUsn = new Map(cohort.map((s) => [s.usn.trim().toUpperCase(), s]))
+          let updated = 0
+          let unmatchedStu = 0
+          let unmatchedSpec = 0
+
+          for (const rec of rows) {
+            const stu = cohortByUsn.get(rec.usn)
+            if (!stu) {
+              unmatchedStu += 1
+              continue
+            }
+            const primaryId = resolveSpecializationId(rec.primary_spec, specializations)
+            if (!primaryId) {
+              unmatchedSpec += 1
+              continue
+            }
+            const secondaryId = rec.secondary_spec
+              ? resolveSpecializationId(rec.secondary_spec, specializations)
+              : null
+            const { error } = await supabase
+              .from('student_enrollments')
+              .update({
+                program_specialization_id: primaryId,
+                secondary_specialization_id: secondaryId && secondaryId !== primaryId ? secondaryId : null,
+                updated_by: session?.user.id ?? null,
+              })
+              .eq('id', stu.enrollment_id)
+              .eq('institution_id', institutionId)
+            if (error) throw error
+            updated += 1
+          }
+          setErrorMsg(null)
+          setNotice(
+            `Specialization CSV imported: updated ${updated} student(s) in ${selectedProgram?.code ?? 'Program'} Sem ${semesterNumber}` +
+              (unmatchedStu ? ` · ${unmatchedStu} USN not in cohort` : '') +
+              (unmatchedSpec ? ` · ${unmatchedSpec} unknown specialization` : '') +
+              '.'
+          )
+          queryClient.invalidateQueries({ queryKey: ['elective_cohort', institutionId] })
+          queryClient.invalidateQueries({ queryKey: ['front_office_students', institutionId] })
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : 'Specialization CSV import failed')
+        }
+      },
+    })
+  }
+
+  const handleUploadElectiveCsv = (file: File) => {
+    Papa.parse<Record<string, unknown>>(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (parsed) => {
+        try {
+          const rows = parseElectiveCsvRecords(parsed.data)
+          if (rows.length === 0) {
+            throw new Error(
+              'No valid rows found. Use columns: usn, pe_course_code, oe_course_code (wide) OR usn, course_code, slot_type (tall).'
+            )
+          }
+          const cohortByUsn = new Map(cohort.map((s) => [s.usn.trim().toUpperCase(), s]))
+          const courseByCode = new Map(courses.map((c) => [c.course_code.replace(/\s+/g, '').toUpperCase(), c]))
+          const homeUnitId = selectedProgram?.academic_unit_id ?? null
+          const periodId = matchedPeriodIds[0] ?? null
+
+          const payloadMap = new Map<string, Record<string, unknown>>()
+          let skipped = 0
+
+          for (const rec of rows) {
+            const stu = cohortByUsn.get(rec.usn)
+            const crs = courseByCode.get(rec.course_code)
+            if (!stu || !crs) {
+              skipped += 1
+              continue
+            }
+            const resolvedSlot = rec.slot_type ?? slotType
+            const isAudit = resolvedSlot === 'AUDIT'
+            payloadMap.set(`${stu.student_id}::${crs.id}`, {
+              institution_id: institutionId,
+              academic_year: academicYear,
+              term,
+              student_id: stu.student_id,
+              program_id: programId,
+              academic_period_id: periodId,
+              semester_number: semesterNumber,
+              course_id: crs.id,
+              course_code: crs.course_code,
+              course_type: resolvedSlot,
+              course_slot_type: resolvedSlot,
+              elective_basket_code: rec.basket_code ?? (basketCode.trim().toUpperCase() || null),
+              program_specialization_id: stu.program_specialization_id ?? null,
+              home_academic_unit_id: homeUnitId,
+              offering_academic_unit_id: crs.academic_unit_id ?? null,
+              credits: isAudit ? 0 : Number(crs.default_credits ?? 0),
+              registration_source: 'CSV_ELECTIVE',
+              status: 'ACTIVE',
+              created_by: session?.user.id ?? null,
+              updated_by: session?.user.id ?? null,
+            })
+          }
+
+          const uniqueRows = Array.from(payloadMap.values())
+          if (uniqueRows.length === 0) {
+            throw new Error(`No matching USNs/Courses found in ${selectedProgram?.code ?? 'Program'} Sem ${semesterNumber}.`)
+          }
+          for (let i = 0; i < uniqueRows.length; i += 400) {
+            const { error } = await supabase
+              .from('academic_course_registrations')
+              .upsert(uniqueRows.slice(i, i + 400), {
+                onConflict: 'institution_id,academic_year,term,student_id,course_id',
+              })
+            if (error) throw error
+          }
+          setErrorMsg(null)
+          setNotice(
+            `OE / PE Elective CSV imported: saved ${uniqueRows.length} course mapping(s)` +
+              (skipped ? ` · ${skipped} unmatched row(s) skipped` : '') +
+              '.'
+          )
+          queryClient.invalidateQueries({ queryKey: ['elective_scope_regs', institutionId, academicYear, term] })
+          queryClient.invalidateQueries({ queryKey: ['term_academic_course_regs', institutionId] })
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : 'OE/PE CSV import failed')
+        }
+      },
+    })
+  }
+
   return (
     <div className="space-y-4 text-xs">
       {notice && (
@@ -539,6 +687,87 @@ export function StudentElectiveMappingPanel({
             </button>
           ))}
         </div>
+
+        {canManage && mode === 'SPECIALIZATIONS' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              ref={specCsvRef}
+              type="file"
+              accept=".csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) handleUploadSpecCsv(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const csv = buildSpecializationTemplateCsv(
+                  cohort.slice(0, 2).map((s) => s.usn),
+                  specializations.map((s) => s.code).filter((c) => c.toUpperCase() !== 'GENERAL')
+                )
+                const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = `Specializations_${selectedProgram?.code ?? 'PG'}_Sem${semesterNumber}.csv`
+                a.click()
+                URL.revokeObjectURL(url)
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Spec Template CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => specCsvRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-md bg-violet-700 px-3 py-1.5 font-bold text-white hover:bg-violet-800"
+            >
+              <Upload className="h-3.5 w-3.5" /> Upload Specializations CSV
+            </button>
+          </div>
+        )}
+
+        {canManage && mode === 'ELECTIVE_MAP' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              ref={electiveCsvRef}
+              type="file"
+              accept=".csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) handleUploadElectiveCsv(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const csv = buildElectiveTemplateCsv(cohort.slice(0, 2).map((s) => s.usn))
+                const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = `OE_PE_Electives_${selectedProgram?.code ?? 'DEPT'}_Sem${semesterNumber}.csv`
+                a.click()
+                URL.revokeObjectURL(url)
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" /> OE/PE Template CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => electiveCsvRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-md bg-indigo-700 px-3 py-1.5 font-bold text-white hover:bg-indigo-800"
+            >
+              <Upload className="h-3.5 w-3.5" /> Upload OE / PE CSV
+            </button>
+          </div>
+        )}
       </div>
 
       {mode !== 'SCOPE_ROSTER' && (

@@ -277,7 +277,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
       const rawEnrollments = await fetchAllRows<Record<string, unknown>>((from, to) =>
         supabase
           .from('student_enrollments')
-          .select('id, student_id, program_id, current_period_id, academic_batches (scheme_batch)')
+          .select('id, student_id, program_id, current_period_id, program_specialization_id, secondary_specialization_id, academic_batches (scheme_batch)')
           .eq('institution_id', institutionId)
           .eq('program_id', programId)
           .eq('current_period_id', periodId)
@@ -296,6 +296,8 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
             student_id: e.student_id as string,
             program_id: e.program_id as string,
             current_period_id: (e.current_period_id as string | null) ?? null,
+            program_specialization_id: (e.program_specialization_id as string | null) ?? null,
+            secondary_specialization_id: (e.secondary_specialization_id as string | null) ?? null,
             scheme_batch: ab?.scheme_batch ?? null,
           }
         })
@@ -339,16 +341,31 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
         (curricula ?? [])[0] ??
         null
 
-      let cohortCourses: CourseCatalogOption[] = []
+      let curriculumMapped: Array<{ course_id: string; program_specialization_id: string | null }> = []
       if (matchedCurriculum) {
         const { data: ccRows } = await supabase
           .from('curriculum_courses')
-          .select('course_id')
+          .select('course_id, program_specialization_id')
           .eq('curriculum_id', matchedCurriculum.id)
           .eq('academic_period_id', periodId)
           .eq('is_active', true)
-        const ids = new Set((ccRows ?? []).map((r) => r.course_id as string))
-        cohortCourses = coursesCatalog.filter((c) => ids.has(c.id))
+        curriculumMapped = (ccRows ?? []).map((r) => ({
+          course_id: r.course_id as string,
+          program_specialization_id: (r.program_specialization_id as string | null) ?? null,
+        }))
+      }
+      const enrollmentByStudent = new Map(toInsert.map((e) => [e.student_id, e]))
+      const resolveFallbackCohortCourses = (studentId: string): CourseCatalogOption[] => {
+        const enr = enrollmentByStudent.get(studentId)
+        const allowedSpecIds = new Set(
+          [enr?.program_specialization_id, enr?.secondary_specialization_id].filter((x): x is string => Boolean(x))
+        )
+        const ids = new Set(
+          curriculumMapped
+            .filter((r) => !r.program_specialization_id || allowedSpecIds.has(r.program_specialization_id))
+            .map((r) => r.course_id)
+        )
+        return coursesCatalog.filter((c) => ids.has(c.id))
       }
 
       const catalogById = new Map(coursesCatalog.map((c) => [c.id, c]))
@@ -384,7 +401,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
       for (let i = 0; i < toInsert.length; i += chunkSize) {
         const batch = toInsert.slice(i, i + chunkSize)
         const headerRows = batch.map((e) => {
-          const stuCourses = phase1ByStudent.get(e.student_id) ?? cohortCourses
+          const stuCourses = phase1ByStudent.get(e.student_id) ?? resolveFallbackCohortCourses(e.student_id)
           const stuSubjTotal = stuCourses.reduce((sum, c) => sum + computeCourseFee(c, 1, rule), 0)
           return {
             institution_id: institutionId,
@@ -415,7 +432,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
 
         if (insertedHeaders && insertedHeaders.length > 0) {
           const coursePayload = insertedHeaders.flatMap((h) => {
-            const stuCourses = phase1ByStudent.get(h.student_id as string) ?? cohortCourses
+            const stuCourses = phase1ByStudent.get(h.student_id as string) ?? resolveFallbackCohortCourses(h.student_id as string)
             return stuCourses.map((c) => {
               const auditExempt = isAuditCourse(c)
               const exempt = Boolean(c.is_online || auditExempt)

@@ -271,6 +271,8 @@ export const DEFAULT_VTU_GRADE_SCALE: GradeScaleItemRow[] = [
 export function evaluateCourseGrade(params: {
   is_online_exempt: boolean
   current_status: CourseResultStatus
+  credits?: number | null
+  is_non_credit?: boolean
   cie_marks: number | null
   cie_max_marks: number
   see_marks: number | null
@@ -290,6 +292,8 @@ export function evaluateCourseGrade(params: {
   const {
     is_online_exempt,
     current_status,
+    credits,
+    is_non_credit = false,
     cie_marks,
     cie_max_marks,
     see_marks,
@@ -343,6 +347,36 @@ export function evaluateCourseGrade(params: {
       grade_code: 'WH',
       grade_point: 0,
       result_status: 'WITHHELD',
+    }
+  }
+
+  const isNonCreditCieOnly =
+    Boolean(is_non_credit) ||
+    (credits !== undefined && credits !== null && Number(credits) === 0 && (see_max_marks === 0 || see_marks === null))
+
+  if (isNonCreditCieOnly) {
+    const effectiveMax = see_max_marks === 0 && cie_max_marks > 0 ? cie_max_marks : maxTotal
+    if (cie_marks === null) {
+      return {
+        total_marks: null,
+        max_total_marks: effectiveMax,
+        percentage: null,
+        grade_code: '—',
+        grade_point: 0,
+        result_status: 'PENDING',
+      }
+    }
+    const cie = Number(cie_marks.toFixed(2))
+    const pct = Number(((cie / Math.max(1, effectiveMax)) * 100).toFixed(2))
+    const passThreshold = Math.min(min_cie_percent, min_total_percent)
+    const passed = pct >= passThreshold
+    return {
+      total_marks: cie,
+      max_total_marks: effectiveMax,
+      percentage: pct,
+      grade_code: passed ? 'PP' : 'NP',
+      grade_point: 0,
+      result_status: passed ? 'PASS' : 'FAIL',
     }
   }
 
