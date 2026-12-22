@@ -239,8 +239,6 @@ export function StudentPortalPage() {
     else if (action === 'EXAMS') setSection('exams')
     else if (action === 'HALL_TICKET') setSection('hall-ticket')
   }
-
-  const firstName = stu?.full_name?.trim().split(/\s+/)[0] || 'Student'
   const firstInitial = stu?.full_name?.trim().charAt(0).toUpperCase() || 'S'
   const minAttPct = Number(liveAttendance?.min_attendance_pct ?? 85)
   const condAttPct = Number(liveAttendance?.condonation_attendance_pct ?? 75)
@@ -470,8 +468,10 @@ export function StudentPortalPage() {
                   {institutionName}
                 </p>
               )}
-              <p className="text-xs font-medium text-slate-500">Welcome Back</p>
-              <h2 className="text-2xl font-extrabold text-[#1a1c4b] truncate">Hi, {firstName}</h2>
+              <p className="text-xs font-medium text-slate-500">
+                {new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric' })}
+              </p>
+              <h2 className="text-2xl font-extrabold text-[#1a1c4b] truncate">Hi, Welcome</h2>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button

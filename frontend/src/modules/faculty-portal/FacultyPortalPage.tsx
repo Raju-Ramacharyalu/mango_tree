@@ -843,7 +843,7 @@ export function FacultyPortalPage() {
               <p className="text-[11px] text-slate-200">
                 {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
               </p>
-              <p className="text-lg font-extrabold">Greetings of the Day!</p>
+              <p className="text-lg font-extrabold">Hi, Welcome</p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
