@@ -183,7 +183,7 @@ export function FacultyPortalPage() {
   const academicYearOptions = useMemo(() => {
     const extraYears = [
       ...facultyCycles.map((c) => (c.academic_year ?? '').trim()),
-      ...allocations.map((a) => (a.academic_year ?? '').trim()),
+      ...(snapshot?.allocations ?? []).map((a) => (a.academic_year ?? '').trim()),
     ].filter(Boolean)
     return buildDynamicAcademicYears(activeAcademicYear, extraYears)
   }, [activeAcademicYear, facultyCycles, snapshot?.allocations])
