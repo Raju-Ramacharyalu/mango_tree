@@ -63,6 +63,7 @@ export function StudentPortalPage() {
   const [usnInput, setUsnInput] = useState('')
   const [activePreviewUsn, setActivePreviewUsn] = useState('')
   const [signedPhotoUrl, setSignedPhotoUrl] = useState<string | null>(null)
+  const [photoFailed, setPhotoFailed] = useState(false)
   const [isDesktopViewport, setIsDesktopViewport] = useState(() => window.innerWidth >= 768)
   const queryClient = useQueryClient()
   const [viewMode, setViewMode] = useState<'MOBILE' | 'DESKTOP'>('MOBILE')
@@ -108,7 +109,10 @@ export function StudentPortalPage() {
         admission_number: stu.admission_number,
       },
     ]).then((map) => {
-      if (!cancelled) setSignedPhotoUrl(map.get(stu.id) ?? null)
+      if (!cancelled) {
+        setPhotoFailed(false)
+        setSignedPhotoUrl(map.get(stu.id) ?? null)
+      }
     })
     return () => {
       cancelled = true
@@ -523,24 +527,16 @@ export function StudentPortalPage() {
 
             {section === 'home' ? (
               <>
-                {activeInstitutionId && (
-                  <AcademicCalendarBanner
-                    institutionId={activeInstitutionId}
-                    variant="student"
-                    cohortScopes={studentCohortScopes}
-                    programCodes={stu?.program_code ? [stu.program_code] : []}
-                    compact
-                    onNavigateAction={handleStudentCalAction}
-                  />
-                )}
-                {activeInstitutionId && stu?.id && (
-                  <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} compact />
-                )}
                 <div className="rounded-3xl bg-white p-4 shadow-sm border border-slate-100 space-y-4">
                   <div className="flex items-center gap-3.5">
                     <div className="h-14 w-14 rounded-full bg-amber-200 overflow-hidden flex items-center justify-center font-extrabold text-xl text-amber-800 shrink-0">
-                      {signedPhotoUrl ? (
-                        <img src={signedPhotoUrl} alt={stu.full_name} className="h-full w-full object-cover" />
+                      {signedPhotoUrl && !photoFailed ? (
+                        <img
+                          src={signedPhotoUrl}
+                          alt={stu.full_name}
+                          onError={() => setPhotoFailed(true)}
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
                         firstInitial
                       )}
@@ -602,6 +598,20 @@ export function StudentPortalPage() {
                     </div>
                   </div>
                 </div>
+
+                {activeInstitutionId && (
+                  <AcademicCalendarBanner
+                    institutionId={activeInstitutionId}
+                    variant="student"
+                    cohortScopes={studentCohortScopes}
+                    programCodes={stu?.program_code ? [stu.program_code] : []}
+                    compact
+                    onNavigateAction={handleStudentCalAction}
+                  />
+                )}
+                {activeInstitutionId && stu?.id && (
+                  <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} compact />
+                )}
 
                 <div className="space-y-2.5">
                   <h3 className="text-sm font-extrabold text-slate-900">Your campus, simplified</h3>
@@ -772,8 +782,13 @@ export function StudentPortalPage() {
         <div className="max-w-4xl mx-auto space-y-4">
           <div className="rounded-2xl bg-slate-900 text-white p-4 flex items-center gap-4 shadow-sm">
             <div className="h-16 w-14 rounded-xl bg-slate-800 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0 font-bold text-xl text-amber-300">
-              {signedPhotoUrl ? (
-                <img src={signedPhotoUrl} alt={stu.full_name} className="h-full w-full object-cover" />
+              {signedPhotoUrl && !photoFailed ? (
+                <img
+                  src={signedPhotoUrl}
+                  alt={stu.full_name}
+                  onError={() => setPhotoFailed(true)}
+                  className="h-full w-full object-cover"
+                />
               ) : (
                 firstInitial
               )}
