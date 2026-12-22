@@ -790,3 +790,23 @@ export function resolveUserAccess(params: {
     },
   }
 }
+
+export type StandaloneMobileRole = 'STUDENT' | 'FACULTY' | null
+
+/**
+ * Determines whether a logged-in user should bypass the desktop ERP sidebar
+ * and open directly into a standalone full-screen mobile app shell.
+ * Only pure STUDENT or pure FACULTY/EVALUATOR accounts enter standalone mode;
+ * HODs, BOS/BOE, COE, Coordinators, Front Office, and Admins stay in the ERP shell.
+ */
+export function resolveStandaloneMobileApp(
+  platformRoles: string[],
+  activeMembership: UserMembership | undefined
+): StandaloneMobileRole {
+  if (platformRoles.length > 0) return null
+  const roles = (activeMembership?.roles ?? []).map((r) => r.trim().toUpperCase()).filter(Boolean)
+  if (roles.length === 0) return null
+  if (roles.every((r) => r === 'STUDENT')) return 'STUDENT'
+  if (roles.every((r) => r === 'FACULTY' || r === 'EVALUATOR')) return 'FACULTY'
+  return null
+}

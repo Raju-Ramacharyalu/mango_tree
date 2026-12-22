@@ -1,0 +1,19 @@
+{
+  "name": "Mango Tree Campus",
+  "short_name": "Mango Tree",
+  "description": "Mobile-first Student & Faculty Campus Portal",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FDFBF7",
+  "theme_color": "#1a1c4b",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -23,9 +23,11 @@ import {
   CalendarCheck2,
   Handshake,
   Layers,
+  LogOut,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { resolveStandaloneMobileApp } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { FacultyPortalSnapshot, FacultySectionAllocationItem, FacultySeeDutyItem } from '@/types/facultyPortal'
 const FacultyCieMarksPanel = lazy(() =>
@@ -72,7 +74,7 @@ interface FeedItem {
 export function FacultyPortalPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { context, activeInstitutionId, activeAcademicYear, activeTerm, activeExamCycleId, memberships } = useAppStore()
+  const { context, activeInstitutionId, activeAcademicYear, activeTerm, activeExamCycleId, memberships, platformRoles, signOut } = useAppStore()
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
 
   const [view, setView] = useState<FacultyView>('home')
@@ -282,7 +284,8 @@ export function FacultyPortalPage() {
 
   const pendingIaCount = iaAllocations.filter((i) => i.status !== 'SUBMITTED').length
   const totalBadgeCount = pendingSeeCount + pendingIaCount + invigDuties.length + evalDuties.length
-  const useMobileLayout = !isDesktopViewport || forceMobilePreview
+  const isStandaloneFaculty = resolveStandaloneMobileApp(platformRoles, activeMembership) === 'FACULTY'
+  const useMobileLayout = isStandaloneFaculty || !isDesktopViewport || forceMobilePreview
   const firstInitial = fac?.full_name?.trim().charAt(0).toUpperCase() || 'F'
 
   const renderPreviewBar = () =>
@@ -702,84 +705,185 @@ export function FacultyPortalPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Faculty Portal</h1>
-          <p className="text-xs text-slate-500">
-            Unified workspace for CIE marks, PIN-encrypted IA QPs, SEE appointments, invigilation, evaluation, and BOS syllabi.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {facultyCycles.length > 0 && (
-            <select
-              value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
-              onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 max-w-[210px]"
-              title="Exam Cycle for Duties & IA QPs"
-            >
-              {facultyCycles.map((c) => (
-                <option key={c.id} value={c.id}>
-                  Cycle: {c.code}
-                </option>
-              ))}
-            </select>
-          )}
-          {isDesktopViewport && fac && (
-            <button
-              type="button"
-              onClick={() => setForceMobilePreview((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            {forceMobilePreview ? (
-              <>
-                <Monitor className="h-3.5 w-3.5" /> Switch to Desktop View
-              </>
-            ) : (
-              <>
-                <Smartphone className="h-3.5 w-3.5" /> Switch to Mobile View
-              </>
+    <div
+      className={
+        isStandaloneFaculty
+          ? view === 'home' || view === 'updates'
+            ? 'min-h-dvh w-full bg-slate-600 flex flex-col'
+            : 'min-h-dvh w-full bg-slate-50 flex flex-col'
+          : 'space-y-4'
+      }
+    >
+      {!isStandaloneFaculty && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Faculty Portal</h1>
+            <p className="text-xs text-slate-500">
+              Unified workspace for CIE marks, PIN-encrypted IA QPs, SEE appointments, invigilation, evaluation, and BOS syllabi.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {facultyCycles.length > 0 && (
+              <select
+                value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
+                onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 max-w-[210px]"
+                title="Exam Cycle for Duties & IA QPs"
+              >
+                {facultyCycles.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Cycle: {c.code}
+                  </option>
+                ))}
+              </select>
             )}
-          </button>
-          )}
+            {isDesktopViewport && fac && (
+              <button
+                type="button"
+                onClick={() => setForceMobilePreview((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {forceMobilePreview ? (
+                  <>
+                    <Monitor className="h-3.5 w-3.5" /> Switch to Desktop View
+                  </>
+                ) : (
+                  <>
+                    <Smartphone className="h-3.5 w-3.5" /> Switch to Mobile View
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {renderPreviewBar()}
+      {!isStandaloneFaculty && renderPreviewBar()}
 
       {error && (
-        <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+        <div className={cn('rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700', isStandaloneFaculty && 'm-4')}>
           {error instanceof Error ? error.message : 'Unable to load faculty portal'}
         </div>
       )}
 
       {isLoading ? (
-        <div className="py-12 text-center text-xs text-slate-500">Loading faculty portal...</div>
+        <div className={cn('py-12 text-center text-xs', isStandaloneFaculty ? 'text-slate-200' : 'text-slate-500')}>
+          Loading faculty portal...
+        </div>
       ) : !snapshot?.found || !fac ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
+        <div className={cn('rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3', isStandaloneFaculty && 'm-4 my-auto')}>
           <User className="h-8 w-8 text-slate-400 mx-auto" />
           <p className="text-sm font-semibold text-slate-800">No Faculty Profile Linked</p>
           <p className="text-xs text-slate-500">{snapshot?.reason}</p>
+          {isStandaloneFaculty && (
+            <button
+              type="button"
+              onClick={signOut}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign Out
+            </button>
+          )}
         </div>
       ) : view !== 'home' && view !== 'updates' ? (
-        <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
+        isStandaloneFaculty ? (
+          <div className="flex-1 flex flex-col">
+            <div className="sticky top-0 z-20 bg-slate-900 text-white px-4 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] flex items-center justify-between gap-2 shadow-xs">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">{instName}</p>
+                <p className="text-xs font-bold truncate">{fac.full_name}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {facultyCycles.length > 0 && (
+                  <select
+                    value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
+                    onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white max-w-[140px]"
+                    title="Exam Cycle"
+                  >
+                    {facultyCycles.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="h-8 w-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white"
+                  title="Sign Out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 w-full max-w-5xl mx-auto p-3 sm:p-5 pb-10">
+              <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
+            </div>
+          </div>
+        ) : (
+          <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
+        )
       ) : useMobileLayout ? (
-        /* MOBILE APP VIEW (< 768px or toggled preview) */
-        <div className="mx-auto w-full max-w-[420px] rounded-[36px] bg-slate-600 p-4 pb-20 shadow-xl space-y-4 relative overflow-hidden">
-          <div className="flex items-start justify-between px-1 pt-2 text-white">
-            <div>
+        /* MOBILE APP VIEW (standalone faculty login, < 768px, or toggled preview) */
+        <div
+          className={cn(
+            'mx-auto w-full bg-slate-600 p-4 space-y-4 relative flex flex-col',
+            isStandaloneFaculty
+              ? 'min-h-dvh max-w-lg pb-24 pt-[max(1rem,env(safe-area-inset-top))]'
+              : 'max-w-[420px] rounded-[36px] pb-20 shadow-xl overflow-hidden'
+          )}
+        >
+          <div className="flex items-start justify-between gap-2 px-1 pt-1 text-white">
+            <div className="min-w-0">
+              {isStandaloneFaculty && (
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200 truncate">{instName}</p>
+              )}
               <p className="text-[11px] text-slate-200">
                 {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
               </p>
               <p className="text-lg font-extrabold">Greetings of the Day!</p>
             </div>
-            <div className="relative h-9 w-9 rounded-xl border border-slate-400 flex items-center justify-center">
-              <Bell className="h-4 w-4 text-orange-100" />
-              {totalBadgeCount > 0 && (
-                <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-orange-400" />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setView('updates')}
+                className="relative h-9 w-9 rounded-xl border border-slate-400 flex items-center justify-center"
+                title="Pending Updates"
+              >
+                <Bell className="h-4 w-4 text-orange-100" />
+                {totalBadgeCount > 0 && (
+                  <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-orange-400" />
+                )}
+              </button>
+              {isStandaloneFaculty && (
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="h-9 w-9 rounded-xl border border-slate-400 flex items-center justify-center text-slate-100 hover:bg-slate-700"
+                  title="Sign Out"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
               )}
             </div>
           </div>
+
+          {isStandaloneFaculty && facultyCycles.length > 1 && (
+            <select
+              value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
+              onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
+              className="w-full rounded-xl border border-slate-500 bg-slate-700/80 px-3 py-2 text-xs font-semibold text-white"
+              title="Exam Cycle for Duties & IA QPs"
+            >
+              {facultyCycles.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Exam Cycle: {c.code}
+                </option>
+              ))}
+            </select>
+          )}
 
           {view === 'updates' ? (
             <div className="rounded-2xl bg-slate-200 p-4 space-y-3">
@@ -878,20 +982,6 @@ export function FacultyPortalPage() {
                 </div>
                 <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setView('qbank')}
-                className="w-full rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-emerald-100 transition mb-2"
-              >
-                <div className="flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-emerald-700 shrink-0" />
-                  <div>
-                    <p className="text-xs font-extrabold text-emerald-950">Scheme-Year Question Bank</p>
-                    <p className="text-[10px] text-emerald-800">Author LaTeX / OMR items &amp; track BOE scrutiny</p>
-                  </div>
-                </div>
-                <span className="text-xs font-bold text-emerald-800 shrink-0">Contribute →</span>
-              </button>
 
               {allocations.length > 0 && (
                 <div className="rounded-2xl bg-slate-200 p-4 space-y-2">
@@ -963,7 +1053,14 @@ export function FacultyPortalPage() {
           )}
 
           {/* Mobile Bottom Pill Nav */}
-          <div className="absolute bottom-3 left-4 right-4 rounded-full bg-slate-800 px-6 py-2 flex justify-around text-xs shadow-lg">
+          <div
+            className={cn(
+              'rounded-full bg-slate-800/95 backdrop-blur px-3 py-2 flex justify-around text-xs shadow-lg',
+              isStandaloneFaculty
+                ? 'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[480px] z-30'
+                : 'absolute bottom-3 left-4 right-4'
+            )}
+          >
             <button
               type="button"
               onClick={() => setView('home')}
@@ -974,6 +1071,17 @@ export function FacultyPortalPage() {
             >
               <Home className="h-4 w-4" />
               <span className="text-[10px]">Home</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedBookClass(null)
+                setView('course_book')
+              }}
+              className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-full text-slate-300"
+            >
+              <CalendarCheck2 className="h-4 w-4" />
+              <span className="text-[10px]">Classes</span>
             </button>
             <button
               type="button"

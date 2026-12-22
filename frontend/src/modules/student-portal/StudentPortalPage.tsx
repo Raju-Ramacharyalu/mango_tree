@@ -16,9 +16,11 @@ import {
   ClipboardCheck,
   CalendarCheck2,
   Target,
+  LogOut,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { resolveStandaloneMobileApp } from '@/app/rbac'
 import type { StudentPortalSnapshot } from '@/types/operations'
 import { signStudentPhotosWithFallback } from '@/modules/exams/printBranding'
 import { StudentLiveAttendancePanel, type StudentLiveAttendanceResponse } from './StudentLiveAttendancePanel'
@@ -51,7 +53,7 @@ import {
 } from './portal/StudentExamOverviewPanels'
 
 export function StudentPortalPage() {
-  const { context, activeInstitutionId, memberships } = useAppStore()
+  const { context, activeInstitutionId, memberships, platformRoles, signOut } = useAppStore()
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
   const institutionName = activeMembership?.institution.name ?? 'Institution'
 
@@ -220,7 +222,8 @@ export function StudentPortalPage() {
   const stu = snapshot?.student
   const consolidatedResults = snapshot?.consolidated_results ?? []
   const consolidatedSummary = snapshot?.consolidated_summary
-  const useMobileLayout = !isDesktopViewport || viewMode === 'MOBILE'
+  const isStandaloneStudent = resolveStandaloneMobileApp(platformRoles, activeMembership) === 'STUDENT'
+  const useMobileLayout = isStandaloneStudent || !isDesktopViewport || viewMode === 'MOBILE'
   const studentCohortScopes = stu
     ? [
         resolveCohortScope({
@@ -346,35 +349,37 @@ export function StudentPortalPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Student Portal</h1>
-          <p className="text-xs text-slate-500">
-            Mobile-first campus view for Semester-Wise Results (*), Official Cycle Statements, Hall Tickets &amp; Seat
-            Locator.
-          </p>
+    <div className={isStandaloneStudent ? 'min-h-dvh w-full bg-[#FDFBF7] flex flex-col' : 'space-y-4'}>
+      {!isStandaloneStudent && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Student Portal</h1>
+            <p className="text-xs text-slate-500">
+              Mobile-first campus view for Semester-Wise Results (*), Official Cycle Statements, Hall Tickets &amp; Seat
+              Locator.
+            </p>
+          </div>
+          {isDesktopViewport && stu && (
+            <button
+              type="button"
+              onClick={() => setViewMode((m) => (m === 'MOBILE' ? 'DESKTOP' : 'MOBILE'))}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {viewMode === 'MOBILE' ? (
+                <>
+                  <Monitor className="h-3.5 w-3.5" /> Switch to Desktop View
+                </>
+              ) : (
+                <>
+                  <Smartphone className="h-3.5 w-3.5" /> Switch to Mobile View
+                </>
+              )}
+            </button>
+          )}
         </div>
-        {isDesktopViewport && stu && (
-          <button
-            type="button"
-            onClick={() => setViewMode((m) => (m === 'MOBILE' ? 'DESKTOP' : 'MOBILE'))}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            {viewMode === 'MOBILE' ? (
-              <>
-                <Monitor className="h-3.5 w-3.5" /> Switch to Desktop View
-              </>
-            ) : (
-              <>
-                <Smartphone className="h-3.5 w-3.5" /> Switch to Mobile View
-              </>
-            )}
-          </button>
-        )}
-      </div>
+      )}
 
-      {(snapshot?.can_preview || !snapshot?.found) && (
+      {!isStandaloneStudent && (snapshot?.can_preview || !snapshot?.found) && (
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -430,29 +435,67 @@ export function StudentPortalPage() {
           Loading student portal...
         </div>
       ) : !snapshot?.found || !stu ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-2">
+        <div className={cn('rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3', isStandaloneStudent && 'm-4 my-auto')}>
           <Smartphone className="h-8 w-8 text-slate-400 mx-auto" />
           <p className="text-sm font-semibold text-slate-800">No Student Profile Linked</p>
           <p className="text-xs text-slate-500">{snapshot?.reason}</p>
-        </div>
-      ) : useMobileLayout ? (
-        <div className="mx-auto w-full max-w-[420px] min-h-[760px] rounded-[36px] border-[6px] border-slate-800 bg-[#FDFBF7] shadow-2xl relative overflow-hidden flex flex-col">
-          <div className="px-5 pt-6 pb-3 flex items-start justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500">Welcome Back</p>
-              <h2 className="text-2xl font-extrabold text-[#1a1c4b]">Hi, {firstName}</h2>
-            </div>
+          {isStandaloneStudent && (
             <button
               type="button"
-              onClick={() => setSection('results')}
-              className="relative h-10 w-10 rounded-full bg-white shadow-sm border border-slate-100 flex items-center justify-center"
-              title="Latest Results"
+              onClick={signOut}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
             >
-              <Bell className="h-4 w-4 text-[#1a1c4b]" />
-              {consolidatedResults.length > 0 && (
-                <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-amber-500" />
-              )}
+              <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
+          )}
+        </div>
+      ) : useMobileLayout ? (
+        <div
+          className={cn(
+            'mx-auto w-full bg-[#FDFBF7] flex flex-col',
+            isStandaloneStudent
+              ? 'min-h-dvh max-w-lg relative'
+              : 'max-w-[420px] min-h-[760px] rounded-[36px] border-[6px] border-slate-800 shadow-2xl relative overflow-hidden'
+          )}
+        >
+          <div
+            className={cn(
+              'px-5 pb-3 flex items-start justify-between gap-2',
+              isStandaloneStudent ? 'pt-[max(1.25rem,env(safe-area-inset-top))]' : 'pt-6'
+            )}
+          >
+            <div className="min-w-0">
+              {isStandaloneStudent && (
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 truncate">
+                  {institutionName}
+                </p>
+              )}
+              <p className="text-xs font-medium text-slate-500">Welcome Back</p>
+              <h2 className="text-2xl font-extrabold text-[#1a1c4b] truncate">Hi, {firstName}</h2>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSection('results')}
+                className="relative h-10 w-10 rounded-full bg-white shadow-sm border border-slate-100 flex items-center justify-center"
+                title="Latest Results"
+              >
+                <Bell className="h-4 w-4 text-[#1a1c4b]" />
+                {consolidatedResults.length > 0 && (
+                  <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-amber-500" />
+                )}
+              </button>
+              {isStandaloneStudent && (
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="h-10 w-10 rounded-full bg-white shadow-sm border border-slate-100 flex items-center justify-center text-slate-500 hover:text-red-600"
+                  title="Sign Out"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto px-5 pb-24 space-y-4">
@@ -690,13 +733,20 @@ export function StudentPortalPage() {
             )}
           </div>
 
-          <div className="absolute bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-slate-200/70 rounded-t-3xl px-6 py-3 flex justify-between">
+          <div
+            className={cn(
+              'bg-white/95 backdrop-blur border-t border-slate-200/70 rounded-t-3xl px-3 sm:px-6 pt-3 flex justify-between',
+              isStandaloneStudent
+                ? 'fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.06)]'
+                : 'absolute bottom-0 left-0 right-0 pb-3'
+            )}
+          >
             {(
               [
                 { id: 'home', label: 'Home', icon: Home },
                 { id: 'results', label: 'Results', icon: Award },
                 { id: 'exams', label: 'Exams', icon: Calendar },
-                { id: 'growth', label: 'Goals & Growth', icon: Target },
+                { id: 'growth', label: 'Goals', icon: Target },
                 { id: 'profile', label: 'Profile', icon: User },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
@@ -706,7 +756,7 @@ export function StudentPortalPage() {
                   key={id}
                   type="button"
                   onClick={() => setSection(id)}
-                  className="flex flex-col items-center gap-1 w-14"
+                  className="flex flex-col items-center gap-1 flex-1 min-w-0"
                 >
                   <Icon className={cn('h-5 w-5 transition', active ? 'text-amber-500' : 'text-slate-400')} />
                   <span className={cn('text-[10px] font-bold', active ? 'text-amber-600' : 'text-slate-400')}>

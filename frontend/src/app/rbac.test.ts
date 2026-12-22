@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UserMembership } from '@/types/auth'
-import { resolveUserAccess } from './rbac'
+import { resolveStandaloneMobileApp, resolveUserAccess } from './rbac'
 
 function makeMembership(roles: string[], unitName: string | null = 'Computer Science'): UserMembership {
   return {
@@ -198,5 +198,27 @@ describe('resolveUserAccess role-based views & isolation', () => {
     expect(admHead.canAccessRoute('/admissions')).toBe(true)
     expect(admHead.admissionsCapabilities.canApproveSeat).toBe(true)
     expect(admHead.admissionsCapabilities.canAdmitStudent).toBe(true)
+  })
+})
+
+describe('resolveStandaloneMobileApp', () => {
+  const mkMembership = (roles: string[]) =>
+    ({
+      institution_id: 'inst-1',
+      roles,
+      roleDetails: [],
+      institution: { id: 'inst-1', code: 'INST', name: 'Demo College' },
+    }) as never
+
+  it('routes pure STUDENT and pure FACULTY/EVALUATOR accounts to standalone mobile shells', () => {
+    expect(resolveStandaloneMobileApp([], mkMembership(['STUDENT']))).toBe('STUDENT')
+    expect(resolveStandaloneMobileApp([], mkMembership(['FACULTY']))).toBe('FACULTY')
+    expect(resolveStandaloneMobileApp([], mkMembership(['FACULTY', 'EVALUATOR']))).toBe('FACULTY')
+  })
+
+  it('keeps HOD, Admin, COE, and Platform Staff in the desktop ERP shell', () => {
+    expect(resolveStandaloneMobileApp([], mkMembership(['FACULTY', 'HOD']))).toBeNull()
+    expect(resolveStandaloneMobileApp([], mkMembership(['INSTITUTION_ADMIN']))).toBeNull()
+    expect(resolveStandaloneMobileApp(['PLATFORM_ADMIN'], mkMembership(['STUDENT']))).toBeNull()
   })
 })

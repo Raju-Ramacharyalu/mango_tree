@@ -29,7 +29,7 @@ import {
 import { supabase } from '@/services/supabase'
 import { buildDynamicAcademicYears } from '@/services/institutionPolicy'
 import { useAppStore } from '@/app/useAppStore'
-import { resolveUserAccess, TIER_LABELS } from '@/app/rbac'
+import { resolveStandaloneMobileApp, resolveUserAccess, TIER_LABELS } from '@/app/rbac'
 import type { AdminPreviewTier } from '@/types/auth'
 import { cn } from '@/utils/cn'
 
@@ -192,6 +192,16 @@ export function AppLayout() {
       })).filter((g) => g.items.length > 0),
     [access]
   )
+
+  const standaloneMobileApp = resolveStandaloneMobileApp(platformRoles, activeMembership)
+
+  if (context === 'INSTITUTION' && standaloneMobileApp) {
+    return (
+      <div className="min-h-dvh w-full bg-[#FDFBF7] flex flex-col">
+        <Outlet />
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen flex bg-slate-50">
