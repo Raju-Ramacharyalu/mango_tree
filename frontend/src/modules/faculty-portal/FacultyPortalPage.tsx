@@ -75,6 +75,10 @@ export function FacultyPortalPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { context, activeInstitutionId, activeAcademicYear, activeTerm, activeExamCycleId, memberships, platformRoles, signOut } = useAppStore()
+  const handleFacultySignOut = async () => {
+    await signOut()
+    navigate('/faculty', { replace: true })
+  }
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
 
   const [view, setView] = useState<FacultyView>('home')
@@ -778,7 +782,7 @@ export function FacultyPortalPage() {
           {isStandaloneFaculty && (
             <button
               type="button"
-              onClick={signOut}
+              onClick={handleFacultySignOut}
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
             >
               <LogOut className="h-3.5 w-3.5" /> Sign Out
@@ -810,7 +814,7 @@ export function FacultyPortalPage() {
                 )}
                 <button
                   type="button"
-                  onClick={signOut}
+                  onClick={handleFacultySignOut}
                   className="h-8 w-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white"
                   title="Sign Out"
                 >
@@ -860,7 +864,7 @@ export function FacultyPortalPage() {
               {isStandaloneFaculty && (
                 <button
                   type="button"
-                  onClick={signOut}
+                  onClick={handleFacultySignOut}
                   className="h-9 w-9 rounded-xl border border-slate-400 flex items-center justify-center text-slate-100 hover:bg-slate-700"
                   title="Sign Out"
                 >

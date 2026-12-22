@@ -141,7 +141,14 @@ function AppRoutes() {
           <Route path="/setter-drafter" element={<ExternalSeeDrafterPage />} />
           <Route path="/kiosk" element={<AdmissionsKioskPage />} />
           <Route path="/kiosk-tv" element={<KioskTvBoardPage />} />
-          <Route path="*" element={<LoginPage />} />
+          <Route path="/student" element={<LoginPage mode="STUDENT" />} />
+          <Route path="/student-portal" element={<LoginPage mode="STUDENT" />} />
+          <Route path="/faculty" element={<LoginPage mode="FACULTY" />} />
+          <Route path="/faculty-portal" element={<LoginPage mode="FACULTY" />} />
+          <Route path="/admin" element={<LoginPage mode="ADMIN" />} />
+          <Route path="/office" element={<LoginPage mode="ADMIN" />} />
+          <Route path="/login" element={<LoginPage mode="ADMIN" />} />
+          <Route path="*" element={<Navigate to="/student" replace />} />
         </Routes>
       </Suspense>
     )
@@ -149,6 +156,11 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route path="/student" element={<Navigate to="/student-portal" replace />} />
+      <Route path="/faculty" element={<Navigate to="/faculty-portal" replace />} />
+      <Route path="/admin" element={<Navigate to="/" replace />} />
+      <Route path="/office" element={<Navigate to="/" replace />} />
+      <Route path="/login" element={<Navigate to="/" replace />} />
       <Route
         path="/setter-drafter"
         element={

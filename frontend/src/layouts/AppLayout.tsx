@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   LayoutDashboard,
@@ -111,6 +111,7 @@ const TIER_BADGE_STYLES: Record<AdminPreviewTier, string> = {
 }
 
 export function AppLayout() {
+  const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
   const {
     profile,
@@ -365,7 +366,7 @@ export function AppLayout() {
           </div>
           <button
             type="button"
-            onClick={signOut}
+            onClick={async () => { await signOut(); navigate('/admin', { replace: true }) }}
             title="Sign out"
             className="p-2 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
           >

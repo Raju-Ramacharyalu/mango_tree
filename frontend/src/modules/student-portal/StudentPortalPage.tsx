@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import {
   Smartphone,
   Monitor,
@@ -53,7 +54,12 @@ import {
 } from './portal/StudentExamOverviewPanels'
 
 export function StudentPortalPage() {
+  const navigate = useNavigate()
   const { context, activeInstitutionId, memberships, platformRoles, signOut } = useAppStore()
+  const handleStudentSignOut = async () => {
+    await signOut()
+    navigate('/student', { replace: true })
+  }
   const activeMembership = memberships.find((m) => m.institution_id === activeInstitutionId)
   const institutionName = activeMembership?.institution.name ?? 'Institution'
 
@@ -444,7 +450,7 @@ export function StudentPortalPage() {
           {isStandaloneStudent && (
             <button
               type="button"
-              onClick={signOut}
+              onClick={handleStudentSignOut}
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
             >
               <LogOut className="h-3.5 w-3.5" /> Sign Out
@@ -492,7 +498,7 @@ export function StudentPortalPage() {
               {isStandaloneStudent && (
                 <button
                   type="button"
-                  onClick={signOut}
+                  onClick={handleStudentSignOut}
                   className="h-10 w-10 rounded-full bg-white shadow-sm border border-slate-100 flex items-center justify-center text-slate-500 hover:text-red-600"
                   title="Sign Out"
                 >

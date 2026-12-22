@@ -1,12 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Eye, EyeOff, GraduationCap, ShieldCheck, UserCheck } from 'lucide-react'
 import { supabase } from '@/services/supabase'
-import { cn } from '@/utils/cn'
 
-type LoginTab = 'STUDENT' | 'FACULTY' | 'ADMIN'
+export type LoginPortalMode = 'STUDENT' | 'FACULTY' | 'ADMIN'
 
 const adminLoginSchema = z.object({
   email: z.string().email('Enter a valid email address'),
@@ -15,20 +14,7 @@ const adminLoginSchema = z.object({
 
 type AdminLoginForm = z.infer<typeof adminLoginSchema>
 
-function resolveInitialTab(): LoginTab {
-  if (typeof window !== 'undefined') {
-    const path = window.location.pathname.toLowerCase()
-    if (path.includes('student')) return 'STUDENT'
-    if (path.includes('faculty')) return 'FACULTY'
-    const saved = window.localStorage.getItem('mt_login_tab')
-    if (saved === 'STUDENT' || saved === 'FACULTY' || saved === 'ADMIN') return saved
-    if (window.innerWidth < 768) return 'STUDENT'
-  }
-  return 'ADMIN'
-}
-
-export function LoginPage() {
-  const [tab, setTab] = useState<LoginTab>(resolveInitialTab)
+export function LoginPage({ mode = 'ADMIN' }: { mode?: LoginPortalMode }) {
   const [identifier, setIdentifier] = useState('')
   const [pin, setPin] = useState('')
   const [showPin, setShowPin] = useState(false)
@@ -41,14 +27,12 @@ export function LoginPage() {
     formState: { errors, isSubmitting: adminSubmitting },
   } = useForm<AdminLoginForm>({ resolver: zodResolver(adminLoginSchema) })
 
-  const switchTab = (next: LoginTab) => {
-    setTab(next)
-    setAuthError(null)
+  useEffect(() => {
+    setIdentifier('')
     setPin('')
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('mt_login_tab', next)
-    }
-  }
+    setShowPin(false)
+    setAuthError(null)
+  }, [mode])
 
   const onAdminSubmit = async (values: AdminLoginForm) => {
     setAuthError(null)
@@ -67,7 +51,7 @@ export function LoginPage() {
     const cleanPin = pin.trim()
 
     if (!cleanId) {
-      setAuthError(tab === 'STUDENT' ? 'Please enter your USN.' : 'Please enter your Faculty / Employee ID.')
+      setAuthError(mode === 'STUDENT' ? 'Please enter your USN.' : 'Please enter your Faculty / Employee ID.')
       return
     }
     if (!/^\d{4,8}$/.test(cleanPin)) {
@@ -78,7 +62,7 @@ export function LoginPage() {
     setPinSubmitting(true)
     try {
       const { data, error: rpcErr } = await supabase.rpc('campus_pin_login', {
-        p_portal_type: tab,
+        p_portal_type: mode,
         p_identifier: cleanId,
         p_pin: cleanPin,
       })
@@ -104,14 +88,34 @@ export function LoginPage() {
     }
   }
 
+  const isStudent = mode === 'STUDENT'
+  const isFaculty = mode === 'FACULTY'
+  const isAdmin = mode === 'ADMIN'
+
   return (
-    <div className="min-h-dvh flex items-center justify-center bg-[#FDFBF7] sm:bg-slate-100 p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8 space-y-5">
+    <div
+      className={
+        isStudent
+          ? 'min-h-dvh flex items-center justify-center bg-[#FDFBF7] p-4'
+          : isFaculty
+            ? 'min-h-dvh flex items-center justify-center bg-slate-700 p-4'
+            : 'min-h-dvh flex items-center justify-center bg-slate-100 p-4'
+      }
+    >
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-md border border-slate-200 p-6 sm:p-8 space-y-6">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-[#1a1c4b] text-amber-300 shrink-0">
-            {tab === 'STUDENT' ? (
+          <div
+            className={
+              isStudent
+                ? 'p-2.5 rounded-xl bg-[#1a1c4b] text-amber-300 shrink-0'
+                : isFaculty
+                  ? 'p-2.5 rounded-xl bg-slate-800 text-orange-200 shrink-0'
+                  : 'p-2.5 rounded-xl bg-indigo-600 text-white shrink-0'
+            }
+          >
+            {isStudent ? (
               <GraduationCap className="h-6 w-6" />
-            ) : tab === 'FACULTY' ? (
+            ) : isFaculty ? (
               <UserCheck className="h-6 w-6" />
             ) : (
               <ShieldCheck className="h-6 w-6" />
@@ -119,43 +123,23 @@ export function LoginPage() {
           </div>
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-tight">
-              Mango Tree Campus
+              {isStudent
+                ? 'Student Portal'
+                : isFaculty
+                  ? 'Faculty Portal'
+                  : 'Institutional Command Center'}
             </h1>
             <p className="text-xs text-slate-500">
-              {tab === 'STUDENT'
-                ? 'Student Mobile Portal · Sign in with USN & PIN'
-                : tab === 'FACULTY'
-                  ? 'Faculty Mobile Portal · Sign in with Faculty ID & PIN'
-                  : 'Admin, COE, HOD & Office Command Center'}
+              {isStudent
+                ? 'Sign in with your USN & 4-digit PIN'
+                : isFaculty
+                  ? 'Sign in with your Faculty ID & 4-digit PIN'
+                  : 'Admin, COE, HOD & Office Sign In'}
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
-          {(
-            [
-              { id: 'STUDENT', label: 'Student' },
-              { id: 'FACULTY', label: 'Faculty' },
-              { id: 'ADMIN', label: 'Admin / Office' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => switchTab(item.id)}
-              className={cn(
-                'py-2 px-2 rounded-lg transition text-center',
-                tab === item.id
-                  ? 'bg-white text-[#1a1c4b] shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        {tab === 'ADMIN' ? (
+        {isAdmin ? (
           <form onSubmit={handleSubmit(onAdminSubmit)} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Official Email</label>
@@ -199,7 +183,7 @@ export function LoginPage() {
           <form onSubmit={onPinSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {tab === 'STUDENT' ? 'University Seat Number (USN)' : 'Faculty / Employee ID'}
+                {isStudent ? 'University Seat Number (USN)' : 'Faculty / Employee ID'}
               </label>
               <input
                 type="text"
@@ -208,7 +192,7 @@ export function LoginPage() {
                 spellCheck={false}
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value.toUpperCase())}
-                placeholder={tab === 'STUDENT' ? 'e.g. 1AM25AI001' : 'e.g. IS2607'}
+                placeholder={isStudent ? 'e.g. 1AM25AI001' : 'e.g. IS2607'}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
@@ -237,7 +221,7 @@ export function LoginPage() {
                 </button>
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                {tab === 'STUDENT'
+                {isStudent
                   ? 'Use the 4-digit PIN printed on your Course Registration / Front Office slip.'
                   : 'Use your 4-digit Faculty Vault PIN issued by HR / COE Office.'}
               </p>
@@ -252,11 +236,15 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={pinSubmitting}
-              className="w-full py-3 px-4 rounded-xl bg-[#1a1c4b] hover:bg-slate-900 text-white text-sm font-bold transition disabled:opacity-50"
+              className={
+                isStudent
+                  ? 'w-full py-3 px-4 rounded-xl bg-[#1a1c4b] hover:bg-slate-900 text-white text-sm font-bold transition disabled:opacity-50'
+                  : 'w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold transition disabled:opacity-50'
+              }
             >
               {pinSubmitting
                 ? 'Verifying PIN...'
-                : tab === 'STUDENT'
+                : isStudent
                   ? 'Open Student Portal'
                   : 'Open Faculty Portal'}
             </button>
