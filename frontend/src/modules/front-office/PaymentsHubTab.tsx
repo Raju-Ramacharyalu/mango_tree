@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { CreditCard, Wallet, Receipt, Banknote } from 'lucide-react'
+import { CreditCard, Wallet, Receipt, Banknote, ShieldCheck } from 'lucide-react'
 import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
@@ -7,13 +7,14 @@ import type { StudentFrontOfficeRecord } from '@/types/frontOffice'
 import { ExamChallansTab } from './ExamChallansTab'
 import { FeeStructuresTab } from './FeeStructuresTab'
 import { CashBookTab } from './CashBookTab'
+import { AccountsExamClearanceTab } from './AccountsExamClearanceTab'
 
 const RemunerationBillingTab = lazy(() =>
   import('@/modules/remuneration/RemunerationBillingTab').then((m) => ({ default: m.RemunerationBillingTab }))
 )
 import { cn } from '@/utils/cn'
 
-type PaymentDeskMode = 'challans' | 'annual-fees' | 'cash-book' | 'remuneration'
+type PaymentDeskMode = 'challans' | 'exam-clearance' | 'annual-fees' | 'cash-book' | 'remuneration'
 
 interface Props {
   institutionId: string
@@ -46,6 +47,7 @@ export function PaymentsHubTab({
           {(
             [
               { id: 'challans', label: 'Exam Challans & Reconcile', icon: CreditCard },
+              { id: 'exam-clearance', label: 'Exam Fee Clearance (Accounts)', icon: ShieldCheck },
               { id: 'annual-fees', label: 'Annual Fee Cards & Dues', icon: Wallet },
               { id: 'cash-book', label: 'General Cash Book (Misc UTR)', icon: Receipt },
               { id: 'remuneration', label: 'Exam Remuneration Bills', icon: Banknote },
@@ -71,6 +73,8 @@ export function PaymentsHubTab({
         <span className="text-[11px] text-slate-500 px-1">
           {mode === 'challans'
             ? 'Arrear, Summer, ODE & Revaluation Challans · Provisional Unlock on UTR'
+            : mode === 'exam-clearance'
+              ? 'Accounts-owned tuition clearance thresholds & individual exclusive exam approvals (decoupled from COE)'
             : mode === 'annual-fees'
               ? 'Templates locked by Institution Setup · Assign route cards & post installments'
               : mode === 'remuneration'
@@ -87,6 +91,13 @@ export function PaymentsHubTab({
           students={students}
           canManage={canManage}
           canReconcile={canReconcile}
+        />
+      )}
+      {mode === 'exam-clearance' && (
+        <AccountsExamClearanceTab
+          institutionId={institutionId}
+          cycle={cycle}
+          canManage={canReconcile || canManage}
         />
       )}
       {mode === 'annual-fees' && (

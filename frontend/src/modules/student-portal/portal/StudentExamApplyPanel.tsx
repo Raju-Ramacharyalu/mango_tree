@@ -129,7 +129,7 @@ export function StudentExamApplyPanel({
       setNotice(
         res.challan_number
           ? `Exam Application submitted (${res.regular_count} Regular + ${res.arrear_count} Arrear). Challan ${res.challan_number} (₹${Number(res.total_fee).toLocaleString('en-IN')}) generated!`
-          : `Exam Application submitted (${res.regular_count} Regular + ${res.arrear_count} Arrear). No exam fee due (₹0 — Waived).`
+          : `Exam Application Auto-Approved (${res.regular_count} Regular + ${res.arrear_count} Arrear). No exam fee due (₹0 — Waived). Your Hall Ticket is now available under Hall Ticket.`
       )
       queryClient.invalidateQueries({ queryKey: ['student_exam_application_ctx', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['student_exam_challans', institutionId] })

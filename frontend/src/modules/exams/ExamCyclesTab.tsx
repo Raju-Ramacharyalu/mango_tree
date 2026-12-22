@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Star, Edit2, Trash2, X, Check } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { resolveUserAccess } from '@/app/rbac'
 import { getCurrentDefaultAcademicYear } from '@/services/institutionPolicy'
 import type {
   ExamCycle,
@@ -58,6 +59,7 @@ interface CycleFormState {
   scheme_batch: string
   status: ExamCycleStatus
   fee_trigger_mode: ExamFeeTriggerMode
+  enforce_attendance: boolean
   is_default_active: boolean
   registration_starts_at: string
   registration_ends_at: string
@@ -75,8 +77,9 @@ const emptyForm = (defaultAy = getCurrentDefaultAcademicYear()): CycleFormState 
   program_level: 'UG',
   target_semesters: [1, 3, 5, 7],
   scheme_batch: '',
-  status: 'DRAFT',
+  status: 'REGISTRATION_OPEN',
   fee_trigger_mode: 'ARREAR_ONLY',
+  enforce_attendance: false,
   is_default_active: false,
   registration_starts_at: '',
   registration_ends_at: '',
@@ -97,7 +100,9 @@ function extractError(err: unknown, fallback: string): string {
 
 export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
   const queryClient = useQueryClient()
-  const { activeExamCycleId, setActiveExamCycle, activeAcademicYear, session } = useAppStore()
+  const { activeExamCycleId, setActiveExamCycle, activeAcademicYear, session, platformRoles, memberships, context, previewTier } = useAppStore()
+  const activeMembership = memberships.find((m) => m.institution_id === institutionId)
+  const isCoe = resolveUserAccess({ platformRoles, activeMembership, context, previewTier }).isCoe
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<CycleFormState>(() => emptyForm(activeAcademicYear))
@@ -194,6 +199,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
         scheme_batch: parsedScheme,
         status: form.status,
         fee_trigger_mode: form.fee_trigger_mode,
+        ...(isCoe ? { enforce_attendance: form.enforce_attendance } : {}),
         is_default_active: form.is_default_active,
         registration_starts_at: form.registration_starts_at
           ? new Date(`${form.registration_starts_at}T00:00:00+05:30`).toISOString()
@@ -280,10 +286,34 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
   })
 
   const feeModeMutation = useMutation({
-    mutationFn: async ({ id, fee_trigger_mode }: { id: string; fee_trigger_mode: ExamFeeTriggerMode }) => {
+    mutationFn: async ({
+      id,
+      fee_trigger_mode,
+      autoOpen,
+    }: {
+      id: string
+      fee_trigger_mode: ExamFeeTriggerMode
+      autoOpen?: boolean
+    }) => {
+      const patch: Record<string, unknown> = {
+        fee_trigger_mode,
+        updated_by: session?.user.id ?? null,
+      }
+      if (autoOpen) patch.status = 'REGISTRATION_OPEN'
+      const { error } = await supabase.from('exam_cycles').update(patch).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['exam_cycles', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_exam_application_ctx', institutionId] })
+    },
+  })
+
+  const attendanceToggleMutation = useMutation({
+    mutationFn: async ({ id, enforce_attendance }: { id: string; enforce_attendance: boolean }) => {
       const { error } = await supabase
         .from('exam_cycles')
-        .update({ fee_trigger_mode, updated_by: session?.user.id ?? null })
+        .update({ enforce_attendance, updated_by: session?.user.id ?? null })
         .eq('id', id)
       if (error) throw error
     },
@@ -326,6 +356,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       scheme_batch: cycle.scheme_batch != null ? String(cycle.scheme_batch) : '',
       status: cycle.status,
       fee_trigger_mode: cycle.fee_trigger_mode ?? 'ARREAR_ONLY',
+      enforce_attendance: Boolean(cycle.enforce_attendance),
       is_default_active: cycle.is_default_active,
       registration_starts_at: toDateInput(cycle.registration_starts_at),
       registration_ends_at: toDateInput(cycle.registration_ends_at),
@@ -498,7 +529,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setForm({ ...form, fee_trigger_mode: 'ARREAR_ONLY' })}
+                  onClick={() => setForm((f) => ({ ...f, fee_trigger_mode: 'ARREAR_ONLY', status: f.status === 'DRAFT' ? 'REGISTRATION_OPEN' : f.status }))}
                   className={cn(
                     'rounded-lg border p-2.5 text-left transition',
                     form.fee_trigger_mode === 'ARREAR_ONLY'
@@ -508,8 +539,9 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                 >
                   <p className="text-xs font-bold text-slate-900">1. Only Arrear Fees Trigger</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Regular current-semester subjects are included at ₹0 (bundled in tuition/college fees); only
-                    selected Arrear / Backlog subjects generate a Fee Challan.
+                    Auto-opens &amp; auto-approves Regular subjects at ₹0 (covered in college fees); triggers Fee
+                    Challans strictly for selected Arrear / Backlog subjects. Tuition dues clearance is managed
+                    independently by Accounts Dept.
                   </p>
                 </button>
                 <button
@@ -529,6 +561,50 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                   </p>
                 </button>
               </div>
+            </div>
+
+            {/* COE-Only Attendance Enforcement Toggle */}
+            <div className="md:col-span-3 rounded-md border border-slate-200 bg-white p-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  Attendance Eligibility Enforcement{' '}
+                  <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                    COE ONLY
+                  </span>
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  When ON, Regular subjects below the institutional attendance cutoff are detained on Hall Tickets
+                  (Arrear subjects are never blocked by classroom attendance).
+                </p>
+              </div>
+              {isCoe ? (
+                <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, enforce_attendance: false })}
+                    className={cn(
+                      'rounded px-3 py-1 transition',
+                      !form.enforce_attendance ? 'bg-slate-800 text-white' : 'text-slate-600 hover:text-slate-900'
+                    )}
+                  >
+                    Attendance OFF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, enforce_attendance: true })}
+                    className={cn(
+                      'rounded px-3 py-1 transition',
+                      form.enforce_attendance ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                    )}
+                  >
+                    Enforce Attendance ON
+                  </button>
+                </div>
+              ) : (
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                  {form.enforce_attendance ? 'Attendance ON (COE Locked)' : 'Attendance OFF (COE Locked)'}
+                </span>
+              )}
             </div>
 
             {/* Target Semesters Selector */}
@@ -761,15 +837,17 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                             <button
                               type="button"
                               disabled={feeModeMutation.isPending}
-                              onClick={() =>
+                              onClick={() => {
+                                const nextMode: ExamFeeTriggerMode =
+                                  (cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'ARREAR_ONLY'
+                                    ? 'BOTH_REGULAR_AND_ARREAR'
+                                    : 'ARREAR_ONLY'
                                 feeModeMutation.mutate({
                                   id: cycle.id,
-                                  fee_trigger_mode:
-                                    (cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'ARREAR_ONLY'
-                                      ? 'BOTH_REGULAR_AND_ARREAR'
-                                      : 'ARREAR_ONLY',
+                                  fee_trigger_mode: nextMode,
+                                  autoOpen: nextMode === 'ARREAR_ONLY' && cycle.status === 'DRAFT',
                                 })
-                              }
+                              }}
                               title="Click to toggle between Only Arrear Fees Trigger and Both Regular + Arrear Fees Trigger"
                               className={cn(
                                 'rounded-full px-2 py-0.5 text-[10px] font-bold border transition',
@@ -787,6 +865,31 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                               {(cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'BOTH_REGULAR_AND_ARREAR'
                                 ? 'Fee: Regular + Arrear'
                                 : 'Fee: Arrear Only'}
+                            </span>
+                          )}
+                          {isCoe ? (
+                            <button
+                              type="button"
+                              disabled={attendanceToggleMutation.isPending}
+                              onClick={() =>
+                                attendanceToggleMutation.mutate({
+                                  id: cycle.id,
+                                  enforce_attendance: !Boolean(cycle.enforce_attendance),
+                                })
+                              }
+                              title="COE Only: Toggle Attendance Eligibility Enforcement for this cycle"
+                              className={cn(
+                                'rounded-full px-2 py-0.5 text-[10px] font-bold border transition',
+                                cycle.enforce_attendance
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                              )}
+                            >
+                              {cycle.enforce_attendance ? 'Attendance: ON' : 'Attendance: OFF'}
+                            </button>
+                          ) : (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {cycle.enforce_attendance ? 'Attendance: ON' : 'Attendance: OFF'}
                             </span>
                           )}
                           {cycle.status === 'REGISTRATION_OPEN' && (

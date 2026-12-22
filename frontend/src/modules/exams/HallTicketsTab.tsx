@@ -211,13 +211,14 @@ export function HallTicketsTab({ institutionId, cycle, canIssue, canPrint }: Pro
         p_program_id: null,
       })
       if (error) throw error
-      return data as { issued: number; refreshed: number; skipped_no_eligible_courses: number }
+      return data as { issued: number; refreshed: number; skipped_no_eligible_courses: number; withheld_accounts?: number }
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['exam_hall_tickets', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['exam_cycle_stats', institutionId, cycle?.id] })
       setIssueNotice(
-        `Hall Ticket run complete: ${res.issued} newly issued, ${res.refreshed} course counts refreshed, ${res.skipped_no_eligible_courses} skipped (no eligible written/lab courses).`
+        `Hall Ticket run complete: ${res.issued} newly issued, ${res.refreshed} refreshed, ${res.skipped_no_eligible_courses} with 0 eligible written courses` +
+          (res.withheld_accounts ? `, ${res.withheld_accounts} withheld by Accounts Dept dues rule.` : '.')
       )
     },
     onError: (err) => {

@@ -46,6 +46,7 @@ export interface ExamCycle {
   scheme_batch?: number | null
   status: ExamCycleStatus
   fee_trigger_mode?: ExamFeeTriggerMode
+  enforce_attendance?: boolean
   is_default_active: boolean
   registration_starts_at: string | null
   registration_ends_at: string | null
