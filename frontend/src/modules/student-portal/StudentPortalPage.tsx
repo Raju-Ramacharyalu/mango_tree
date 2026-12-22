@@ -365,9 +365,19 @@ export function StudentPortalPage() {
     }
     if (targetSection === 'exams') return <StudentExamsPanel snapshot={snapshot} />
     if (targetSection === 'hall-ticket') {
+      const existingCourseIds = new Set(
+        (examAppCtx?.existing_registration?.courses ?? []).map((c) => c.course_id)
+      )
+      const unappliedArrears = (examAppCtx?.arrear_courses ?? []).filter(
+        (a) => !existingCourseIds.has(a.course_id)
+      )
       return (
         <StudentHallTicketPanel
           snapshot={snapshot}
+          unappliedArrears={unappliedArrears}
+          openCycleCode={examAppCtx?.active_cycle?.code ?? null}
+          onOpenExamApply={() => setSection('exam-apply')}
+          onOpenChallans={() => setSection('challans')}
           onPrintHallTicket={() =>
             printStudentHallTicket({
               institutionId: activeInstitutionId,

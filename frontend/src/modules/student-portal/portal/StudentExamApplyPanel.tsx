@@ -90,6 +90,13 @@ export function StudentExamApplyPanel({
     const subjectTotal = regSubjTotal + arrSubjTotal
     const total = appFee + gcFee + subjectTotal + lateFee
 
+    const hasNonAuditArrear = arrSelected.some((c) => !c.is_audit)
+    const arrearFeeRuleMissing =
+      hasNonAuditArrear &&
+      Number(feeCfg?.arrear_subject_fee ?? 0) <= 0 &&
+      Number(feeCfg?.application_fee ?? 0) <= 0 &&
+      Number(feeCfg?.grade_card_fee ?? 0) <= 0
+
     return {
       regCount: regSelected.length,
       arrCount: arrSelected.length,
@@ -100,6 +107,7 @@ export function StudentExamApplyPanel({
       lateFee,
       subjectTotal,
       total,
+      arrearFeeRuleMissing,
     }
   }, [selectedRegularIds, selectedArrearIds, regularCourses, arrearCourses, feeCfg, feeMode])
 
@@ -126,14 +134,19 @@ export function StudentExamApplyPanel({
     },
     onSuccess: (res) => {
       setErrorMsg(null)
-      setNotice(
-        res.challan_number
-          ? `Exam Application submitted (${res.regular_count} Regular + ${res.arrear_count} Arrear). Challan ${res.challan_number} (₹${Number(res.total_fee).toLocaleString('en-IN')}) generated!`
-          : `Exam Application Auto-Approved (${res.regular_count} Regular + ${res.arrear_count} Arrear). No exam fee due (₹0 — Waived). Your Hall Ticket is now available under Hall Ticket.`
-      )
       queryClient.invalidateQueries({ queryKey: ['student_exam_application_ctx', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['student_exam_challans', institutionId] })
       queryClient.invalidateQueries({ queryKey: ['student_portal_snapshot', institutionId] })
+      if (res.challan_number) {
+        setNotice(
+          `Application submitted (${res.regular_count} Regular + ${res.arrear_count} Arrear). Challan ${res.challan_number} (₹${Number(res.total_fee).toLocaleString('en-IN')}) generated — routing you to Fee Challans to complete payment & unlock your Hall Ticket.`
+        )
+        onOpenChallans()
+      } else {
+        setNotice(
+          `Regular Exam Application Auto-Approved (${res.regular_count} Regular subjects · ₹0 Waived). Your Hall Ticket is now available under Hall Ticket.`
+        )
+      }
     },
     onError: (err) => {
       const msg =
@@ -494,12 +507,31 @@ export function StudentExamApplyPanel({
           </p>
         )}
 
+        {liveCalc.arrearFeeRuleMissing && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950 font-semibold flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              Arrear exam fee rule is not configured yet for {ctx?.student?.program_level ?? 'this'} program level.
+              COE / Admin must set up an active Arrear Fee Rule under <strong>Exams → Fee Rules</strong> before arrear
+              challans can be generated.
+            </span>
+          </div>
+        )}
+
+        {liveCalc.arrCount > 0 && !liveCalc.arrearFeeRuleMissing && (
+          <p className="text-[11px] text-amber-900 font-medium">
+            Regular subjects under Arrear-Only mode are auto-approved at ₹0, while selected Arrear subjects stay pending
+            until you pay the generated Fee Challan and submit your UTR.
+          </p>
+        )}
+
         <button
           type="button"
           disabled={
             isLockedByPayment ||
             submitMutation.isPending ||
-            (liveCalc.regCount === 0 && liveCalc.arrCount === 0)
+            (liveCalc.regCount === 0 && liveCalc.arrCount === 0) ||
+            liveCalc.arrearFeeRuleMissing
           }
           onClick={() => submitMutation.mutate()}
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1a1c4b] px-4 py-3 text-xs font-extrabold text-white hover:bg-slate-900 disabled:opacity-40"

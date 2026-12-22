@@ -1,7 +1,7 @@
 import { AlertTriangle, Calendar, CheckCircle2, MapPin, Printer } from 'lucide-react'
 import type { StudentPortalSnapshot } from '@/types/operations'
 import { cn } from '@/utils/cn'
-import { fmtPortalSession } from './types'
+import { fmtPortalSession, type ExamApplyCourseItem } from './types'
 
 export function StudentExamsPanel({ snapshot }: { snapshot: StudentPortalSnapshot }) {
   const stu = snapshot.student
@@ -88,53 +88,117 @@ export function StudentExamsPanel({ snapshot }: { snapshot: StudentPortalSnapsho
 export function StudentHallTicketPanel({
   snapshot,
   onPrintHallTicket,
+  unappliedArrears = [],
+  openCycleCode,
+  onOpenExamApply,
+  onOpenChallans,
 }: {
   snapshot: StudentPortalSnapshot
   onPrintHallTicket: () => void
+  unappliedArrears?: ExamApplyCourseItem[]
+  openCycleCode?: string | null
+  onOpenExamApply?: () => void
+  onOpenChallans?: () => void
 }) {
   const stu = snapshot.student
   const upcomingCycle = snapshot.upcoming_cycle ?? null
+  const isChallanPendingHold = Boolean(
+    snapshot.hall_ticket?.status === 'WITHHELD' &&
+      (snapshot.hall_ticket.withheld_reason ?? '').toLowerCase().includes('challan')
+  )
 
   return (
-    <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-      {!snapshot.hall_ticket ? (
-        <p className="text-xs text-slate-500 text-center py-6">
-          No active exam Hall Ticket issued for Semester {stu?.current_sem ?? ''} yet.
-        </p>
-      ) : snapshot.hall_ticket.status === 'ISSUED' ? (
-        <>
-          <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold">
-            <CheckCircle2 className="h-4 w-4" />
-            Hall Ticket Issued &amp; Ready ({upcomingCycle?.code ?? snapshot.cycle?.code})
+    <div className="space-y-3">
+      {unappliedArrears.length > 0 && (
+        <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-2.5 shadow-xs">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1">
+              <p className="font-extrabold">
+                {unappliedArrears.length} Pending Arrear Subject{unappliedArrears.length > 1 ? 's' : ''} Not Included on
+                Your Hall Ticket
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Regular subjects are auto-approved, but Arrear subjects are <strong>not</strong> auto-approved. Apply
+                and pay the Arrear Exam Fee to add them to your {openCycleCode || upcomingCycle?.code || 'exam'} Hall
+                Ticket:
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {unappliedArrears.map((a) => (
+                  <span
+                    key={a.course_id}
+                    className="rounded-md border border-amber-300 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-amber-950"
+                  >
+                    {a.course_code} · S{a.semester_number} (Att #{a.attempt_number})
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
-          <div className="rounded-xl bg-amber-50/60 border border-amber-200 p-3 text-xs space-y-1">
-            <p>
-              <strong>Ticket No:</strong> <span className="font-mono">{snapshot.hall_ticket.ticket_number}</span>
-            </p>
-            <p>
-              <strong>Verify Code:</strong> <span className="font-mono">{snapshot.hall_ticket.verification_code}</span>
-            </p>
-            <p>
-              <strong>Eligible Subjects:</strong> {snapshot.hall_ticket.eligible_course_count}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onPrintHallTicket}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-600"
-          >
-            <Printer className="h-4 w-4" /> Download / Print A4 Hall Ticket
-          </button>
-        </>
-      ) : (
-        <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900 flex items-start gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-bold">Hall Ticket {snapshot.hall_ticket.status}</p>
-            <p className="mt-1">{snapshot.hall_ticket.withheld_reason || 'Contact COE / Accounts Desk.'}</p>
-          </div>
+          {onOpenExamApply && openCycleCode && (
+            <button
+              type="button"
+              onClick={onOpenExamApply}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1a1c4b] px-4 py-2 text-xs font-extrabold text-white hover:bg-slate-900"
+            >
+              Apply &amp; Pay Arrear Exam Fees ({openCycleCode}) →
+            </button>
+          )}
         </div>
       )}
+
+      <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+        {!snapshot.hall_ticket ? (
+          <p className="text-xs text-slate-500 text-center py-6">
+            No active exam Hall Ticket issued for Semester {stu?.current_sem ?? ''} yet.
+          </p>
+        ) : snapshot.hall_ticket.status === 'ISSUED' ? (
+          <>
+            <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold">
+              <CheckCircle2 className="h-4 w-4" />
+              Hall Ticket Issued &amp; Ready ({upcomingCycle?.code ?? snapshot.cycle?.code})
+            </div>
+            <div className="rounded-xl bg-amber-50/60 border border-amber-200 p-3 text-xs space-y-1">
+              <p>
+                <strong>Ticket No:</strong> <span className="font-mono">{snapshot.hall_ticket.ticket_number}</span>
+              </p>
+              <p>
+                <strong>Verify Code:</strong>{' '}
+                <span className="font-mono">{snapshot.hall_ticket.verification_code}</span>
+              </p>
+              <p>
+                <strong>Eligible Subjects:</strong> {snapshot.hall_ticket.eligible_course_count}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onPrintHallTicket}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-600"
+            >
+              <Printer className="h-4 w-4" /> Download / Print A4 Hall Ticket
+            </button>
+          </>
+        ) : (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900 space-y-3">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Hall Ticket {snapshot.hall_ticket.status}</p>
+                <p className="mt-1">{snapshot.hall_ticket.withheld_reason || 'Contact COE / Accounts Desk.'}</p>
+              </div>
+            </div>
+            {isChallanPendingHold && onOpenChallans && (
+              <button
+                type="button"
+                onClick={onOpenChallans}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-indigo-700"
+              >
+                Open Fee Challans &amp; Submit UTR Now →
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
