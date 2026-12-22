@@ -212,48 +212,107 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
       const { student, selectedCourses, matchedRule, feeSummary, remarks } = payload
       if (!student.program_id) throw new Error('Selected student has no active program enrollment.')
 
-      const { data: header, error: headerErr } = await supabase
+      const feeTriggerMode = cycle.fee_trigger_mode ?? 'ARREAR_ONLY'
+      const arrearRule =
+        resolveFeeRule(feeRules, { id: cycle.id, cycle_type: 'ARREAR' }, student.program_level) ?? matchedRule
+      const hasRegular = selectedCourses.some((c) => c.registration_category === 'REGULAR')
+      const resolvedRegType = hasRegular ? 'REGULAR' : cycle.cycle_type === 'REGULAR' ? 'ARREAR' : cycle.cycle_type
+
+      // Upsert into existing student registration in this cycle so staff can append Arrears onto Regular drafts
+      const { data: existingHeader } = await supabase
         .from('exam_registrations')
-        .insert({
+        .select('id, payment_status')
+        .eq('institution_id', institutionId)
+        .eq('exam_cycle_id', cycle.id)
+        .eq('student_id', student.id)
+        .maybeSingle()
+
+      let registrationId: string
+      if (existingHeader?.id) {
+        registrationId = existingHeader.id as string
+      } else {
+        const { data: header, error: headerErr } = await supabase
+          .from('exam_registrations')
+          .insert({
+            institution_id: institutionId,
+            exam_cycle_id: cycle.id,
+            student_id: student.id,
+            enrollment_id: student.enrollment_id,
+            program_id: student.program_id,
+            academic_period_id: student.current_period_id,
+            registration_type: resolvedRegType,
+            status: 'SUBMITTED',
+            application_fee: feeSummary.appFee,
+            grade_card_fee: feeSummary.gradeFee,
+            subject_fee_total: feeSummary.subjectTotal,
+            late_fee: feeSummary.lateFee,
+            payment_status: feeSummary.total <= 0 ? 'WAIVED' : 'PENDING',
+            remarks: remarks.trim() || null,
+            created_by: session?.user.id ?? null,
+            updated_by: session?.user.id ?? null,
+          })
+          .select('id')
+          .single()
+        if (headerErr) throw headerErr
+        registrationId = header.id as string
+      }
+
+      const courseRows = selectedCourses.map((item) => {
+        const isArr = item.registration_category !== 'REGULAR' || item.attempt_number > 1
+        return {
           institution_id: institutionId,
           exam_cycle_id: cycle.id,
+          registration_id: registrationId,
           student_id: student.id,
-          enrollment_id: student.enrollment_id,
-          program_id: student.program_id,
+          course_id: item.course.id,
           academic_period_id: student.current_period_id,
-          registration_type: cycle.cycle_type,
-          status: 'SUBMITTED',
-          application_fee: feeSummary.appFee,
-          grade_card_fee: feeSummary.gradeFee,
-          subject_fee_total: feeSummary.subjectTotal,
-          late_fee: feeSummary.lateFee,
-          payment_status: 'PENDING',
-          remarks: remarks.trim() || null,
+          attempt_number: item.attempt_number,
+          registration_category: item.registration_category,
+          is_online_exempt: item.course.is_online,
+          subject_fee: computeCourseFee(item.course, item.attempt_number, isArr ? arrearRule : matchedRule, {
+            registrationCategory: item.registration_category,
+            feeTriggerMode,
+          }),
+          eligibility_status: item.course.is_online ? 'EXEMPT' : 'ELIGIBLE',
           created_by: session?.user.id ?? null,
           updated_by: session?.user.id ?? null,
-        })
-        .select('id')
-        .single()
-      if (headerErr) throw headerErr
+        }
+      })
 
-      const courseRows = selectedCourses.map((item) => ({
-        institution_id: institutionId,
-        exam_cycle_id: cycle.id,
-        registration_id: header.id as string,
-        student_id: student.id,
-        course_id: item.course.id,
-        academic_period_id: student.current_period_id,
-        attempt_number: item.attempt_number,
-        registration_category: item.registration_category,
-        is_online_exempt: item.course.is_online,
-        subject_fee: computeCourseFee(item.course, item.attempt_number, matchedRule),
-        eligibility_status: item.course.is_online ? 'EXEMPT' : 'ELIGIBLE',
-        created_by: session?.user.id ?? null,
-        updated_by: session?.user.id ?? null,
-      }))
-
-      const { error: courseErr } = await supabase.from('exam_registration_courses').insert(courseRows)
+      const { error: courseErr } = await supabase
+        .from('exam_registration_courses')
+        .upsert(courseRows, { onConflict: 'registration_id,course_id' })
       if (courseErr) throw courseErr
+
+      if (existingHeader?.id) {
+        const { data: allRows } = await supabase
+          .from('exam_registration_courses')
+          .select('subject_fee, registration_category')
+          .eq('registration_id', registrationId)
+        const recomputedSubjTotal = (allRows ?? []).reduce((s, r) => s + Number(r.subject_fee ?? 0), 0)
+        const anyRegular = (allRows ?? []).some((r) => r.registration_category === 'REGULAR')
+        const totalPay = feeSummary.appFee + feeSummary.gradeFee + recomputedSubjTotal + feeSummary.lateFee
+        const { error: updErr } = await supabase
+          .from('exam_registrations')
+          .update({
+            registration_type: anyRegular ? 'REGULAR' : resolvedRegType,
+            status: 'SUBMITTED',
+            application_fee: feeSummary.appFee,
+            grade_card_fee: feeSummary.gradeFee,
+            subject_fee_total: recomputedSubjTotal,
+            late_fee: feeSummary.lateFee,
+            payment_status:
+              existingHeader.payment_status === 'PAID'
+                ? 'PAID'
+                : totalPay <= 0
+                  ? 'WAIVED'
+                  : 'PENDING',
+            remarks: remarks.trim() || null,
+            updated_by: session?.user.id ?? null,
+          })
+          .eq('id', registrationId)
+        if (updErr) throw updErr
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['exam_registrations', institutionId, cycle?.id] })

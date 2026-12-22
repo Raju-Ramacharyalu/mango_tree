@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, X } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { OpenBookSelect, buildCourseFolderOptions } from '@/components/OpenBookSelect'
-import type { CourseCatalogOption, ExamCycle, ExamFeeRule, ProgramLevel } from '@/types/exams'
+import type { CourseCatalogOption, ExamCycle, ExamFeeRule, ProgramLevel, RegistrationCourseCategory } from '@/types/exams'
 import {
   computeCourseFee,
   computeRegistrationFeeSummary,
@@ -96,22 +96,51 @@ export function NewRegistrationModal({
     },
   })
 
+  const { data: studentAppCtx } = useQuery<{
+    found?: boolean
+    regular_courses?: Array<{ course_id: string; course_code: string; course_title: string; credits: number; is_online: boolean; category_code: string | null }>
+    arrear_courses?: Array<{ course_id: string; course_code: string; course_title: string; credits: number; is_online: boolean; category_code: string | null; attempt_number: number; semester_number: number; last_grade_code?: string | null }>
+  } | null>({
+    queryKey: ['modal_student_exam_app_ctx', institutionId, cycle.id, selectedStudent?.registration_number ?? ''],
+    enabled: Boolean(selectedStudent?.registration_number),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_student_exam_application_context', {
+        p_institution_id: institutionId,
+        p_exam_cycle_id: cycle.id,
+        p_preview_usn: selectedStudent!.registration_number,
+      })
+      if (error) return null
+      return (data as Record<string, unknown>) ?? null
+    },
+  })
+
   const matchedRule = useMemo(
     () => resolveFeeRule(feeRules, cycle, selectedStudent?.program_level ?? null),
     [feeRules, cycle, selectedStudent]
   )
+
+  const arrearRule = useMemo(
+    () =>
+      resolveFeeRule(feeRules, { id: cycle.id, cycle_type: 'ARREAR' }, selectedStudent?.program_level ?? null) ??
+      matchedRule,
+    [feeRules, cycle.id, selectedStudent, matchedRule]
+  )
+
+  const feeTriggerMode = cycle.fee_trigger_mode ?? 'ARREAR_ONLY'
 
   const feeSummary = useMemo(
     () =>
       computeRegistrationFeeSummary({
         selectedCourses,
         matchedRule,
+        arrearRule,
+        feeTriggerMode,
         lateFeeStartsAt: cycle.late_fee_starts_at,
         appFeeOverride,
         gradeCardFeeOverride,
         lateFeeOverride,
       }),
-    [selectedCourses, matchedRule, cycle.late_fee_starts_at, appFeeOverride, gradeCardFeeOverride, lateFeeOverride]
+    [selectedCourses, matchedRule, arrearRule, feeTriggerMode, cycle.late_fee_starts_at, appFeeOverride, gradeCardFeeOverride, lateFeeOverride]
   )
 
   const filteredCatalog = useMemo(() => {
@@ -123,16 +152,69 @@ export function NewRegistrationModal({
       .slice(0, 12)
   }, [coursesCatalog, courseSearch, selectedCourses])
 
-  const addCourse = (course: CourseCatalogOption) => {
+  const addCourse = (
+    course: CourseCatalogOption,
+    categoryOverride?: RegistrationCourseCategory,
+    attemptOverride?: number
+  ) => {
     if (selectedCourses.some((x) => x.course.id === course.id)) return
+    const cat = categoryOverride ?? mapCycleToCourseCategory(cycle.cycle_type)
+    const att = attemptOverride ?? (cat === 'ARREAR' ? 2 : 1)
     setSelectedCourses((prev) => [
       ...prev,
       {
         course,
-        attempt_number: 1,
-        registration_category: mapCycleToCourseCategory(cycle.cycle_type),
+        attempt_number: att,
+        registration_category: cat,
       },
     ])
+  }
+
+  const loadDetectedCourses = (mode: 'REGULAR' | 'ARREAR' | 'BOTH') => {
+    const regList = studentAppCtx?.regular_courses ?? []
+    const arrList = studentAppCtx?.arrear_courses ?? []
+    const toAdd: DraftCourseSelection[] = []
+    if (mode === 'REGULAR' || mode === 'BOTH') {
+      for (const rc of regList) {
+        const found = coursesCatalog.find((c) => c.id === rc.course_id) ?? {
+          id: rc.course_id,
+          course_code: rc.course_code,
+          title: rc.course_title,
+          default_credits: rc.credits,
+          is_online: rc.is_online,
+          category_code: rc.category_code,
+        }
+        toAdd.push({ course: found, attempt_number: 1, registration_category: 'REGULAR' })
+      }
+    }
+    if (mode === 'ARREAR' || mode === 'BOTH') {
+      for (const ac of arrList) {
+        const found = coursesCatalog.find((c) => c.id === ac.course_id) ?? {
+          id: ac.course_id,
+          course_code: ac.course_code,
+          title: ac.course_title,
+          default_credits: ac.credits,
+          is_online: ac.is_online,
+          category_code: ac.category_code,
+        }
+        toAdd.push({
+          course: found,
+          attempt_number: Math.max(2, Number(ac.attempt_number || 2)),
+          registration_category: 'ARREAR',
+        })
+      }
+    }
+    setSelectedCourses((prev) => {
+      const existing = new Set(prev.map((p) => p.course.id))
+      const merged = [...prev]
+      for (const item of toAdd) {
+        if (!existing.has(item.course.id)) {
+          existing.add(item.course.id)
+          merged.push(item)
+        }
+      }
+      return merged
+    })
   }
 
   const handleConfirm = () => {
@@ -238,9 +320,49 @@ export function NewRegistrationModal({
           )}
         </div>
 
+        {selectedStudent && studentAppCtx?.found && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-amber-950">
+                Auto-Detected Subjects for {selectedStudent.registration_number}:{' '}
+                {(studentAppCtx.regular_courses ?? []).length} Regular ·{' '}
+                {(studentAppCtx.arrear_courses ?? []).length} Pending Arrear(s)
+              </p>
+              <span className="rounded-full bg-white border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                {feeTriggerMode === 'ARREAR_ONLY' ? 'Fee Mode: Arrear Only (Reg ₹0)' : 'Fee Mode: Regular + Arrear'}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => loadDetectedCourses('BOTH')}
+                className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700"
+              >
+                + Load Combined (Regular + Arrears)
+              </button>
+              <button
+                type="button"
+                onClick={() => loadDetectedCourses('REGULAR')}
+                disabled={(studentAppCtx.regular_courses ?? []).length === 0}
+                className="rounded-md border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"
+              >
+                + Regular ({(studentAppCtx.regular_courses ?? []).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => loadDetectedCourses('ARREAR')}
+                disabled={(studentAppCtx.arrear_courses ?? []).length === 0}
+                className="rounded-md border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+              >
+                + Pending Arrears ({(studentAppCtx.arrear_courses ?? []).length})
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2">
           <label className="block text-xs font-semibold text-slate-700">
-            2. Add Subjects &amp; Attempt Numbers (Open-Book Folders)
+            2. Add Subjects (Regular + Arrear Combined) &amp; Attempt Numbers
           </label>
           <OpenBookSelect
             value=""
@@ -288,7 +410,11 @@ export function NewRegistrationModal({
           {selectedCourses.length > 0 && (
             <div className="space-y-1.5 pt-1">
               {selectedCourses.map((item, idx) => {
-                const fee = computeCourseFee(item.course, item.attempt_number, matchedRule)
+                const isArr = item.registration_category !== 'REGULAR' || item.attempt_number > 1
+                const fee = computeCourseFee(item.course, item.attempt_number, isArr ? arrearRule : matchedRule, {
+                  registrationCategory: item.registration_category,
+                  feeTriggerMode,
+                })
                 return (
                   <div
                     key={item.course.id}
@@ -304,6 +430,36 @@ export function NewRegistrationModal({
                       )}
                     </div>
                     <div className="flex items-center gap-2">
+                      <div className="w-36">
+                        <OpenBookSelect
+                          value={item.registration_category}
+                          onChange={(val) => {
+                            if (!val) return
+                            const cat = val as RegistrationCourseCategory
+                            setSelectedCourses((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? {
+                                      ...row,
+                                      registration_category: cat,
+                                      attempt_number:
+                                        cat === 'REGULAR' ? 1 : Math.max(2, row.attempt_number),
+                                    }
+                                  : row
+                              )
+                            )
+                          }}
+                          options={[
+                            { value: 'REGULAR', label: 'REGULAR', folder: 'Registration Category' },
+                            { value: 'ARREAR', label: 'ARREAR', folder: 'Registration Category' },
+                            { value: 'IMPROVEMENT', label: 'IMPROVEMENT', folder: 'Registration Category' },
+                            { value: 'SUMMER', label: 'SUMMER', folder: 'Registration Category' },
+                            { value: 'ODE', label: 'ODE', folder: 'Registration Category' },
+                          ]}
+                          allowClear={false}
+                          searchPlaceholder="Category..."
+                        />
+                      </div>
                       <label className="text-[11px] text-slate-500">
                         Attempt:
                         <input

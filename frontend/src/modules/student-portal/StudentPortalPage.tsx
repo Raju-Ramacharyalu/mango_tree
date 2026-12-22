@@ -33,6 +33,7 @@ import {
   groupConsolidatedResultsBySemester,
   type PortalSection,
   type StudentCourseRegContext,
+  type StudentExamApplicationContext,
 } from './portal/types'
 import {
   printStudentConsolidatedTranscript,
@@ -46,6 +47,7 @@ const StudentGrowthGoalsPanel = lazy(() =>
   import('./StudentGrowthGoalsPanel').then((m) => ({ default: m.StudentGrowthGoalsPanel }))
 )
 import { StudentCourseRegPanel } from './portal/StudentCourseRegPanel'
+import { StudentExamApplyPanel } from './portal/StudentExamApplyPanel'
 import {
   StudentExamsPanel,
   StudentHallTicketPanel,
@@ -66,6 +68,7 @@ export function StudentPortalPage() {
   const [section, setSection] = useState<PortalSection>('home')
   const [resultMode, setResultMode] = useState<'CONSOLIDATED' | 'CYCLE'>('CONSOLIDATED')
   const [selectedCycleId, setSelectedCycleId] = useState<string>('')
+  const [selectedApplyCycleId, setSelectedApplyCycleId] = useState<string>('')
   const [usnInput, setUsnInput] = useState('')
   const [activePreviewUsn, setActivePreviewUsn] = useState('')
   const [signedPhotoUrl, setSignedPhotoUrl] = useState<string | null>(null)
@@ -161,6 +164,20 @@ export function StudentPortalPage() {
       })
       if (rpcErr) throw rpcErr
       return data as StudentCourseRegContext
+    },
+  })
+
+  const { data: examAppCtx, isLoading: loadingExamApp } = useQuery<StudentExamApplicationContext>({
+    queryKey: ['student_exam_application_ctx', activeInstitutionId, selectedApplyCycleId || null, activePreviewUsn],
+    enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId),
+    queryFn: async () => {
+      const { data, error: rpcErr } = await supabase.rpc('get_student_exam_application_context', {
+        p_institution_id: activeInstitutionId!,
+        p_exam_cycle_id: selectedApplyCycleId || null,
+        p_preview_usn: activePreviewUsn.trim() || null,
+      })
+      if (rpcErr) throw rpcErr
+      return data as StudentExamApplicationContext
     },
   })
 
@@ -280,6 +297,19 @@ export function StudentPortalPage() {
           institutionName={institutionName}
           data={studentChallans}
           isLoading={loadingChallans}
+        />
+      )
+    }
+    if (targetSection === 'exam-apply') {
+      return (
+        <StudentExamApplyPanel
+          institutionId={activeInstitutionId}
+          previewUsn={activePreviewUsn}
+          selectedCycleId={selectedApplyCycleId}
+          onSelectCycleId={setSelectedApplyCycleId}
+          ctx={examAppCtx}
+          isLoading={loadingExamApp}
+          onOpenChallans={() => setSection('challans')}
         />
       )
     }
@@ -531,6 +561,31 @@ export function StudentPortalPage() {
               </button>
             )}
 
+            {examAppCtx?.is_high_priority_pending && examAppCtx.active_cycle && section !== 'exam-apply' && (
+              <button
+                type="button"
+                onClick={() => setSection('exam-apply')}
+                className="w-full text-left rounded-2xl bg-[#1a1c4b] text-white p-3.5 shadow-md flex items-start gap-2.5 border border-amber-400/60 hover:bg-slate-900 transition"
+              >
+                <AlertTriangle className="h-5 w-5 shrink-0 text-amber-300 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-300">
+                    Exam Registration Open · {examAppCtx.active_cycle.code}
+                  </p>
+                  <p className="text-xs font-bold leading-snug">
+                    Apply for Regular
+                    {examAppCtx.pending_arrear_count > 0
+                      ? ` + ${examAppCtx.pending_arrear_count} Pending Arrear(s)`
+                      : ' Subjects'}
+                    {examAppCtx.active_cycle.registration_ends_at
+                      ? ` (Closes ${examAppCtx.active_cycle.registration_ends_at.slice(0, 10)})`
+                      : ''}
+                    . Tap to apply →
+                  </p>
+                </div>
+              </button>
+            )}
+
             {section === 'home' ? (
               <>
                 <div className="rounded-3xl bg-white p-4 shadow-sm border border-slate-100 space-y-4">
@@ -674,6 +729,12 @@ export function StudentPortalPage() {
                         icon: ClipboardCheck,
                         color: courseRegCtx?.is_high_priority_pending ? 'text-red-600' : 'text-emerald-600',
                         onClick: () => setSection('course-reg'),
+                      },
+                      {
+                        label: examAppCtx?.is_high_priority_pending ? 'Exam Apply !' : 'Exam Apply',
+                        icon: ClipboardCheck,
+                        color: examAppCtx?.is_high_priority_pending ? 'text-amber-600' : 'text-indigo-600',
+                        onClick: () => setSection('exam-apply'),
                       },
                     ].map(({ label, icon: Icon, color, onClick }) => (
                       <button
@@ -840,6 +901,28 @@ export function StudentPortalPage() {
             </button>
           )}
 
+          {examAppCtx?.is_high_priority_pending && examAppCtx.active_cycle && section !== 'exam-apply' && (
+            <button
+              type="button"
+              onClick={() => setSection('exam-apply')}
+              className="w-full text-left rounded-xl bg-[#1a1c4b] text-white px-4 py-3 shadow-sm flex items-center justify-between gap-3 hover:bg-slate-900"
+            >
+              <div className="flex items-center gap-2.5 text-xs">
+                <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0" />
+                <span>
+                  <strong>EXAM APPLICATION OPEN ({examAppCtx.active_cycle.code}):</strong> Submit combined Regular
+                  {examAppCtx.pending_arrear_count > 0
+                    ? ` + ${examAppCtx.pending_arrear_count} Pending Arrear subject(s)`
+                    : ' subjects'}{' '}
+                  now.
+                </span>
+              </div>
+              <span className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950 shrink-0">
+                Apply Now →
+              </span>
+            </button>
+          )}
+
           {activeInstitutionId && (
             <AcademicCalendarBanner
               institutionId={activeInstitutionId}
@@ -866,6 +949,11 @@ export function StudentPortalPage() {
                 {
                   id: 'course-reg',
                   label: courseRegCtx?.is_high_priority_pending ? 'Course Reg (!)' : 'Course Reg',
+                  icon: ClipboardCheck,
+                },
+                {
+                  id: 'exam-apply',
+                  label: examAppCtx?.is_high_priority_pending ? 'Exam Apply (!)' : 'Exam Apply',
                   icon: ClipboardCheck,
                 },
                 { id: 'results', label: 'Results (*)', icon: Award },

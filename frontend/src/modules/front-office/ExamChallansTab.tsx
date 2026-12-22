@@ -23,6 +23,7 @@ import {
   type PublicPaymentConfig,
 } from './challanPrint'
 import { cn } from '@/utils/cn'
+import { FrontOfficeExamApplyCard } from './FrontOfficeExamApplyCard'
 
 type ChallanRow = ChallanPrintRecord & {
   id: string
@@ -582,6 +583,11 @@ export function ExamChallansTab({
             ))}
           </div>
         </div>
+      )}
+
+      {/* Combined Regular + Arrear Exam Application Desk */}
+      {view === 'DESK' && canManage && (
+        <FrontOfficeExamApplyCard institutionId={institutionId} cycle={cycle} />
       )}
 
       {/* Standalone Challan Generator (Arrear / Summer / ODE / Reval / Photocopy / Grade Card) */}

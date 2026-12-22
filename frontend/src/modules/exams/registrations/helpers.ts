@@ -2,6 +2,7 @@ import type {
   CourseCatalogOption,
   ExamCycle,
   ExamFeeRule,
+  ExamFeeTriggerMode,
   PaymentStatus,
   ProgramLevel,
   RegistrationCourseCategory,
@@ -106,14 +107,23 @@ export function isAuditCourse(
 export function computeCourseFee(
   course: Pick<CourseCatalogOption, 'is_online'> & { category_code?: string | null; course_slot_type?: string | null },
   attemptNumber: number,
-  rule: ExamFeeRule | null
+  rule: ExamFeeRule | null,
+  options?: {
+    registrationCategory?: RegistrationCourseCategory
+    feeTriggerMode?: ExamFeeTriggerMode
+  }
 ): number {
   if (!rule) return 0
   if (isAuditCourse({ category_code: course.category_code ?? null, course_slot_type: course.course_slot_type })) return 0
+  const isRegularCourse =
+    options?.registrationCategory === 'REGULAR' || (!options?.registrationCategory && attemptNumber <= 1)
+  if (options?.feeTriggerMode === 'ARREAR_ONLY' && isRegularCourse) return 0
   if (course.is_online) return Number(rule.online_course_fee || 0)
-  return attemptNumber <= 1
-    ? Number(rule.first_attempt_subject_fee || 0)
-    : Number(rule.subsequent_attempt_subject_fee || 0)
+  if (attemptNumber <= 1) {
+    return Number(rule.first_attempt_subject_fee || 0)
+  }
+  const subFee = Number(rule.subsequent_attempt_subject_fee || 0)
+  return subFee > 0 ? subFee : options?.registrationCategory === 'ARREAR' ? Number(rule.first_attempt_subject_fee || 0) : 0
 }
 
 export function mapCycleToCourseCategory(cycleType: ExamCycle['cycle_type']): RegistrationCourseCategory {
@@ -126,6 +136,8 @@ export function mapCycleToCourseCategory(cycleType: ExamCycle['cycle_type']): Re
 export function computeRegistrationFeeSummary(params: {
   selectedCourses: DraftCourseSelection[]
   matchedRule: ExamFeeRule | null
+  arrearRule?: ExamFeeRule | null
+  feeTriggerMode?: ExamFeeTriggerMode
   lateFeeStartsAt: string | null | undefined
   appFeeOverride: string
   gradeCardFeeOverride: string
@@ -141,22 +153,39 @@ export function computeRegistrationFeeSummary(params: {
   const {
     selectedCourses,
     matchedRule,
+    arrearRule = null,
+    feeTriggerMode,
     lateFeeStartsAt,
     appFeeOverride,
     gradeCardFeeOverride,
     lateFeeOverride,
     now = new Date(),
   } = params
-  const appFee = appFeeOverride !== '' ? Number(appFeeOverride) || 0 : Number(matchedRule?.application_fee ?? 0)
+  const hasArrears = selectedCourses.some((c) => c.registration_category !== 'REGULAR' || c.attempt_number > 1)
+  const shouldBillBase = feeTriggerMode === 'ARREAR_ONLY' ? hasArrears : selectedCourses.length > 0 || !feeTriggerMode
+  const baseRule = feeTriggerMode === 'ARREAR_ONLY' ? (arrearRule ?? matchedRule) : (matchedRule ?? arrearRule)
+  const appFee =
+    appFeeOverride !== '' ? Number(appFeeOverride) || 0 : shouldBillBase ? Number(baseRule?.application_fee ?? 0) : 0
   const gradeFee =
-    gradeCardFeeOverride !== '' ? Number(gradeCardFeeOverride) || 0 : Number(matchedRule?.grade_card_fee ?? 0)
+    gradeCardFeeOverride !== ''
+      ? Number(gradeCardFeeOverride) || 0
+      : shouldBillBase
+        ? Number(baseRule?.grade_card_fee ?? 0)
+        : 0
   const isLateWindow = Boolean(lateFeeStartsAt && now >= new Date(lateFeeStartsAt))
-  const defaultLate = isLateWindow ? Number(matchedRule?.late_fee ?? 0) : 0
+  const defaultLate = isLateWindow && shouldBillBase ? Number(baseRule?.late_fee ?? 0) : 0
   const lateFee = lateFeeOverride !== '' ? Number(lateFeeOverride) || 0 : defaultLate
-  const subjectTotal = selectedCourses.reduce(
-    (sum, item) => sum + computeCourseFee(item.course, item.attempt_number, matchedRule),
-    0
-  )
+  const subjectTotal = selectedCourses.reduce((sum, item) => {
+    const isArr = item.registration_category !== 'REGULAR' || item.attempt_number > 1
+    const rule = isArr ? (arrearRule ?? matchedRule) : matchedRule
+    return (
+      sum +
+      computeCourseFee(item.course, item.attempt_number, rule, {
+        registrationCategory: item.registration_category,
+        feeTriggerMode,
+      })
+    )
+  }, 0)
   return {
     appFee,
     gradeFee,

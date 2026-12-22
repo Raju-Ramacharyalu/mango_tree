@@ -5,6 +5,7 @@ export type PortalSection =
   | 'attendance'
   | 'challans'
   | 'course-reg'
+  | 'exam-apply'
   | 'results'
   | 'exams'
   | 'hall-ticket'
@@ -203,4 +204,111 @@ export function groupConsolidatedResultsBySemester(
         status: hasFail ? 'FAIL' : 'PASS',
       }
     })
+}
+
+
+export interface ExamApplyCourseItem {
+  course_id: string
+  course_code: string
+  course_title: string
+  credits: number
+  semester_number: number
+  is_online: boolean
+  is_audit: boolean
+  category_code: string
+  attempt_number: number
+  last_grade_code?: string | null
+  last_result_status?: string | null
+  last_cycle_code?: string | null
+}
+
+export interface StudentExamApplicationContext {
+  found: boolean
+  reason?: string
+  student?: {
+    id: string
+    registration_number: string
+    full_name: string
+    program_code: string
+    program_name: string
+    program_level: string
+    current_sem: number
+    enrollment_status: string
+    student_category: string
+    section_name?: string | null
+  }
+  open_cycles: Array<{
+    id: string
+    code: string
+    name: string
+    academic_year: string
+    cycle_type: string
+    term?: string | null
+    program_level?: string | null
+    status: string
+    fee_trigger_mode: 'ARREAR_ONLY' | 'BOTH_REGULAR_AND_ARREAR'
+    registration_ends_at: string | null
+    late_fee_starts_at: string | null
+  }>
+  active_cycle: {
+    id: string
+    code: string
+    name: string
+    academic_year: string
+    cycle_type: string
+    term?: string | null
+    program_level?: string | null
+    status: string
+    fee_trigger_mode: 'ARREAR_ONLY' | 'BOTH_REGULAR_AND_ARREAR'
+    registration_ends_at: string | null
+    late_fee_starts_at: string | null
+  } | null
+  regular_courses: ExamApplyCourseItem[]
+  arrear_courses: ExamApplyCourseItem[]
+  pending_arrear_count: number
+  unapplied_arrear_count: number
+  fee_config: {
+    fee_trigger_mode: 'ARREAR_ONLY' | 'BOTH_REGULAR_AND_ARREAR'
+    is_late_window: boolean
+    regular_rule_name: string | null
+    arrear_rule_name: string | null
+    application_fee: number
+    grade_card_fee: number
+    regular_subject_fee: number
+    arrear_subject_fee: number
+    online_course_fee: number
+    late_fee: number
+  } | null
+  existing_registration: {
+    id: string
+    registration_type: string
+    status: string
+    payment_status: string
+    application_fee: number
+    grade_card_fee: number
+    subject_fee_total: number
+    late_fee: number
+    total_fee: number
+    remarks: string | null
+    courses: Array<{
+      id: string
+      course_id: string
+      course_code: string
+      course_title: string
+      attempt_number: number
+      registration_category: string
+      subject_fee: number
+      eligibility_status: string
+    }>
+  } | null
+  existing_challan: {
+    id: string
+    challan_number: string
+    fee_category: string
+    total_amount: number
+    status: string
+    payment_reference: string | null
+    payment_channel: string | null
+  } | null
+  is_high_priority_pending: boolean
 }

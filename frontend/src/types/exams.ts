@@ -1,5 +1,7 @@
 export type ExamCycleType = 'REGULAR' | 'ARREAR' | 'SUPPLEMENTARY' | 'SUMMER' | 'ODE' | 'MAKEUP'
 
+export type ExamFeeTriggerMode = 'ARREAR_ONLY' | 'BOTH_REGULAR_AND_ARREAR'
+
 export type ExamCycleTerm = 'ODD' | 'EVEN' | 'SUMMER' | 'SPECIAL'
 
 export type ExamCycleProgramScope = 'ALL' | 'UG' | 'PG' | 'DIPLOMA' | 'INTEGRATED' | 'DOCTORAL'
@@ -43,6 +45,7 @@ export interface ExamCycle {
   target_semesters?: number[] | null
   scheme_batch?: number | null
   status: ExamCycleStatus
+  fee_trigger_mode?: ExamFeeTriggerMode
   is_default_active: boolean
   registration_starts_at: string | null
   registration_ends_at: string | null

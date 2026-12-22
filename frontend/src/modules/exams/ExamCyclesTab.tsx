@@ -11,6 +11,7 @@ import type {
   ExamCycleStatus,
   ExamCycleTerm,
   ExamCycleType,
+  ExamFeeTriggerMode,
 } from '@/types/exams'
 import { cn } from '@/utils/cn'
 
@@ -56,6 +57,7 @@ interface CycleFormState {
   target_semesters: number[]
   scheme_batch: string
   status: ExamCycleStatus
+  fee_trigger_mode: ExamFeeTriggerMode
   is_default_active: boolean
   registration_starts_at: string
   registration_ends_at: string
@@ -74,6 +76,7 @@ const emptyForm = (defaultAy = getCurrentDefaultAcademicYear()): CycleFormState 
   target_semesters: [1, 3, 5, 7],
   scheme_batch: '',
   status: 'DRAFT',
+  fee_trigger_mode: 'ARREAR_ONLY',
   is_default_active: false,
   registration_starts_at: '',
   registration_ends_at: '',
@@ -190,6 +193,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
         target_semesters: form.target_semesters.length > 0 ? form.target_semesters : null,
         scheme_batch: parsedScheme,
         status: form.status,
+        fee_trigger_mode: form.fee_trigger_mode,
         is_default_active: form.is_default_active,
         registration_starts_at: form.registration_starts_at
           ? new Date(`${form.registration_starts_at}T00:00:00+05:30`).toISOString()
@@ -275,6 +279,20 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
     },
   })
 
+  const feeModeMutation = useMutation({
+    mutationFn: async ({ id, fee_trigger_mode }: { id: string; fee_trigger_mode: ExamFeeTriggerMode }) => {
+      const { error } = await supabase
+        .from('exam_cycles')
+        .update({ fee_trigger_mode, updated_by: session?.user.id ?? null })
+        .eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['exam_cycles', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_exam_application_ctx', institutionId] })
+    },
+  })
+
   const deleteMutation = useMutation({
     mutationFn: async (cycleId: string) => {
       const { error } = await supabase
@@ -307,6 +325,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       target_semesters: Array.isArray(cycle.target_semesters) ? cycle.target_semesters : [],
       scheme_batch: cycle.scheme_batch != null ? String(cycle.scheme_batch) : '',
       status: cycle.status,
+      fee_trigger_mode: cycle.fee_trigger_mode ?? 'ARREAR_ONLY',
       is_default_active: cycle.is_default_active,
       registration_starts_at: toDateInput(cycle.registration_starts_at),
       registration_ends_at: toDateInput(cycle.registration_ends_at),
@@ -464,6 +483,52 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                 allowClear={false}
                 searchPlaceholder="Search status..."
               />
+            </div>
+
+            {/* Exam Fee Trigger Mode (Arrear-Only vs Both Regular + Arrear) */}
+            <div className="md:col-span-3 rounded-md border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-indigo-950">
+                  Student &amp; Front Office Exam Fee Trigger Mode *
+                </label>
+                <span className="text-[11px] text-slate-600">
+                  Applies to combined Regular + Arrear exam applications when status is REGISTRATION OPEN
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, fee_trigger_mode: 'ARREAR_ONLY' })}
+                  className={cn(
+                    'rounded-lg border p-2.5 text-left transition',
+                    form.fee_trigger_mode === 'ARREAR_ONLY'
+                      ? 'border-indigo-600 bg-white ring-2 ring-indigo-500/20'
+                      : 'border-slate-200 bg-white/70 hover:border-indigo-300'
+                  )}
+                >
+                  <p className="text-xs font-bold text-slate-900">1. Only Arrear Fees Trigger</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Regular current-semester subjects are included at ₹0 (bundled in tuition/college fees); only
+                    selected Arrear / Backlog subjects generate a Fee Challan.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, fee_trigger_mode: 'BOTH_REGULAR_AND_ARREAR' })}
+                  className={cn(
+                    'rounded-lg border p-2.5 text-left transition',
+                    form.fee_trigger_mode === 'BOTH_REGULAR_AND_ARREAR'
+                      ? 'border-indigo-600 bg-white ring-2 ring-indigo-500/20'
+                      : 'border-slate-200 bg-white/70 hover:border-indigo-300'
+                  )}
+                >
+                  <p className="text-xs font-bold text-slate-900">2. Both Regular &amp; Arrear Fees Trigger</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Bills Regular subjects (1st-attempt fee) + any selected Arrear subjects (re-attempt fee) together
+                    in one combined application &amp; Fee Challan.
+                  </p>
+                </button>
+              </div>
             </div>
 
             {/* Target Semesters Selector */}
@@ -691,6 +756,45 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                         <p className="text-slate-500 mt-1">
                           AY {cycle.academic_year} · {semsLabel}
                         </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                          {canManage ? (
+                            <button
+                              type="button"
+                              disabled={feeModeMutation.isPending}
+                              onClick={() =>
+                                feeModeMutation.mutate({
+                                  id: cycle.id,
+                                  fee_trigger_mode:
+                                    (cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'ARREAR_ONLY'
+                                      ? 'BOTH_REGULAR_AND_ARREAR'
+                                      : 'ARREAR_ONLY',
+                                })
+                              }
+                              title="Click to toggle between Only Arrear Fees Trigger and Both Regular + Arrear Fees Trigger"
+                              className={cn(
+                                'rounded-full px-2 py-0.5 text-[10px] font-bold border transition',
+                                (cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'BOTH_REGULAR_AND_ARREAR'
+                                  ? 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100'
+                                  : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                              )}
+                            >
+                              {(cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'BOTH_REGULAR_AND_ARREAR'
+                                ? 'Fee Trigger: Regular + Arrear'
+                                : 'Fee Trigger: Arrear Only (Reg ₹0)'}
+                            </button>
+                          ) : (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {(cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'BOTH_REGULAR_AND_ARREAR'
+                                ? 'Fee: Regular + Arrear'
+                                : 'Fee: Arrear Only'}
+                            </span>
+                          )}
+                          {cycle.status === 'REGISTRATION_OPEN' && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Portal Open
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600">
                         {cycle.registration_starts_at || cycle.registration_ends_at ? (
