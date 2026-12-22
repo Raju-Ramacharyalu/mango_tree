@@ -1,6 +1,6 @@
 import { OpenBookSelect } from '@/components/OpenBookSelect'
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Star, Edit2, Trash2, X, Check } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -55,6 +55,7 @@ interface CycleFormState {
   cycle_type: ExamCycleType
   term: ExamCycleTerm
   program_level: ExamCycleProgramScope
+  target_program_ids: string[]
   target_semesters: number[]
   scheme_batch: string
   status: ExamCycleStatus
@@ -75,6 +76,7 @@ const emptyForm = (defaultAy = getCurrentDefaultAcademicYear()): CycleFormState 
   cycle_type: 'REGULAR',
   term: 'ODD',
   program_level: 'UG',
+  target_program_ids: [],
   target_semesters: [1, 3, 5, 7],
   scheme_batch: '',
   status: 'REGISTRATION_OPEN',
@@ -107,6 +109,39 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<CycleFormState>(() => emptyForm(activeAcademicYear))
   const [formError, setFormError] = useState<string | null>(null)
+
+  const { data: programs = [] } = useQuery<
+    Array<{ id: string; code: string; name: string; program_level: string }>
+  >({
+    queryKey: ['exam_cycle_programs', institutionId],
+    enabled: Boolean(institutionId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('programs')
+        .select('id, code, name, program_level')
+        .eq('institution_id', institutionId)
+        .is('deleted_at', null)
+        .eq('is_active', true)
+        .order('code')
+      if (error) throw error
+      return (data ?? []) as Array<{ id: string; code: string; name: string; program_level: string }>
+    },
+  })
+
+  const programsForSelectedLevel = programs.filter(
+    (p) =>
+      form.program_level === 'ALL' ||
+      String(p.program_level ?? '').toUpperCase() === form.program_level.toUpperCase()
+  )
+
+  const toggleProgram = (programId: string) => {
+    setForm((f) => ({
+      ...f,
+      target_program_ids: f.target_program_ids.includes(programId)
+        ? f.target_program_ids.filter((id) => id !== programId)
+        : [...f.target_program_ids, programId],
+    }))
+  }
 
   const handleCycleTypeChange = (nextType: ExamCycleType) => {
     let nextTerm: ExamCycleTerm = form.term
@@ -148,7 +183,17 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       if (nextLevel === 'PG') nextSems = form.term === 'EVEN' ? [2, 4] : [1, 3]
       else if (nextLevel === 'UG' || nextLevel === 'ALL') nextSems = form.term === 'EVEN' ? [2, 4, 6, 8] : [1, 3, 5, 7]
     }
-    setForm((f) => ({ ...f, program_level: nextLevel, target_semesters: nextSems }))
+    const allowedIds = new Set(
+      programs
+        .filter((p) => nextLevel === 'ALL' || String(p.program_level ?? '').toUpperCase() === nextLevel.toUpperCase())
+        .map((p) => p.id)
+    )
+    setForm((f) => ({
+      ...f,
+      program_level: nextLevel,
+      target_program_ids: f.target_program_ids.filter((id) => allowedIds.has(id)),
+      target_semesters: nextSems,
+    }))
   }
 
   const toggleSemester = (sem: number) => {
@@ -195,6 +240,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
         cycle_type: form.cycle_type,
         term: form.term,
         program_level: form.program_level,
+        target_program_ids: form.target_program_ids.length > 0 ? form.target_program_ids : null,
         target_semesters: form.target_semesters.length > 0 ? form.target_semesters : null,
         scheme_batch: parsedScheme,
         status: form.status,
@@ -352,6 +398,7 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
       cycle_type: cycle.cycle_type,
       term: cycle.term ?? (cycle.cycle_type === 'SUMMER' ? 'SUMMER' : cycle.cycle_type === 'REGULAR' ? 'ODD' : 'SPECIAL'),
       program_level: cycle.program_level ?? 'ALL',
+      target_program_ids: Array.isArray(cycle.target_program_ids) ? cycle.target_program_ids : [],
       target_semesters: Array.isArray(cycle.target_semesters) ? cycle.target_semesters : [],
       scheme_batch: cycle.scheme_batch != null ? String(cycle.scheme_batch) : '',
       status: cycle.status,
@@ -607,6 +654,75 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
               )}
             </div>
 
+            {/* Target Programs Selector (e.g. MCA, MBA, M.Tech, or specific UG branches) */}
+            <div className="md:col-span-3 rounded-md border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Specific Programs ({form.program_level}){' '}
+                  <span className="font-normal text-slate-500">
+                    (
+                    {form.target_program_ids.length === 0
+                      ? `All ${form.program_level} Programs eligible`
+                      : `${form.target_program_ids.length} selected`}
+                    )
+                  </span>
+                </label>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {programsForSelectedLevel.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          target_program_ids: programsForSelectedLevel.map((p) => p.id),
+                        }))
+                      }
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-indigo-50"
+                    >
+                      Select All ({programsForSelectedLevel.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, target_program_ids: [] }))}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-amber-50"
+                  >
+                    All {form.program_level} (Clear)
+                  </button>
+                </div>
+              </div>
+              {programsForSelectedLevel.length === 0 ? (
+                <p className="text-[11px] text-slate-500">
+                  No active programs found under {form.program_level}. Add programs in Academics → Programs.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {programsForSelectedLevel.map((prog) => {
+                    const active = form.target_program_ids.includes(prog.id)
+                    return (
+                      <button
+                        key={prog.id}
+                        type="button"
+                        onClick={() => toggleProgram(prog.id)}
+                        title={prog.name}
+                        className={cn(
+                          'rounded-md px-2.5 py-1 text-xs font-semibold border transition',
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-emerald-400'
+                        )}
+                      >
+                        {prog.code}
+                        <span className={cn('ml-1 font-normal text-[10px]', active ? 'text-emerald-100' : 'text-slate-400')}>
+                          · {prog.name.length > 26 ? `${prog.name.slice(0, 26)}…` : prog.name}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Target Semesters Selector */}
             <div className="md:col-span-3 rounded-md border border-slate-200 bg-slate-50/70 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -823,6 +939,20 @@ export function ExamCyclesTab({ institutionId, cycles, canManage }: Props) {
                           <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800">
                             {cycle.program_level ?? 'ALL'}
                           </span>
+                          {Array.isArray(cycle.target_program_ids) &&
+                            cycle.target_program_ids.length > 0 &&
+                            cycle.target_program_ids.map((pid) => {
+                              const pr = programs.find((p) => p.id === pid)
+                              return (
+                                <span
+                                  key={pid}
+                                  className="rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 font-bold text-teal-900"
+                                  title={pr?.name}
+                                >
+                                  {pr?.code ?? 'PROG'}
+                                </span>
+                              )
+                            })}
                           {cycle.scheme_batch != null && (
                             <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">
                               {cycle.scheme_batch}S

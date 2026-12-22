@@ -42,6 +42,7 @@ export interface ExamCycle {
   cycle_type: ExamCycleType
   term?: ExamCycleTerm
   program_level?: ExamCycleProgramScope
+  target_program_ids?: string[] | null
   target_semesters?: number[] | null
   scheme_batch?: number | null
   status: ExamCycleStatus

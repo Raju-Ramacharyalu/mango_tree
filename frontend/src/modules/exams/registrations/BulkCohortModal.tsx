@@ -55,12 +55,17 @@ export function BulkCohortModal({
               value={bulkProgramId}
               onChange={setBulkProgramId}
               options={programs
-                .filter(
-                  (p) =>
+                .filter((p) => {
+                  const levelOk =
                     !cycle.program_level ||
                     cycle.program_level === 'ALL' ||
                     p.program_level.toUpperCase() === cycle.program_level.toUpperCase()
-                )
+                  const progOk =
+                    !Array.isArray(cycle.target_program_ids) ||
+                    cycle.target_program_ids.length === 0 ||
+                    cycle.target_program_ids.includes(p.id)
+                  return levelOk && progOk
+                })
                 .map((p) => ({
                   value: p.id,
                   label: `${p.code} — ${p.name}`,
