@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
+import { buildDynamicAcademicYears } from '@/services/institutionPolicy'
 import { resolveStandaloneMobileApp } from '@/app/rbac'
 import type { ExamCycle } from '@/types/exams'
 import type { FacultyPortalSnapshot, FacultySectionAllocationItem, FacultySeeDutyItem } from '@/types/facultyPortal'
@@ -74,7 +75,7 @@ interface FeedItem {
 export function FacultyPortalPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { context, activeInstitutionId, activeAcademicYear, activeTerm, activeExamCycleId, memberships, platformRoles, signOut } = useAppStore()
+  const { context, activeInstitutionId, activeAcademicYear, activeTerm, activeExamCycleId, memberships, platformRoles, setActiveAcademicTerm, signOut } = useAppStore()
   const handleFacultySignOut = async () => {
     await signOut()
     navigate('/faculty', { replace: true })
@@ -84,7 +85,6 @@ export function FacultyPortalPage() {
   const [view, setView] = useState<FacultyView>('home')
   const [selectedIaId, setSelectedIaId] = useState('')
   const [selectedBookClass, setSelectedBookClass] = useState<FacultySectionAllocationItem | null>(null)
-  const [selectedFacultyCycleId, setSelectedFacultyCycleId] = useState('')
   const [previewInput, setPreviewInput] = useState('')
   const [activePreviewCode, setActivePreviewCode] = useState('')
   const [isDesktopViewport, setIsDesktopViewport] = useState(() => window.innerWidth >= 768)
@@ -112,7 +112,19 @@ export function FacultyPortalPage() {
     },
   })
 
-  const effectiveFacultyCycleId = selectedFacultyCycleId || activeExamCycleId || null
+  const effectiveFacultyCycleId = useMemo(() => {
+    if (facultyCycles.length === 0) return activeExamCycleId || null
+    const ayMatches = facultyCycles.filter(
+      (c) => (c.academic_year ?? '').trim() === activeAcademicYear.trim()
+    )
+    const termRe = new RegExp(`\\b${activeTerm}\\b`, 'i')
+    const exactMatch = ayMatches.find((c) =>
+      termRe.test(`${c.cycle_type ?? ''} ${c.code ?? ''} ${c.name ?? ''}`)
+    )
+    if (exactMatch) return exactMatch.id
+    if (ayMatches.length > 0) return ayMatches[0].id
+    return activeExamCycleId || facultyCycles[0].id
+  }, [facultyCycles, activeAcademicYear, activeTerm, activeExamCycleId])
 
   const { data: snapshot, isLoading, error } = useQuery<FacultyPortalSnapshot>({
     queryKey: ['faculty_portal_snapshot', activeInstitutionId, effectiveFacultyCycleId, activePreviewCode],
@@ -168,6 +180,14 @@ export function FacultyPortalPage() {
     },
   })
 
+  const academicYearOptions = useMemo(() => {
+    const extraYears = [
+      ...facultyCycles.map((c) => (c.academic_year ?? '').trim()),
+      ...allocations.map((a) => (a.academic_year ?? '').trim()),
+    ].filter(Boolean)
+    return buildDynamicAcademicYears(activeAcademicYear, extraYears)
+  }, [activeAcademicYear, facultyCycles, snapshot?.allocations])
+
   if (!activeInstitutionId || context === 'PLATFORM') {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center space-y-2">
@@ -182,7 +202,16 @@ export function FacultyPortalPage() {
 
   const instName = activeMembership?.institution.name ?? 'Institution'
   const fac = snapshot?.faculty
-  const allocations = snapshot?.allocations ?? []
+  const allAllocations = snapshot?.allocations ?? []
+  const allocations = allAllocations.filter(
+    (a) =>
+      (!a.academic_year || a.academic_year.trim() === activeAcademicYear.trim()) &&
+      (!a.term || a.term.trim().toUpperCase() === activeTerm)
+  )
+  const otherTermSample =
+    allocations.length === 0
+      ? allAllocations.find((a) => a.academic_year && (a.term === 'ODD' || a.term === 'EVEN')) ?? null
+      : null
   const seeDuties: FacultySeeDutyItem[] = seeNominations.length > 0 ? seeNominations : (snapshot?.see_duties ?? [])
   const pendingSeeCount = seeDuties.filter((d) => !d.paper_submitted && (d.faculty_response_status ?? 'PENDING') !== 'DECLINED').length
   const iaAllocations = snapshot?.ia_allocations ?? []
@@ -275,7 +304,7 @@ export function FacultyPortalPage() {
 
   const facultyCohortScopes = Array.from(
     new Set(
-      (snapshot?.allocations ?? []).map((a) =>
+      allocations.map((a) =>
         resolveCohortScope({ programCode: a.program_code, semesterNumber: a.semester_number })
       )
     )
@@ -290,7 +319,8 @@ export function FacultyPortalPage() {
   const totalBadgeCount = pendingSeeCount + pendingIaCount + invigDuties.length + evalDuties.length
   const isStandaloneFaculty = resolveStandaloneMobileApp(platformRoles, activeMembership) === 'FACULTY'
   const useMobileLayout = isStandaloneFaculty || !isDesktopViewport || forceMobilePreview
-  const firstInitial = fac?.full_name?.trim().charAt(0).toUpperCase() || 'F'
+  const firstInitial =
+    fac?.full_name?.trim().replace(/^(dr|prof|mr|mrs|ms|shri|smt)\.?\s+/i, '').charAt(0).toUpperCase() || 'F'
 
   const renderPreviewBar = () =>
     (snapshot?.can_preview || !snapshot?.found) && (
@@ -372,7 +402,7 @@ export function FacultyPortalPage() {
         <Suspense fallback={<FacultyPanelFallback />}>
           <FacultyGrowthAgreementsPanel
             institutionId={activeInstitutionId}
-            allocations={snapshot.allocations ?? []}
+            allocations={allocations}
             previewFacultyCode={activePreviewCode}
             onBack={() => setView('home')}
           />
@@ -411,7 +441,7 @@ export function FacultyPortalPage() {
                 No IA Question Papers Assigned in {snapshot?.cycle?.code ?? 'Current Cycle'}
               </h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Switch the Exam Cycle dropdown above if your IA paper was assigned under another cycle, or ask your HOD
+                Switch the Academic Year / Term selector above if your IA paper was assigned under another term, or ask your HOD
                 to assign your course in <strong>Department Desk (HOD) → IA QP Allocations</strong>.
               </p>
             </div>
@@ -727,20 +757,35 @@ export function FacultyPortalPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {facultyCycles.length > 0 && (
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white p-1">
               <select
-                value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
-                onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 max-w-[210px]"
-                title="Exam Cycle for Duties & IA QPs"
+                aria-label="Academic Year"
+                value={activeAcademicYear}
+                onChange={(e) => setActiveAcademicTerm(e.target.value, activeTerm)}
+                className="rounded bg-transparent px-1.5 py-0.5 text-xs font-semibold text-slate-700 focus:outline-none"
               >
-                {facultyCycles.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    Cycle: {c.code}
+                {academicYearOptions.map((yr) => (
+                  <option key={yr} value={yr}>
+                    AY {yr}
                   </option>
                 ))}
               </select>
-            )}
+              <div className="inline-flex rounded bg-slate-100 p-0.5 text-[10px] font-bold">
+                {(['ODD', 'EVEN'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setActiveAcademicTerm(activeAcademicYear, t)}
+                    className={cn(
+                      'px-2 py-0.5 rounded transition',
+                      activeTerm === t ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                    )}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
             {isDesktopViewport && fac && (
               <button
                 type="button"
@@ -798,20 +843,28 @@ export function FacultyPortalPage() {
                 <p className="text-xs font-bold truncate">{fac.full_name}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {facultyCycles.length > 0 && (
+                <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-1.5 py-0.5">
                   <select
-                    value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
-                    onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white max-w-[140px]"
-                    title="Exam Cycle"
+                    aria-label="Academic Year"
+                    value={activeAcademicYear}
+                    onChange={(e) => setActiveAcademicTerm(e.target.value, activeTerm)}
+                    className="bg-transparent text-[11px] font-semibold text-white focus:outline-none"
                   >
-                    {facultyCycles.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code}
+                    {academicYearOptions.map((yr) => (
+                      <option key={yr} value={yr} className="text-slate-900">
+                        {yr}
                       </option>
                     ))}
                   </select>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveAcademicTerm(activeAcademicYear, activeTerm === 'ODD' ? 'EVEN' : 'ODD')}
+                    className="rounded bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200"
+                    title="Tap to toggle ODD / EVEN Term"
+                  >
+                    {activeTerm}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={handleFacultySignOut}
@@ -874,20 +927,35 @@ export function FacultyPortalPage() {
             </div>
           </div>
 
-          {isStandaloneFaculty && facultyCycles.length > 1 && (
+          <div className="flex items-center gap-2 rounded-xl border border-slate-500/80 bg-slate-700/80 p-1.5">
             <select
-              value={selectedFacultyCycleId || snapshot?.cycle?.id || ''}
-              onChange={(e) => setSelectedFacultyCycleId(e.target.value)}
-              className="w-full rounded-xl border border-slate-500 bg-slate-700/80 px-3 py-2 text-xs font-semibold text-white"
-              title="Exam Cycle for Duties & IA QPs"
+              aria-label="Academic Year"
+              value={activeAcademicYear}
+              onChange={(e) => setActiveAcademicTerm(e.target.value, activeTerm)}
+              className="flex-1 rounded-lg bg-slate-800/80 border border-slate-600 px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none"
             >
-              {facultyCycles.map((c) => (
-                <option key={c.id} value={c.id}>
-                  Exam Cycle: {c.code}
+              {academicYearOptions.map((yr) => (
+                <option key={yr} value={yr}>
+                  AY {yr}
                 </option>
               ))}
             </select>
-          )}
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-800/90 p-0.5 text-[11px] font-extrabold">
+              {(['ODD', 'EVEN'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setActiveAcademicTerm(activeAcademicYear, t)}
+                  className={cn(
+                    'px-3 py-1 rounded-md transition',
+                    activeTerm === t ? 'bg-amber-400 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
+                  )}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {view === 'updates' ? (
             <div className="rounded-2xl bg-slate-200 p-4 space-y-3">
@@ -932,9 +1000,9 @@ export function FacultyPortalPage() {
                 </div>
                 <div className="grid grid-cols-2 rounded-xl bg-orange-100 p-3 text-xs">
                   <div className="border-r border-orange-200 pr-2">
-                    <p className="text-[11px] font-semibold text-orange-700">Active Cycle</p>
+                    <p className="text-[11px] font-semibold text-orange-700">Active Term</p>
                     <p className="font-extrabold text-orange-950 truncate">
-                      {snapshot.cycle?.code ?? (allocations[0] ? `Sem ${allocations[0].semester_number}` : 'Active')}
+                      AY {activeAcademicYear} · {activeTerm}
                     </p>
                   </div>
                   <div className="pl-3">
@@ -944,6 +1012,21 @@ export function FacultyPortalPage() {
                     </p>
                   </div>
                 </div>
+                {otherTermSample && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveAcademicTerm(
+                        otherTermSample.academic_year,
+                        otherTermSample.term === 'EVEN' ? 'EVEN' : 'ODD'
+                      )
+                    }
+                    className="w-full rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-bold text-amber-900 flex items-center justify-between"
+                  >
+                    <span>Classes found in AY {otherTermSample.academic_year} · {otherTermSample.term}</span>
+                    <span className="underline">Switch →</span>
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2.5">
@@ -1021,7 +1104,7 @@ export function FacultyPortalPage() {
                 institutionId={activeInstitutionId}
                 variant="faculty"
                 cohortScopes={facultyCohortScopes}
-            programCodes={Array.from(new Set((snapshot?.allocations ?? []).map((a) => a.program_code)))}
+            programCodes={Array.from(new Set(allocations.map((a) => a.program_code)))}
                 compact
                 onNavigateAction={handleFacultyCalAction}
               />
@@ -1115,7 +1198,7 @@ export function FacultyPortalPage() {
             institutionId={activeInstitutionId}
             variant="faculty"
             cohortScopes={facultyCohortScopes}
-            programCodes={Array.from(new Set((snapshot?.allocations ?? []).map((a) => a.program_code)))}
+            programCodes={Array.from(new Set(allocations.map((a) => a.program_code)))}
             onNavigateAction={handleFacultyCalAction}
           />
           {/* Top Greeting Banner */}
@@ -1138,9 +1221,9 @@ export function FacultyPortalPage() {
 
             <div className="flex flex-wrap gap-3">
               <div className="rounded-xl bg-orange-50 border border-orange-200 px-4 py-2 text-right">
-                <p className="text-[10px] font-bold uppercase text-orange-700">Active Cycle</p>
+                <p className="text-[10px] font-bold uppercase text-orange-700">Active Term</p>
                 <p className="text-sm font-extrabold text-orange-950">
-                  {snapshot.cycle?.code ?? 'Current Semester'}
+                  AY {activeAcademicYear} · {activeTerm}
                 </p>
               </div>
               <div className="rounded-xl bg-sky-50 border border-sky-200 px-4 py-2 text-right">

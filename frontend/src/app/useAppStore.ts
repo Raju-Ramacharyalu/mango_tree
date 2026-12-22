@@ -116,6 +116,54 @@ function writeStoredCycleId(institutionId: string | null, cycleId: string | null
   }
 }
 
+const CONTEXT_STORAGE_KEY = 'mt_workspace_context'
+
+const INSTITUTION_ONLY_PATHS = [
+  '/student',
+  '/student-portal',
+  '/faculty',
+  '/faculty-portal',
+  '/department',
+  '/committees',
+  '/governance',
+  '/academics',
+  '/exams',
+  '/qp-vault',
+  '/operations',
+  '/admissions',
+  '/hr-recruitment',
+  '/front-office',
+  '/analytics',
+  '/data-management',
+]
+
+function isInstitutionOnlyPathname(pathname: string): boolean {
+  return INSTITUTION_ONLY_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+}
+
+function readStoredContext(): WorkspaceContext | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const val = window.localStorage.getItem(CONTEXT_STORAGE_KEY)
+    return val === 'PLATFORM' || val === 'INSTITUTION' ? val : null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredContext(ctx: WorkspaceContext | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (ctx) {
+      window.localStorage.setItem(CONTEXT_STORAGE_KEY, ctx)
+    } else {
+      window.localStorage.removeItem(CONTEXT_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const TERM_STORAGE_PREFIX = 'mt_active_term_'
 
 function readStoredAcademicTerm(institutionId: string | null): { academicYear: string; term: 'ODD' | 'EVEN' } | null {
@@ -254,14 +302,22 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const hasPlatformAccess = platformRoles.length > 0
       const prefContext = prefRes.data?.preferred_context as WorkspaceContext | undefined
-      const initialContext: WorkspaceContext =
-        prefContext === 'PLATFORM' && hasPlatformAccess
-          ? 'PLATFORM'
-          : memberships.length > 0
-            ? 'INSTITUTION'
-            : hasPlatformAccess
+      const storedContext = readStoredContext()
+      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/'
+      const needsInstitutionContext = memberships.length > 0 && isInstitutionOnlyPathname(currentPath)
+      const initialContext: WorkspaceContext = needsInstitutionContext
+        ? 'INSTITUTION'
+        : storedContext === 'INSTITUTION' && memberships.length > 0
+          ? 'INSTITUTION'
+          : storedContext === 'PLATFORM' && hasPlatformAccess
+            ? 'PLATFORM'
+            : prefContext === 'PLATFORM' && hasPlatformAccess
               ? 'PLATFORM'
-              : 'INSTITUTION'
+              : memberships.length > 0
+                ? 'INSTITUTION'
+                : hasPlatformAccess
+                  ? 'PLATFORM'
+                  : 'INSTITUTION'
 
       const preferredInstId = prefRes.data?.default_institution_id as string | undefined
       const validPreferred = memberships.find((m) => m.institution_id === preferredInstId)?.institution_id
@@ -296,6 +352,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { platformRoles, memberships } = get()
     if (ctx === 'PLATFORM' && platformRoles.length === 0) return
     if (ctx === 'INSTITUTION' && memberships.length === 0) return
+    writeStoredContext(ctx)
     set({ context: ctx, previewTier: 'ALL' })
   },
 
@@ -303,6 +360,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const valid = get().memberships.some((m) => m.institution_id === institutionId)
     if (!valid) return
     const storedTerm = readStoredAcademicTerm(institutionId)
+    writeStoredContext('INSTITUTION')
     set({
       activeInstitutionId: institutionId,
       activeAcademicYear: storedTerm?.academicYear ?? getCurrentDefaultAcademicYear(),
@@ -329,6 +387,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   signOut: async () => {
+    writeStoredContext(null)
     await supabase.auth.signOut()
     set({
       session: null,
