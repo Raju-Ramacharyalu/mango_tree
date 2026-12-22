@@ -25,6 +25,9 @@ export interface InstitutionAcademicPolicy {
   classification_bands: ClassificationBand[]
   course_reg_undertaking_clauses: string[]
   available_academic_years?: string[]
+  active_academic_year?: string
+  active_term?: 'ODD' | 'EVEN'
+  active_term_updated_at?: string
 }
 
 export const GENERIC_DEFAULT_POLICY: InstitutionAcademicPolicy = {
@@ -97,9 +100,20 @@ export async function fetchInstitutionAcademicPolicy(
     return { ...GENERIC_DEFAULT_POLICY }
   }
   const raw = data as Partial<InstitutionAcademicPolicy>
+  const cleanAy = typeof raw.active_academic_year === 'string' && raw.active_academic_year.trim()
+    ? raw.active_academic_year.trim()
+    : undefined
+  const cleanTerm = raw.active_term === 'ODD' || raw.active_term === 'EVEN' ? raw.active_term : undefined
+  const cleanUpdatedAt = typeof raw.active_term_updated_at === 'string' && raw.active_term_updated_at.trim()
+    ? raw.active_term_updated_at.trim()
+    : undefined
+
   return {
     ...GENERIC_DEFAULT_POLICY,
     ...raw,
+    active_academic_year: cleanAy,
+    active_term: cleanTerm,
+    active_term_updated_at: cleanUpdatedAt,
     non_credit_grades:
       Array.isArray(raw.non_credit_grades) && raw.non_credit_grades.length > 0
         ? raw.non_credit_grades

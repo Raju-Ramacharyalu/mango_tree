@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Save, CheckCircle2, AlertTriangle, Plus, Trash2, SlidersHorizontal } from 'lucide-react'
+import { Save, CheckCircle2, AlertTriangle, Plus, Trash2, SlidersHorizontal, CalendarRange } from 'lucide-react'
 import { useAppStore } from '@/app/useAppStore'
 import { SchemeContextBar } from '@/components/SchemeContextBar'
 import { useAcademicSchemeMatrix } from '@/services/schemeContext'
 import {
+  buildDynamicAcademicYears,
   GENERIC_DEFAULT_POLICY,
+  getCurrentDefaultAcademicYear,
   renderPolicyClause,
   saveInstitutionAcademicPolicy,
   useInstitutionPolicy,
@@ -21,10 +23,12 @@ interface Props {
 
 export function AcademicPolicyTab({ institutionId, institutionName = 'Institution', canManage }: Props) {
   const queryClient = useQueryClient()
-  const { activeAcademicYear, activeTerm } = useAppStore()
+  const { activeAcademicYear, activeTerm, syncOfficialAcademicTerm } = useAppStore()
   const { data: livePolicy, isLoading } = useInstitutionPolicy(institutionId)
   const { data: schemeMatrixData } = useAcademicSchemeMatrix(institutionId, activeAcademicYear, activeTerm)
 
+  const [officialAy, setOfficialAy] = useState(activeAcademicYear)
+  const [officialTerm, setOfficialTerm] = useState<'ODD' | 'EVEN'>(activeTerm)
   const [affiliationLine, setAffiliationLine] = useState('')
   const [addressLines, setAddressLines] = useState('')
   const [websiteDomain, setWebsiteDomain] = useState('')
@@ -46,6 +50,8 @@ export function AcademicPolicyTab({ institutionId, institutionName = 'Institutio
 
   useEffect(() => {
     if (!livePolicy) return
+    setOfficialAy(livePolicy.active_academic_year?.trim() || getCurrentDefaultAcademicYear())
+    setOfficialTerm(livePolicy.active_term === 'EVEN' ? 'EVEN' : 'ODD')
     setAffiliationLine(livePolicy.affiliation_line ?? '')
     setAddressLines(livePolicy.address_lines ?? '')
     setWebsiteDomain(livePolicy.website_domain ?? '')
@@ -104,7 +110,19 @@ export function AcademicPolicyTab({ institutionId, institutionName = 'Institutio
         .filter((b) => b.code && b.label)
         .sort((a, b) => b.min_percentage - a.min_percentage)
 
+      const cleanOfficialAy = officialAy.trim() || getCurrentDefaultAcademicYear()
+      const termChanged =
+        cleanOfficialAy !== (livePolicy?.active_academic_year ?? '') ||
+        officialTerm !== (livePolicy?.active_term ?? '') ||
+        !livePolicy?.active_term_updated_at
+      const nextTermVersion = termChanged
+        ? new Date().toISOString()
+        : livePolicy?.active_term_updated_at
+
       const payload: Partial<InstitutionAcademicPolicy> = {
+        active_academic_year: cleanOfficialAy,
+        active_term: officialTerm,
+        active_term_updated_at: nextTermVersion,
         affiliation_line: affiliationLine.trim(),
         address_lines: addressLines.trim(),
         website_domain: websiteDomain.trim(),
@@ -126,13 +144,45 @@ export function AcademicPolicyTab({ institutionId, institutionName = 'Institutio
 
       return saveInstitutionAcademicPolicy(institutionId, payload)
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       setErrorMsg(null)
-      setNotice('Academic & Examination Policy saved. All portals, prints, attendance checks, and ledgers now use these rules.')
+      const savedAy = saved.active_academic_year?.trim() || officialAy.trim() || getCurrentDefaultAcademicYear()
+      const savedTerm: 'ODD' | 'EVEN' = saved.active_term === 'EVEN' ? 'EVEN' : 'ODD'
+      syncOfficialAcademicTerm(savedAy, savedTerm, saved.active_term_updated_at ?? new Date().toISOString())
+      setNotice(
+        `Academic & Examination Policy saved (Institution Active Term: AY ${savedAy} · ${savedTerm}). All portals, prints, attendance checks, and ledgers now use these rules.`
+      )
       queryClient.invalidateQueries({ queryKey: ['institution_academic_policy', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['academic_scheme_matrix', institutionId] })
     },
     onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to save policy'),
   })
+
+  const saveOfficialTermMutation = useMutation({
+    mutationFn: async () => {
+      const cleanAy = officialAy.trim() || getCurrentDefaultAcademicYear()
+      const updatedAt = new Date().toISOString()
+      return saveInstitutionAcademicPolicy(institutionId, {
+        active_academic_year: cleanAy,
+        active_term: officialTerm,
+        active_term_updated_at: updatedAt,
+      })
+    },
+    onSuccess: (saved) => {
+      setErrorMsg(null)
+      const savedAy = saved.active_academic_year?.trim() || officialAy.trim() || getCurrentDefaultAcademicYear()
+      const savedTerm: 'ODD' | 'EVEN' = saved.active_term === 'EVEN' ? 'EVEN' : 'ODD'
+      syncOfficialAcademicTerm(savedAy, savedTerm, saved.active_term_updated_at ?? new Date().toISOString())
+      setNotice(
+        `Institution-wide Active Term set to AY ${savedAy} · ${savedTerm}. All Admin, HOD, Staff, and Faculty logins will automatically open in this term.`
+      )
+      queryClient.invalidateQueries({ queryKey: ['institution_academic_policy', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['academic_scheme_matrix', institutionId] })
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : 'Failed to update institution active term'),
+  })
+
+  const ayOptions = buildDynamicAcademicYears(officialAy, livePolicy?.available_academic_years ?? [])
 
   if (isLoading && !livePolicy) {
     return <div className="py-8 text-center text-xs text-slate-500">Loading institution policy...</div>
@@ -186,6 +236,74 @@ export function AcademicPolicyTab({ institutionId, institutionName = 'Institutio
           <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" /> {errorMsg}
         </div>
       )}
+
+      <div className="rounded-lg border-2 border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2">
+          <div>
+            <h3 className="font-bold text-indigo-950 flex items-center gap-1.5">
+              <CalendarRange className="h-4 w-4 text-indigo-600" />
+              Active Academic Year &amp; Term (Institution-Wide Default)
+            </h3>
+            <p className="text-[11px] text-slate-600">
+              Sets the default Academic Year and ODD / EVEN term for every Admin, HOD, Staff, and Faculty login (desktop &amp; mobile).
+              Sidebar / Faculty switchers remain available for viewing historical terms.
+            </p>
+          </div>
+          {livePolicy?.active_term_updated_at && (
+            <span className="rounded-full bg-white border border-indigo-200 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+              Current Official: AY {livePolicy.active_academic_year} · {livePolicy.active_term}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[160px]">
+            <label className="block font-semibold text-slate-700 mb-1">Active Academic Year</label>
+            <select
+              disabled={!canManage}
+              value={officialAy}
+              onChange={(e) => setOfficialAy(e.target.value)}
+              className="w-full rounded-md border border-indigo-300 bg-white px-3 py-1.5 font-semibold text-slate-800 disabled:bg-slate-50"
+            >
+              {ayOptions.map((yr) => (
+                <option key={yr} value={yr}>
+                  AY {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Active Semester Term</label>
+            <div className="inline-flex rounded-md border border-indigo-300 bg-white p-0.5">
+              {(['ODD', 'EVEN'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={!canManage}
+                  onClick={() => setOfficialTerm(t)}
+                  className={
+                    officialTerm === t
+                      ? 'rounded px-4 py-1 text-xs font-bold bg-indigo-600 text-white'
+                      : 'rounded px-4 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900 disabled:opacity-50'
+                  }
+                >
+                  {t} ({t === 'ODD' ? 'Sem 1,3,5,7' : 'Sem 2,4,6,8'})
+                </button>
+              ))}
+            </div>
+          </div>
+          {canManage && (
+            <button
+              type="button"
+              disabled={saveOfficialTermMutation.isPending}
+              onClick={() => saveOfficialTermMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-40"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saveOfficialTermMutation.isPending ? 'Applying...' : 'Apply Term Institution-Wide'}
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
         <h3 className="font-bold text-slate-900 border-b border-slate-100 pb-2">

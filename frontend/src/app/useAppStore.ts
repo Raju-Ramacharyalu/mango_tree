@@ -13,7 +13,7 @@ import type {
   WorkspaceTier,
 } from '@/types/auth'
 import { ROLE_FALLBACK_META } from './rbac'
-import { getCurrentDefaultAcademicYear } from '@/services/institutionPolicy'
+import { fetchInstitutionAcademicPolicy, getCurrentDefaultAcademicYear } from '@/services/institutionPolicy'
 
 interface PlatformRoleRow {
   platform_roles: { code: string } | { code: string }[] | null
@@ -55,6 +55,7 @@ interface AppState {
   activeInstitutionId: string | null
   activeAcademicYear: string
   activeTerm: 'ODD' | 'EVEN'
+  officialTermUpdatedAt: string | null
   activeExamCycleId: string | null
   previewTier: AdminPreviewTier
   isLoadingAuth: boolean
@@ -63,6 +64,7 @@ interface AppState {
   setContext: (ctx: WorkspaceContext) => void
   setActiveInstitution: (institutionId: string) => void
   setActiveAcademicTerm: (academicYear: string, term: 'ODD' | 'EVEN') => void
+  syncOfficialAcademicTerm: (academicYear: string, term: 'ODD' | 'EVEN', updatedAt?: string | null) => void
   setActiveExamCycle: (cycleId: string | null) => void
   setPreviewTier: (tier: AdminPreviewTier) => void
   signOut: () => Promise<void>
@@ -166,14 +168,24 @@ function writeStoredContext(ctx: WorkspaceContext | null): void {
 
 const TERM_STORAGE_PREFIX = 'mt_active_term_'
 
-function readStoredAcademicTerm(institutionId: string | null): { academicYear: string; term: 'ODD' | 'EVEN' } | null {
+interface StoredAcademicTerm {
+  academicYear: string
+  term: 'ODD' | 'EVEN'
+  policyVersion?: string | null
+}
+
+function readStoredAcademicTerm(institutionId: string | null): StoredAcademicTerm | null {
   if (!institutionId || typeof window === 'undefined') return null
   try {
     const raw = window.localStorage.getItem(`${TERM_STORAGE_PREFIX}${institutionId}`)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { academicYear?: string; term?: string }
+    const parsed = JSON.parse(raw) as { academicYear?: string; term?: string; policyVersion?: string | null }
     if (parsed.academicYear && (parsed.term === 'ODD' || parsed.term === 'EVEN')) {
-      return { academicYear: parsed.academicYear, term: parsed.term }
+      return {
+        academicYear: parsed.academicYear,
+        term: parsed.term,
+        policyVersion: parsed.policyVersion ?? null,
+      }
     }
     return null
   } catch {
@@ -181,15 +193,57 @@ function readStoredAcademicTerm(institutionId: string | null): { academicYear: s
   }
 }
 
-function writeStoredAcademicTerm(institutionId: string | null, academicYear: string, term: 'ODD' | 'EVEN'): void {
+function writeStoredAcademicTerm(
+  institutionId: string | null,
+  academicYear: string,
+  term: 'ODD' | 'EVEN',
+  policyVersion?: string | null
+): void {
   if (!institutionId || typeof window === 'undefined') return
   try {
     window.localStorage.setItem(
       `${TERM_STORAGE_PREFIX}${institutionId}`,
-      JSON.stringify({ academicYear, term })
+      JSON.stringify({ academicYear, term, policyVersion: policyVersion ?? null })
     )
   } catch {
     // Ignore storage errors
+  }
+}
+
+async function resolveInstitutionAcademicTerm(
+  institutionId: string | null
+): Promise<{ academicYear: string; term: 'ODD' | 'EVEN'; policyVersion: string | null }> {
+  const stored = readStoredAcademicTerm(institutionId)
+  const fallbackAy = stored?.academicYear ?? getCurrentDefaultAcademicYear()
+  const fallbackTerm: 'ODD' | 'EVEN' = stored?.term ?? 'ODD'
+
+  if (!institutionId) {
+    return { academicYear: fallbackAy, term: fallbackTerm, policyVersion: null }
+  }
+
+  try {
+    const policy = await fetchInstitutionAcademicPolicy(institutionId)
+    const officialAy = policy.active_academic_year?.trim() || null
+    const officialTerm = policy.active_term === 'ODD' || policy.active_term === 'EVEN' ? policy.active_term : null
+    const policyVersion = policy.active_term_updated_at?.trim() || null
+
+    // If Admin published an official institution term and this browser hasn't synced to that version yet,
+    // adopt the institution-wide term automatically (while still permitting temporary local browsing afterward).
+    if (officialAy && officialTerm) {
+      const versionChanged = policyVersion ? stored?.policyVersion !== policyVersion : !stored
+      if (!stored || versionChanged) {
+        writeStoredAcademicTerm(institutionId, officialAy, officialTerm, policyVersion)
+        return { academicYear: officialAy, term: officialTerm, policyVersion }
+      }
+    }
+
+    return {
+      academicYear: stored?.academicYear ?? officialAy ?? getCurrentDefaultAcademicYear(),
+      term: stored?.term ?? officialTerm ?? 'ODD',
+      policyVersion,
+    }
+  } catch {
+    return { academicYear: fallbackAy, term: fallbackTerm, policyVersion: stored?.policyVersion ?? null }
   }
 }
 
@@ -202,6 +256,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeInstitutionId: null,
   activeAcademicYear: getCurrentDefaultAcademicYear(),
   activeTerm: 'ODD',
+  officialTermUpdatedAt: null,
   activeExamCycleId: null,
   previewTier: 'ALL',
   isLoadingAuth: true,
@@ -329,7 +384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const restoredCycleId = isInitialLoad
         ? readStoredCycleId(resolvedInstId)
         : (get().activeExamCycleId ?? readStoredCycleId(resolvedInstId))
-      const storedTerm = readStoredAcademicTerm(resolvedInstId)
+      const resolvedTerm = await resolveInstitutionAcademicTerm(resolvedInstId)
 
       set({
         profile: (profileRes.data as UserProfile | null) ?? null,
@@ -337,8 +392,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         memberships,
         context: isInitialLoad ? initialContext : get().context,
         activeInstitutionId: resolvedInstId,
-        activeAcademicYear: storedTerm?.academicYear ?? get().activeAcademicYear,
-        activeTerm: storedTerm?.term ?? get().activeTerm,
+        activeAcademicYear: resolvedTerm.academicYear,
+        activeTerm: resolvedTerm.term,
+        officialTermUpdatedAt: resolvedTerm.policyVersion,
         activeExamCycleId: restoredCycleId,
         isLoadingAuth: false,
       })
@@ -365,16 +421,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeInstitutionId: institutionId,
       activeAcademicYear: storedTerm?.academicYear ?? getCurrentDefaultAcademicYear(),
       activeTerm: storedTerm?.term ?? 'ODD',
+      officialTermUpdatedAt: storedTerm?.policyVersion ?? null,
       activeExamCycleId: readStoredCycleId(institutionId),
       context: 'INSTITUTION',
       previewTier: 'ALL',
+    })
+    void resolveInstitutionAcademicTerm(institutionId).then((resolved) => {
+      if (get().activeInstitutionId === institutionId) {
+        set({
+          activeAcademicYear: resolved.academicYear,
+          activeTerm: resolved.term,
+          officialTermUpdatedAt: resolved.policyVersion,
+        })
+      }
     })
   },
 
   setActiveAcademicTerm: (academicYear, term) => {
     const cleanAy = academicYear.trim() || getCurrentDefaultAcademicYear()
-    writeStoredAcademicTerm(get().activeInstitutionId, cleanAy, term)
+    writeStoredAcademicTerm(get().activeInstitutionId, cleanAy, term, get().officialTermUpdatedAt)
     set({ activeAcademicYear: cleanAy, activeTerm: term })
+  },
+
+  syncOfficialAcademicTerm: (academicYear, term, updatedAt) => {
+    const cleanAy = academicYear.trim() || getCurrentDefaultAcademicYear()
+    const version = updatedAt ?? new Date().toISOString()
+    writeStoredAcademicTerm(get().activeInstitutionId, cleanAy, term, version)
+    set({ activeAcademicYear: cleanAy, activeTerm: term, officialTermUpdatedAt: version })
   },
 
   setActiveExamCycle: (cycleId) => {
