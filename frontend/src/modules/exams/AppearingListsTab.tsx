@@ -1,11 +1,12 @@
 import { OpenBookSelect, inferCourseDepartment } from '@/components/OpenBookSelect'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, Printer, Search, Layers, Users } from 'lucide-react'
+import { Download, FileSpreadsheet, Printer, Search, Layers, Users } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import type { AppearingRow, ExamCycle, ExamSessionCode, PaymentStatus, RegistrationCourseCategory, RegistrationStatus, EligibilityStatus } from '@/types/exams'
 import { fetchInstitutionBranding, openBrandedPrintWindow, renderBrandedHeaderHtml, renderSignatureBlockHtml, signPrivateAssets } from './printBranding'
 import { cn } from '@/utils/cn'
+import { downloadDateWiseAppearingExcel } from './appearingListExcel'
 
 interface Props {
   institutionId: string
@@ -41,6 +42,7 @@ export function AppearingListsTab({ institutionId, institutionName, cycle }: Pro
   const [searchQuery, setSearchQuery] = useState('')
   const [approvedOnly, setApprovedOnly] = useState(true)
   const [includeExcluded, setIncludeExcluded] = useState(false)
+  const [isExportingExcel, setIsExportingExcel] = useState(false)
 
   const { data: rows = [], isLoading } = useQuery<AppearingRow[]>({
     queryKey: ['exam_appearing_rows', institutionId, cycle?.id],
@@ -281,6 +283,21 @@ export function AppearingListsTab({ institutionId, institutionName, cycle }: Pro
     URL.revokeObjectURL(url)
   }
 
+  const exportDateWiseExcel = async () => {
+    if (!cycle || filteredRows.length === 0) return
+    setIsExportingExcel(true)
+    try {
+      await downloadDateWiseAppearingExcel({
+        institutionId,
+        institutionName,
+        cycle,
+        rows: filteredRows,
+      })
+    } finally {
+      setIsExportingExcel(false)
+    }
+  }
+
   const printAppearingList = async () => {
     if (!cycle) return
     const branding = await fetchInstitutionBranding(institutionId, institutionName)
@@ -411,6 +428,15 @@ export function AppearingListsTab({ institutionId, institutionName, cycle }: Pro
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
+          </button>
+          <button
+            type="button"
+            disabled={filteredRows.length === 0 || isExportingExcel}
+            onClick={exportDateWiseExcel}
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            {isExportingExcel ? 'Building Excel...' : 'Date-Wise Excel (.xlsx)'}
           </button>
           <button
             type="button"
