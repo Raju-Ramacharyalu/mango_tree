@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs'
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Papa from 'papaparse'
@@ -23,6 +22,7 @@ import { printProvisionalGradeCards } from './results-proc/gradeCardPrint'
 import { ResultsControlBar } from './results-proc/ResultsControlBar'
 import { CourseLedgerTable } from './results-proc/CourseLedgerTable'
 import { fetchPriorCieLookupMaps, resolvePriorCieMarks } from './results-proc/cieLookupHelpers'
+import { downloadCieTemplateExcel, extractMarksRecordFields, parseExcelMarksRecords } from './results-proc/cieImportHelpers'
 import { SemesterResultsTable } from './results-proc/SemesterResultsTable'
 import { OmrEvaluatorPanel } from './OmrEvaluatorPanel'
 
@@ -59,6 +59,7 @@ export function ResultsProcessingTab({
   const [minSeePct, setMinSeePct] = useState('35')
   const [minTotalPct, setMinTotalPct] = useState('40')
   const [notice, setNotice] = useState<string | null>(null)
+  const [isExportingCieTemplate, setIsExportingCieTemplate] = useState(false)
 
   const { data: gradeScaleItems = [] } = useQuery<GradeScaleItemRow[]>({
     queryKey: ['exam_grade_scale_items', institutionId],
@@ -691,6 +692,10 @@ export function ResultsProcessingTab({
   })
 
   const applyImportedMarksRows = async (records: Array<Record<string, string>>) => {
+    if (courseResults.length === 0) {
+      setNotice('Marks ledger is empty — click "Sync Approved Registrations" first, then re-upload your CIE CSV/XLSX.')
+      return
+    }
     const byKey = new Map(
       courseResults.map((r) => [
         `${r.student_reg_no.trim().toUpperCase()}::${normalizeCourseCode(r.effective_course_code)}`,
@@ -698,13 +703,21 @@ export function ResultsProcessingTab({
       ])
     )
     let updated = 0
+    let unmatched = 0
+    let skippedPublished = 0
+
     for (const row of records) {
-      const usn = (row.USN || row.usn || row.Registration_No || row.Student_Reg_No || '').trim().toUpperCase()
-      const code = normalizeCourseCode(row.Course_Code || row.course_code || row.Course || row.Subject_Code || '')
-      const cieStr = (row.CIE || row.cie || row.CIE_Marks || row.cie_marks || '').trim()
-      const seeStr = (row.SEE || row.see || row.SEE_Marks || row.see_marks || '').trim()
-      const target = byKey.get(`${usn}::${code}`)
-      if (!target || target.is_published) continue
+      const { usn, courseCode, cieStr, seeStr } = extractMarksRecordFields(row)
+      if (!usn || !courseCode) continue
+      const target = byKey.get(`${usn}::${courseCode}`)
+      if (!target) {
+        unmatched += 1
+        continue
+      }
+      if (target.is_published) {
+        skippedPublished += 1
+        continue
+      }
 
       const patch: Record<string, unknown> = { updated_by: session?.user.id ?? null }
       let changed = false
@@ -721,8 +734,13 @@ export function ResultsProcessingTab({
       if (!error) updated += 1
     }
     queryClient.invalidateQueries({ queryKey: ['exam_course_results', institutionId, cycle?.id] })
+    const extras: string[] = []
+    if (unmatched > 0) extras.push(`${unmatched} row(s) had unmatched USN/Course_Code`)
+    if (skippedPublished > 0) extras.push(`${skippedPublished} published row(s) locked`)
     setNotice(
-      `Imported / overrode CIE & SEE marks for ${updated} course result row(s). Click "Compute Grades & SGPA" to recalculate totals.`
+      `Imported / overrode CIE & SEE marks for ${updated} course result row(s)${
+        extras.length > 0 ? ` (${extras.join('; ')})` : ''
+      }. Click "Compute Grades & SGPA" to recalculate totals.`
     )
   }
 
@@ -730,31 +748,7 @@ export function ResultsProcessingTab({
     if (!cycle) return
     if (file.name.toLowerCase().endsWith('.xlsx')) {
       try {
-        const wb = new ExcelJS.Workbook()
-        await wb.xlsx.load(await file.arrayBuffer())
-        const ws = wb.worksheets[0]
-        if (!ws) throw new Error('Empty Excel workbook.')
-        const headers: string[] = []
-        ws.getRow(1).eachCell((cell, colNumber) => {
-          headers[colNumber] = String(cell.value ?? '').trim()
-        })
-        const records: Array<Record<string, string>> = []
-        for (let r = 2; r <= ws.rowCount; r += 1) {
-          const rec: Record<string, string> = {}
-          let hasAny = false
-          ws.getRow(r).eachCell((cell, colNumber) => {
-            const h = headers[colNumber]
-            if (!h) return
-            const rawVal = cell.value
-            const val =
-              rawVal && typeof rawVal === 'object' && 'result' in rawVal
-                ? String((rawVal as { result?: unknown }).result ?? '').trim()
-                : String(rawVal ?? '').trim()
-            if (val) hasAny = true
-            rec[h] = val
-          })
-          if (hasAny) records.push(rec)
-        }
+        const records = await parseExcelMarksRecords(await file.arrayBuffer())
         await applyImportedMarksRows(records)
       } catch (err) {
         setNotice(err instanceof Error ? err.message : 'Failed to parse Excel CIE/SEE sheet.')
@@ -768,6 +762,21 @@ export function ResultsProcessingTab({
         await applyImportedMarksRows(parsed.data)
       },
     })
+  }
+
+  const handleDownloadCieTemplate = async () => {
+    if (!cycle || filteredLedger.length === 0) return
+    setIsExportingCieTemplate(true)
+    try {
+      await downloadCieTemplateExcel({
+        cycleCode: cycle.code,
+        programFilter,
+        courseFilter,
+        rows: filteredLedger,
+      })
+    } finally {
+      setIsExportingCieTemplate(false)
+    }
   }
 
   const filterOptions = useMemo(() => {
@@ -915,6 +924,8 @@ export function ResultsProcessingTab({
         isReturningDraft={returnToDraftMutation.isPending}
         onSyncLedger={() => syncLedgerMutation.mutate()}
         onPullPriorCie={(overwrite) => pullPriorCieMutation.mutate(overwrite)}
+        onDownloadCieTemplate={() => void handleDownloadCieTemplate()}
+        isExportingCieTemplate={isExportingCieTemplate}
         onImportCieCsv={handleCieCsvImport}
         onComputeGrades={() => computeGradesMutation.mutate()}
         onSubmitApproval={() => submitApprovalMutation.mutate()}
@@ -931,7 +942,7 @@ export function ResultsProcessingTab({
         onExportCsv={() =>
           downloadCsv(
             `${cycle.code}_Results_Sheet.csv`,
-            ['USN', 'Student_Name', 'Program', 'Course_code', 'Credits', 'CIE', 'SEE', 'TOT', 'GRD', 'GP', 'Status'],
+            ['USN', 'Student_Name', 'Program', 'Course_Code', 'Credits', 'CIE', 'SEE', 'TOT', 'GRD', 'GP', 'Status'],
             filteredLedger.map((r) => [
               r.student_reg_no,
               r.student_name,

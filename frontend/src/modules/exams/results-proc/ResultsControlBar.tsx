@@ -4,6 +4,7 @@ import {
   Award,
   Database,
   Download,
+  FileSpreadsheet,
   Globe,
   Lock,
   Printer,
@@ -43,6 +44,8 @@ interface Props {
   isReturningDraft: boolean
   onSyncLedger: () => void
   onPullPriorCie: (overwriteExisting: boolean) => void
+  onDownloadCieTemplate: () => void
+  isExportingCieTemplate?: boolean
   onImportCieCsv: (file: File) => void
   onComputeGrades: () => void
   onSubmitApproval: () => void
@@ -87,6 +90,8 @@ export function ResultsControlBar({
   isReturningDraft,
   onSyncLedger,
   onPullPriorCie,
+  onDownloadCieTemplate,
+  isExportingCieTemplate = false,
   onImportCieCsv,
   onComputeGrades,
   onSubmitApproval,
@@ -207,6 +212,21 @@ export function ResultsControlBar({
                 Override CIE from DB
               </button>
 
+              <button
+                type="button"
+                disabled={filteredLedgerCount === 0 || isExportingCieTemplate}
+                onClick={onDownloadCieTemplate}
+                title={
+                  filteredLedgerCount === 0
+                    ? 'Click Sync Approved Registrations first to generate the pre-filled CIE Excel template'
+                    : 'Download pre-filled Excel template (USN, Course_Code, CIE, SEE) for the currently filtered rows'
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-40"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                {isExportingCieTemplate ? 'Building...' : 'CIE Template (.xlsx)'}
+              </button>
+
               <input
                 ref={cieCsvRef}
                 type="file"
@@ -221,7 +241,7 @@ export function ResultsControlBar({
               <button
                 type="button"
                 onClick={() => cieCsvRef.current?.click()}
-                title="Upload CSV or Excel (.xlsx) with USN, Course_Code, CIE (and optional SEE) to fill or override CIE"
+                title="Upload CSV or Excel (.xlsx) with columns: USN, Course_Code, CIE (and optional SEE)"
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 <Upload className="h-3.5 w-3.5" />
