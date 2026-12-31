@@ -31,8 +31,20 @@ export async function printBundleEvaluatorSheet(params: {
     : 'BLIND EVALUATOR MARKS ENTRY SHEET'
 
   const rowsHtml = bundleScripts
-    .map(
-      (s) => `<tr>
+    .map((s) => {
+      const rowBg = s.is_malpractice
+        ? 'background:#fef2f2;color:#991b1b;'
+        : s.is_absent
+          ? 'background:#e2e8f0;color:#475569;'
+          : ''
+      const rawCell = s.is_malpractice ? 'MPC' : s.is_absent ? 'ABSENT' : s.see_marks_raw !== null ? s.see_marks_raw : ''
+      const scaledCell = s.is_malpractice ? 'MP' : s.is_absent ? 'AB' : s.see_marks_scaled !== null ? s.see_marks_scaled : ''
+      const remCell = s.is_malpractice
+        ? 'MALPRACTICE'
+        : s.is_absent
+          ? 'ABSENT'
+          : escapeHtml(s.evaluator_remarks ?? '')
+      return `<tr style="${rowBg}">
         <td style="text-align:center">${s.script_sequence}</td>
         <td style="font-family:monospace;font-weight:700">${escapeHtml(s.dummy_code)}</td>
         ${
@@ -40,11 +52,11 @@ export async function printBundleEvaluatorSheet(params: {
             ? `<td style="font-family:monospace;font-weight:700">${escapeHtml(s.student_reg_no)}</td><td>${escapeHtml(s.student_name)}</td>`
             : ''
         }
-        <td style="text-align:center">${s.see_marks_raw !== null ? s.see_marks_raw : ''}</td>
-        <td style="text-align:center">${s.see_marks_scaled !== null ? s.see_marks_scaled : ''}</td>
-        <td>${s.is_malpractice ? 'MP' : escapeHtml(s.evaluator_remarks ?? '')}</td>
+        <td style="text-align:center;font-weight:${s.is_absent || s.is_malpractice ? '700' : '400'}">${rawCell}</td>
+        <td style="text-align:center;font-weight:${s.is_absent || s.is_malpractice ? '700' : '400'}">${scaledCell}</td>
+        <td>${remCell}</td>
       </tr>`
-    )
+    })
     .join('')
 
   openBrandedPrintWindow({

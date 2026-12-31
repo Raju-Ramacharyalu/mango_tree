@@ -16,6 +16,7 @@ import type {
 import {
   buildCourseBranchBundles,
   normalizeCourseCode,
+  planNonShiftingAppend,
   type BundleSourceScript,
 } from './bundleEngine'
 import { BUILTIN_EVALUATION_PATTERNS } from './evaluationPatterns'
@@ -167,7 +168,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
             `)
             .eq('institution_id', institutionId)
             .eq('exam_cycle_id', cycle!.id)
-            .in('attendance_status', ['PRESENT', 'MALPRACTICE'])
+            .in('attendance_status', ['PRESENT', 'ABSENT', 'MALPRACTICE'])
             .order('id', { ascending: true })
             .range(from, to)
         ),
@@ -226,6 +227,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           program_code: prog?.code ?? '—',
           program_level: prog?.program_level ?? 'UG',
           booklet_number: (row.booklet_number as string | null) ?? null,
+          is_absent: row.attendance_status === 'ABSENT',
           is_malpractice: row.attendance_status === 'MALPRACTICE',
         })
       }
@@ -292,6 +294,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
             program_code: prog?.code ?? '—',
             program_level: prog?.program_level ?? 'UG',
             booklet_number: null,
+            is_absent: false,
             is_malpractice: false,
           })
         }
@@ -407,83 +410,201 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
 
       const seeMax = Math.max(1, Number(defaultSeeMax) || 100)
       const seeScale = Math.max(1, Number(defaultSeeScale) || 50)
+      const cap = Math.max(1, Number(maxBundleSize) || 30)
       const existingCodes = new Set(bundles.map((b) => b.bundle_code))
+
+      // Group all incoming scripts by (course, program, series) so late arrivals safely append
+      // into an existing bundle with free capacity WITHOUT shifting any existing dummy codes.
+      const incomingByGroup = new Map<
+        string,
+        {
+          planSample: (typeof plannedBundles)[number]
+          plans: typeof plannedBundles
+        }
+      >()
+      for (const plan of plannedBundles) {
+        const gKey = `${plan.effective_course_code}::${plan.program_code}::${plan.usn_series_prefix ?? ''}`
+        const entry = incomingByGroup.get(gKey) ?? { planSample: plan, plans: [] }
+        entry.plans.push(plan)
+        incomingByGroup.set(gKey, entry)
+      }
 
       let bundlesCreated = 0
       let scriptsCreated = 0
+      let scriptsAppended = 0
 
-      for (const plan of plannedBundles) {
-        const { code, sequence } = resolveUniqueBundleCode(plan, existingCodes)
-        existingCodes.add(code)
+      for (const [, grp] of incomingByGroup.entries()) {
+        const sample = grp.planSample
+        let remainingScripts = grp.plans.flatMap((p) => p.scripts)
 
-        const { data: insertedBundle, error: bErr } = await supabase
-          .from('exam_script_bundles')
-          .insert({
+        // Find the last CREATED or DISPATCHED bundle in this exact (course, branch, series) with spare capacity
+        const openExisting = bundles
+          .filter(
+            (b) =>
+              b.effective_course_code === sample.effective_course_code &&
+              b.program_code === sample.program_code &&
+              (b.usn_series_prefix ?? null) === (sample.usn_series_prefix ?? null) &&
+              (b.status === 'CREATED' || b.status === 'DISPATCHED') &&
+              b.script_count < Math.max(1, b.max_bundle_size || cap)
+          )
+          .sort((a, b) => b.bundle_sequence - a.bundle_sequence)[0]
+
+        if (openExisting && remainingScripts.length > 0) {
+          const { data: exRows, error: exErr } = await supabase
+            .from('exam_bundle_scripts')
+            .select('script_sequence, dummy_code')
+            .eq('institution_id', institutionId)
+            .eq('bundle_id', openExisting.id)
+            .order('script_sequence', { ascending: true })
+          if (exErr) throw exErr
+
+          const { toAppend, overflow } = planNonShiftingAppend({
+            bundleCode: openExisting.bundle_code,
+            maxBundleSize: Math.max(1, openExisting.max_bundle_size || cap),
+            existingScripts: (exRows ?? []).map((r) => ({
+              script_sequence: Number(r.script_sequence),
+              dummy_code: String(r.dummy_code),
+            })),
+            incomingScripts: remainingScripts,
+            useShortDummy: usePocketShortDummy,
+          })
+
+          if (toAppend.length > 0) {
+            const appendRows = toAppend.map((s) => ({
+              institution_id: institutionId,
+              exam_cycle_id: cycle.id,
+              bundle_id: openExisting.id,
+              seat_allotment_id: s.seat_allotment_id,
+              registration_id: s.registration_id,
+              registration_course_id: s.registration_course_id,
+              student_id: s.student_id,
+              course_id: s.course_id,
+              program_id: s.program_id,
+              script_sequence: s.script_sequence,
+              dummy_code: s.dummy_code,
+              booklet_number: s.booklet_number,
+              is_absent: Boolean(s.is_absent),
+              is_malpractice: Boolean(s.is_malpractice),
+              evaluation_status: s.is_absent || s.is_malpractice ? 'VERIFIED' : 'PENDING',
+              created_by: session?.user.id ?? null,
+              updated_by: session?.user.id ?? null,
+            }))
+            const { error: appErr } = await supabase.from('exam_bundle_scripts').insert(appendRows)
+            if (appErr) throw appErr
+
+            const newCount = (exRows?.length ?? 0) + appendRows.length
+            const { error: cntErr } = await supabase
+              .from('exam_script_bundles')
+              .update({ script_count: newCount, updated_by: session?.user.id ?? null })
+              .eq('id', openExisting.id)
+            if (cntErr) throw cntErr
+
+            scriptsAppended += appendRows.length
+            remainingScripts = overflow
+          }
+        }
+
+        if (remainingScripts.length === 0) continue
+
+        // Create new bundle(s) only for scripts that did not fit into an open existing bundle
+        const overflowPlans = buildCourseBranchBundles({
+          scripts: remainingScripts,
+          maxBundleSize: cap,
+          splitSeriesBranches: splitSeriesBranches
+            .split(',')
+            .map((b) => b.trim())
+            .filter(Boolean),
+          splitAllBranches,
+          shuffleDummyCodes,
+          cycleCode: cycle.code,
+          dummyCodeStyle: usePocketShortDummy ? 'POCKET_SHORT' : 'FULL_BUNDLE_SEQ',
+          usedDummyPrefixes: [
+            ...existingDummyPrefixes,
+            ...Array.from(existingCodes),
+          ],
+        })
+
+        for (const plan of overflowPlans) {
+          const { code, sequence } = resolveUniqueBundleCode(plan, existingCodes)
+          existingCodes.add(code)
+
+          const { data: insertedBundle, error: bErr } = await supabase
+            .from('exam_script_bundles')
+            .insert({
+              institution_id: institutionId,
+              exam_cycle_id: cycle.id,
+              course_id: plan.course_id,
+              effective_course_code: plan.effective_course_code,
+              program_id: plan.program_id,
+              program_code: plan.program_code,
+              program_level: plan.program_level,
+              usn_series_prefix: plan.usn_series_prefix,
+              bundle_code: code,
+              bundle_sequence: sequence,
+              max_bundle_size: cap,
+              script_count: plan.scripts.length,
+              see_max_marks: seeMax,
+              see_scale_to: seeScale,
+              evaluation_pattern_code: selectedPatternCode,
+              evaluation_pattern_config:
+                BUILTIN_EVALUATION_PATTERNS.find((p) => p.code === selectedPatternCode) ?? BUILTIN_EVALUATION_PATTERNS[0],
+              locked_from_form_a: requireLockedFormA,
+              status: 'CREATED',
+              created_by: session?.user.id ?? null,
+              updated_by: session?.user.id ?? null,
+            })
+            .select('id')
+            .single()
+          if (bErr) throw bErr
+          bundlesCreated += 1
+
+          const scriptRows = plan.scripts.map((s) => ({
             institution_id: institutionId,
             exam_cycle_id: cycle.id,
-            course_id: plan.course_id,
-            effective_course_code: plan.effective_course_code,
-            program_id: plan.program_id,
-            program_code: plan.program_code,
-            program_level: plan.program_level,
-            usn_series_prefix: plan.usn_series_prefix,
-            bundle_code: code,
-            bundle_sequence: sequence,
-            max_bundle_size: Math.max(1, Number(maxBundleSize) || 30),
-            script_count: plan.scripts.length,
-            see_max_marks: seeMax,
-            see_scale_to: seeScale,
-            evaluation_pattern_code: selectedPatternCode,
-            evaluation_pattern_config:
-              BUILTIN_EVALUATION_PATTERNS.find((p) => p.code === selectedPatternCode) ?? BUILTIN_EVALUATION_PATTERNS[0],
-            locked_from_form_a: requireLockedFormA,
-            status: 'CREATED',
+            bundle_id: insertedBundle.id as string,
+            seat_allotment_id: s.seat_allotment_id,
+            registration_id: s.registration_id,
+            registration_course_id: s.registration_course_id,
+            student_id: s.student_id,
+            course_id: s.course_id,
+            program_id: s.program_id,
+            script_sequence: s.script_sequence,
+            dummy_code: usePocketShortDummy ? s.dummy_code : `${code}-${String(s.script_sequence).padStart(3, '0')}`,
+            booklet_number: s.booklet_number,
+            is_absent: Boolean(s.is_absent),
+            is_malpractice: Boolean(s.is_malpractice),
+            evaluation_status: s.is_absent || s.is_malpractice ? 'VERIFIED' : 'PENDING',
             created_by: session?.user.id ?? null,
             updated_by: session?.user.id ?? null,
-          })
-          .select('id')
-          .single()
-        if (bErr) throw bErr
-        bundlesCreated += 1
+          }))
 
-        const scriptRows = plan.scripts.map((s) => ({
-          institution_id: institutionId,
-          exam_cycle_id: cycle.id,
-          bundle_id: insertedBundle.id as string,
-          seat_allotment_id: s.seat_allotment_id,
-          registration_id: s.registration_id,
-          registration_course_id: s.registration_course_id,
-          student_id: s.student_id,
-          course_id: s.course_id,
-          program_id: s.program_id,
-          script_sequence: s.script_sequence,
-          dummy_code: usePocketShortDummy ? s.dummy_code : `${code}-${String(s.script_sequence).padStart(3, '0')}`,
-          booklet_number: s.booklet_number,
-          is_absent: false,
-          is_malpractice: s.is_malpractice,
-          evaluation_status: 'PENDING',
-          created_by: session?.user.id ?? null,
-          updated_by: session?.user.id ?? null,
-        }))
-
-        const chunkSize = 400
-        for (let i = 0; i < scriptRows.length; i += chunkSize) {
-          const { error: sErr } = await supabase
-            .from('exam_bundle_scripts')
-            .insert(scriptRows.slice(i, i + chunkSize))
-          if (sErr) throw sErr
-          scriptsCreated += Math.min(chunkSize, scriptRows.length - i)
+          const chunkSize = 400
+          for (let i = 0; i < scriptRows.length; i += chunkSize) {
+            const { error: sErr } = await supabase
+              .from('exam_bundle_scripts')
+              .insert(scriptRows.slice(i, i + chunkSize))
+            if (sErr) throw sErr
+            scriptsCreated += Math.min(chunkSize, scriptRows.length - i)
+          }
         }
       }
 
-      return { bundlesCreated, scriptsCreated }
+      return { bundlesCreated, scriptsCreated, scriptsAppended }
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['exam_script_bundles', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['exam_bundle_sources', institutionId, cycle?.id] })
       queryClient.invalidateQueries({ queryKey: ['exam_bundle_dummy_prefixes', institutionId, cycle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_scripts', institutionId] })
+      const parts: string[] = []
+      if (res.scriptsAppended > 0) {
+        parts.push(`safely appended ${res.scriptsAppended} late script(s) into existing open bundle(s) without shifting any dummy codes`)
+      }
+      if (res.bundlesCreated > 0) {
+        parts.push(`created ${res.bundlesCreated} new bundle(s) (${res.scriptsCreated} coded script(s))`)
+      }
       setNotice(
-        `Generated ${res.bundlesCreated} Course-Branch bundles (${res.scriptsCreated} coded answer scripts). Open "Evaluator Marks & Decoding" to assign evaluators, enter/import SEE marks, and decode.`
+        `Bundle update complete: ${parts.join(' and ')}. AB & MPC candidates are recorded with locked dummy numbers.`
       )
     },
     onError: (err) => {
@@ -509,6 +630,74 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     },
     onError: (err) => {
       setNotice(err instanceof Error ? err.message : 'Unable to re-sequence bundle')
+    },
+  })
+
+  const repackCourseBundlesMutation = useMutation({
+    mutationFn: async (bundle: ExamScriptBundle) => {
+      if (!cycle) throw new Error('Select an exam cycle first.')
+      const { data, error } = await supabase.rpc('repack_course_bundles_contiguous', {
+        p_institution_id: institutionId,
+        p_exam_cycle_id: cycle.id,
+        p_effective_course_code: bundle.effective_course_code,
+        p_program_code: bundle.program_code,
+        p_usn_series_prefix: bundle.usn_series_prefix ?? null,
+      })
+      if (error) throw error
+      return data as {
+        course_code: string
+        program_code: string
+        repacked_scripts: number
+        bundles_kept: number
+        bundles_removed: number
+      }
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_scripts', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['exam_script_bundles', institutionId, cycle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_dummy_prefixes', institutionId, cycle?.id] })
+      setNotice(
+        `Repacked ${res.repacked_scripts} scripts for ${res.course_code} (${res.program_code}) into ${res.bundles_kept} contiguous bundle(s) in ascending USN order${res.bundles_removed > 0 ? ` (removed ${res.bundles_removed} empty surplus bundle)` : ''}.`
+      )
+    },
+    onError: (err) => {
+      setNotice(err instanceof Error ? err.message : 'Unable to repack course bundles')
+    },
+  })
+
+  const updateScriptAttendanceMutation = useMutation({
+    mutationFn: async ({
+      scriptId,
+      status,
+    }: {
+      scriptId: string
+      status: 'PRESENT' | 'ABSENT' | 'MALPRACTICE'
+    }) => {
+      const isAbsent = status === 'ABSENT'
+      const isMalpractice = status === 'MALPRACTICE'
+      const patch: Record<string, unknown> = {
+        is_absent: isAbsent,
+        is_malpractice: isMalpractice,
+        updated_by: session?.user.id ?? null,
+      }
+      if (isAbsent || isMalpractice) {
+        patch.see_marks_raw = null
+        patch.see_marks_scaled = null
+        patch.moderation_marks = null
+        patch.final_see_marks = null
+        patch.evaluation_status = 'VERIFIED'
+      } else {
+        patch.evaluation_status = 'PENDING'
+      }
+      const { error } = await supabase.from('exam_bundle_scripts').update(patch).eq('id', scriptId)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_scripts', institutionId, activeBundle?.id] })
+      queryClient.invalidateQueries({ queryKey: ['blind_eval_scripts', institutionId, activeBundle?.id] })
+    },
+    onError: (err) => {
+      setNotice(err instanceof Error ? err.message : 'Failed to update script attendance status')
     },
   })
 
@@ -991,7 +1180,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           if (evalName && !evaluatorFromCsv) evaluatorFromCsv = evalName
 
           const target = scriptByDummy.get(dummy)
-          if (!target || marksStr === '') continue
+          if (!target || target.is_absent || target.is_malpractice || marksStr === '') continue
           const num = Number(marksStr)
           if (Number.isNaN(num) || num < 0 || num > activeBundle.see_max_marks) continue
 
@@ -1279,6 +1468,9 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           loadingScripts={loadingScripts}
           bundleScripts={bundleScripts}
           onUpdateScriptMark={(args) => updateScriptMarkMutation.mutate(args)}
+          onUpdateScriptAttendance={(args) => updateScriptAttendanceMutation.mutate(args)}
+          isRepackingCourse={repackCourseBundlesMutation.isPending}
+          onRepackCourseBundles={(bundle) => repackCourseBundlesMutation.mutate(bundle)}
         />
       )}
 

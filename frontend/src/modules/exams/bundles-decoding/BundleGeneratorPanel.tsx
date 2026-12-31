@@ -289,7 +289,7 @@ export function BundleGeneratorPanel({
                 onChange={(e) => onRequireLockedFormAChange(e.target.checked)}
                 className="rounded border-emerald-400 text-emerald-600"
               />
-              Require Locked Form A (Exclude Absentees &amp; Isolate MPC)
+              Require Locked Form A (Record AB &amp; MPC as Greyed-Out Dummy Scripts)
             </label>
             <label className="inline-flex items-center gap-1.5">
               <input

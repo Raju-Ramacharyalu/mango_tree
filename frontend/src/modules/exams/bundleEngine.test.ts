@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildCourseBranchBundles, type BundleSourceScript } from './bundleEngine'
+import { buildCourseBranchBundles, planNonShiftingAppend, type BundleSourceScript } from './bundleEngine'
 
 function makeScript(idx: number): BundleSourceScript {
   const num = String(idx).padStart(3, '0')
@@ -67,5 +67,31 @@ describe('bundleEngine sequential vs optional blind shuffle coding', () => {
     const usns = bundles[0].scripts.map((s) => s.student_reg_no)
     const sortedUsns = [...usns].sort()
     expect(usns).not.toEqual(sortedUsns)
+  })
+
+  it('appends late students (e.g. 1AM25MMD01) to an existing open bundle without shifting existing dummy IDs', () => {
+    const existing = Array.from({ length: 19 }, (_, i) => ({
+      script_sequence: i + 1,
+      dummy_code: `AB${i + 1}`,
+    }))
+    const late1: BundleSourceScript = { ...makeScript(99), student_reg_no: '1AM25MMD01', is_absent: true }
+    const late2: BundleSourceScript = { ...makeScript(100), student_reg_no: '1AM25MMD02', is_malpractice: true }
+
+    const res = planNonShiftingAppend({
+      bundleCode: '25MCAE311A-MCA-B02',
+      maxBundleSize: 20,
+      existingScripts: existing,
+      incomingScripts: [late2, late1],
+      useShortDummy: true,
+    })
+
+    // First late student fills slot 20 as AB20 without changing AB1..AB19; 2nd overflows cleanly
+    expect(res.toAppend).toHaveLength(1)
+    expect(res.toAppend[0].student_reg_no).toBe('1AM25MMD01')
+    expect(res.toAppend[0].script_sequence).toBe(20)
+    expect(res.toAppend[0].dummy_code).toBe('AB20')
+    expect(res.toAppend[0].is_absent).toBe(true)
+    expect(res.overflow).toHaveLength(1)
+    expect(res.overflow[0].student_reg_no).toBe('1AM25MMD02')
   })
 })

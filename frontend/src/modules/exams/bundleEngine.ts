@@ -15,6 +15,7 @@ export interface BundleSourceScript {
   program_code: string
   program_level: ProgramLevel
   booklet_number: string | null
+  is_absent?: boolean
   is_malpractice: boolean
 }
 
@@ -437,4 +438,59 @@ export function evaluateCourseGrade(params: {
     grade_point: Number(matched?.grade_point ?? 4),
     result_status: 'PASS',
   }
+}
+
+/**
+ * Appends late unbundled scripts into an existing bundle that still has free capacity
+ * WITHOUT ever shifting or changing any already-assigned dummy codes.
+ */
+export function planNonShiftingAppend<T extends BundleSourceScript>(params: {
+  bundleCode: string
+  maxBundleSize: number
+  existingScripts: Array<{ script_sequence: number; dummy_code: string }>
+  incomingScripts: T[]
+  useShortDummy: boolean
+}): {
+  toAppend: Array<T & { script_sequence: number; dummy_code: string }>
+  overflow: T[]
+} {
+  const { bundleCode, maxBundleSize, existingScripts, incomingScripts, useShortDummy } = params
+  const freeSlots = Math.max(0, Math.max(1, maxBundleSize) - existingScripts.length)
+  if (freeSlots === 0 || incomingScripts.length === 0) {
+    return { toAppend: [], overflow: [...incomingScripts] }
+  }
+
+  let maxSeq = 0
+  let shortPrefix: string | null = null
+  let maxShortNum = 0
+  for (const ex of existingScripts) {
+    if (ex.script_sequence > maxSeq) maxSeq = ex.script_sequence
+    const m = String(ex.dummy_code ?? '').trim().toUpperCase().match(/^([A-Z]{2,3})(\d+)$/)
+    if (m) {
+      if (!shortPrefix) shortPrefix = m[1]
+      const n = Number(m[2])
+      if (n > maxShortNum) maxShortNum = n
+    }
+  }
+
+  const sortedIncoming = [...incomingScripts].sort((a, b) =>
+    a.student_reg_no.localeCompare(b.student_reg_no, undefined, { numeric: true })
+  )
+  const batch = sortedIncoming.slice(0, freeSlots)
+  const overflow = sortedIncoming.slice(freeSlots)
+
+  const toAppend = batch.map((item, idx) => {
+    const seq = maxSeq + idx + 1
+    const dummy =
+      useShortDummy && shortPrefix
+        ? `${shortPrefix}${maxShortNum + idx + 1}`
+        : `${bundleCode}-${String(seq).padStart(3, '0')}`
+    return {
+      ...item,
+      script_sequence: seq,
+      dummy_code: dummy,
+    }
+  })
+
+  return { toAppend, overflow }
 }
