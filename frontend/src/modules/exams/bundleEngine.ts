@@ -79,15 +79,22 @@ function deterministicShuffle<T>(items: T[], seedStr: string): T[] {
  * Allocates a unique 2-letter unambiguous prefix (no I/O confusion) for a
  * pocket bundle so COE staff can hand-write short dummy codes (e.g. AB1..AB20).
  */
-export function allocateShortPocketPrefix(usedPrefixes: Set<string>, seedHint: string): string {
+export function allocateShortPocketPrefix(
+  usedPrefixes: Set<string>,
+  seedHint: string,
+  sequential = false
+): string {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
-  let hash = 2166136261
-  for (let i = 0; i < seedHint.length; i += 1) {
-    hash ^= seedHint.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
   const totalPairs = letters.length * letters.length
-  const startIdx = (hash >>> 0) % totalPairs
+  let startIdx = 0
+  if (!sequential) {
+    let hash = 2166136261
+    for (let i = 0; i < seedHint.length; i += 1) {
+      hash ^= seedHint.charCodeAt(i)
+      hash = Math.imul(hash, 16777619)
+    }
+    startIdx = (hash >>> 0) % totalPairs
+  }
   for (let offset = 0; offset < totalPairs; offset += 1) {
     const idx = (startIdx + offset) % totalPairs
     const prefix = letters[Math.floor(idx / letters.length)] + letters[idx % letters.length]
@@ -219,7 +226,7 @@ export function buildCourseBranchBundles(params: {
 
       const shortPrefix =
         dummyCodeStyle === 'POCKET_SHORT'
-          ? allocateShortPocketPrefix(usedPrefixSet, `${cycleTag}::${bundleCode}`)
+          ? allocateShortPocketPrefix(usedPrefixSet, `${cycleTag}::${bundleCode}`, !shuffleDummyCodes)
           : null
 
       const codedScripts = orderedForCoding.map((item, idx) => {

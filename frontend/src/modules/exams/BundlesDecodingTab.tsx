@@ -63,7 +63,7 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
   const [maxBundleSize, setMaxBundleSize] = useState('20')
   const [splitSeriesBranches, setSplitSeriesBranches] = useState('CS, CSE')
   const [splitAllBranches, setSplitAllBranches] = useState(false)
-  const [shuffleDummyCodes, setShuffleDummyCodes] = useState(true)
+  const [shuffleDummyCodes, setShuffleDummyCodes] = useState(false)
   const [usePocketShortDummy, setUsePocketShortDummy] = useState(true)
   const [autoDecodeOnExcelUpload, setAutoDecodeOnExcelUpload] = useState(true)
   const [isExportingZip, setIsExportingZip] = useState(false)
@@ -488,6 +488,27 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
     },
     onError: (err) => {
       setNotice(err instanceof Error ? err.message : 'Failed to generate bundles')
+    },
+  })
+
+  const resequenceBundleMutation = useMutation({
+    mutationFn: async (bundleId: string) => {
+      const { data, error } = await supabase.rpc('resequence_bundle_scripts_sequential', {
+        p_institution_id: institutionId,
+        p_bundle_id: bundleId,
+      })
+      if (error) throw error
+      return data as { bundle_code: string; resequenced: number; prefix: string }
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['exam_bundle_scripts', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['exam_script_bundles', institutionId, cycle?.id] })
+      setNotice(
+        `Re-ordered ${res.resequenced} scripts in ${res.bundle_code} strictly by ascending USN (${res.prefix}1..${res.prefix}${res.resequenced}).`
+      )
+    },
+    onError: (err) => {
+      setNotice(err instanceof Error ? err.message : 'Unable to re-sequence bundle')
     },
   })
 
@@ -1253,6 +1274,8 @@ export function BundlesDecodingTab({ institutionId, institutionName, cycle, canD
           }}
           isDecoding={decodeBundleMutation.isPending}
           onDecodeBundle={(bundle) => decodeBundleMutation.mutate(bundle)}
+          isResequencing={resequenceBundleMutation.isPending}
+          onResequenceSequential={(bundleId) => resequenceBundleMutation.mutate(bundleId)}
           loadingScripts={loadingScripts}
           bundleScripts={bundleScripts}
           onUpdateScriptMark={(args) => updateScriptMarkMutation.mutate(args)}

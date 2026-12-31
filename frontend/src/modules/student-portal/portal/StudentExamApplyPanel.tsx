@@ -539,6 +539,8 @@ export function StudentExamApplyPanel({
           <Sparkles className="h-4 w-4 text-amber-300" />
           {submitMutation.isPending
             ? 'Submitting Application...'
+            : liveCalc.arrearFeeRuleMissing
+              ? 'Arrear Fee Rule Not Configured Yet — Contact COE'
             : existingReg
               ? liveCalc.total > 0
                 ? `Update Application & Refresh Challan (₹${liveCalc.total.toLocaleString('en-IN')})`

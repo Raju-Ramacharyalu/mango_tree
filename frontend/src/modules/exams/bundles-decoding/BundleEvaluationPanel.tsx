@@ -26,6 +26,8 @@ interface Props {
   onPrintSheet: (includeDecodingKey: boolean) => void
   isDecoding: boolean
   onDecodeBundle: (bundle: ExamScriptBundle) => void
+  isResequencing?: boolean
+  onResequenceSequential?: (bundleId: string) => void
   loadingScripts: boolean
   bundleScripts: ExamBundleScriptItem[]
   onUpdateScriptMark: (args: { scriptId: string; rawMarks: number | null; seeMax: number; seeScaleTo: number }) => void
@@ -54,6 +56,8 @@ export function BundleEvaluationPanel({
   onPrintSheet,
   isDecoding,
   onDecodeBundle,
+  isResequencing = false,
+  onResequenceSequential,
   loadingScripts,
   bundleScripts,
   onUpdateScriptMark,
@@ -136,6 +140,27 @@ export function BundleEvaluationPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
           <div className="flex flex-wrap items-center gap-2">
+            {onResequenceSequential &&
+              (activeBundle.status === 'CREATED' || activeBundle.status === 'DISPATCHED') &&
+              bundleScripts.every((s) => s.see_marks_raw === null && s.see_marks_scaled === null) && (
+                <button
+                  type="button"
+                  disabled={isResequencing}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Re-sequence ${activeBundle.bundle_code} so Dummy IDs match strict ascending USN order?`
+                      )
+                    ) {
+                      onResequenceSequential(activeBundle.id)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-40"
+                >
+                  {isResequencing ? 'Re-ordering...' : 'Order by USN (Un-shuffle)'}
+                </button>
+              )}
+
             <button
               type="button"
               onClick={onToggleRevealUsn}

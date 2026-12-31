@@ -105,6 +105,8 @@ export function FeeRulesTab({ institutionId, cycles, canManage }: Props) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['exam_fee_rules', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_exam_application_ctx', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['fo_exam_apply_ctx', institutionId] })
       setShowForm(false)
       setEditingId(null)
       setForm(emptyForm())
@@ -122,6 +124,8 @@ export function FeeRulesTab({ institutionId, cycles, canManage }: Props) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['exam_fee_rules', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['student_exam_application_ctx', institutionId] })
+      queryClient.invalidateQueries({ queryKey: ['fo_exam_apply_ctx', institutionId] })
     },
   })
 
@@ -137,6 +141,24 @@ export function FeeRulesTab({ institutionId, cycles, canManage }: Props) {
       subsequent_attempt_subject_fee: '3000',
       online_course_fee: '0',
       late_fee: '0',
+    }))
+  }
+
+  const applyArrearPreset = (lvl: ProgramLevel) => {
+    setForm((prev) => ({
+      ...prev,
+      rule_name: `${lvl} Arrear / Backlog Examination Fee`,
+      cycle_type: 'ARREAR',
+      exam_cycle_id: '',
+      program_level: lvl,
+      currency: 'INR',
+      application_fee: '100',
+      grade_card_fee: '300',
+      first_attempt_subject_fee: lvl === 'PG' ? '750' : '600',
+      subsequent_attempt_subject_fee: lvl === 'PG' ? '750' : '600',
+      online_course_fee: '0',
+      late_fee: '200',
+      is_active: true,
     }))
   }
 
@@ -196,6 +218,22 @@ export function FeeRulesTab({ institutionId, cycles, canManage }: Props) {
               {editingId ? 'Edit Fee Rule' : 'Create Fee Rule'}
             </h3>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => applyArrearPreset('PG')}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+              >
+                <Receipt className="h-3.5 w-3.5" />
+                PG Arrear Preset
+              </button>
+              <button
+                type="button"
+                onClick={() => applyArrearPreset('UG')}
+                className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+              >
+                <Receipt className="h-3.5 w-3.5" />
+                UG Arrear Preset
+              </button>
               <button
                 type="button"
                 onClick={applyOdePreset}

@@ -82,7 +82,13 @@ export function FrontOfficeExamApplyCard({ institutionId, cycle }: Props) {
     const base = billBase
       ? Number(feeCfg?.application_fee ?? 0) + Number(feeCfg?.grade_card_fee ?? 0) + Number(feeCfg?.late_fee ?? 0)
       : 0
-    return { rCount: rList.length, aCount: aList.length, total: base + rSubj + aSubj }
+    const hasNonAuditArr = aList.some((c) => !c.is_audit)
+    const arrearFeeRuleMissing =
+      hasNonAuditArr &&
+      Number(feeCfg?.arrear_subject_fee ?? 0) <= 0 &&
+      Number(feeCfg?.application_fee ?? 0) <= 0 &&
+      Number(feeCfg?.grade_card_fee ?? 0) <= 0
+    return { rCount: rList.length, aCount: aList.length, total: base + rSubj + aSubj, arrearFeeRuleMissing }
   }, [regIds, arrIds, regularCourses, arrearCourses, feeCfg, feeMode])
 
   const submitMutation = useMutation({
@@ -280,6 +286,17 @@ export function FrontOfficeExamApplyCard({ institutionId, cycle }: Props) {
                 </div>
               </div>
 
+              {summary.arrearFeeRuleMissing && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-950 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Arrear exam fee rule is not configured yet for {ctx.student.program_level} programs. Go to{' '}
+                    <strong>Exams → Fee Rules</strong> and create an active <strong>ARREAR</strong> fee rule before
+                    submitting arrear applications.
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                 <p className="text-xs text-slate-700">
                   Selected: <strong>{summary.rCount} Regular + {summary.aCount} Arrear</strong> · Payable:{' '}
@@ -289,7 +306,7 @@ export function FrontOfficeExamApplyCard({ institutionId, cycle }: Props) {
                 </p>
                 <button
                   type="button"
-                  disabled={submitMutation.isPending || (summary.rCount === 0 && summary.aCount === 0)}
+                  disabled={submitMutation.isPending || (summary.rCount === 0 && summary.aCount === 0) || summary.arrearFeeRuleMissing}
                   onClick={() => submitMutation.mutate()}
                   className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-40"
                 >
@@ -298,7 +315,9 @@ export function FrontOfficeExamApplyCard({ institutionId, cycle }: Props) {
                     ? 'Submitting...'
                     : summary.total > 0
                       ? 'Submit Combined Application & Issue Challan'
-                      : 'Submit Combined Application (₹0 Waived)'}
+                      : summary.arrearFeeRuleMissing
+                        ? 'Configure Arrear Fee Rule First'
+                        : 'Submit Combined Application (₹0 Waived)'}
                 </button>
               </div>
             </>
