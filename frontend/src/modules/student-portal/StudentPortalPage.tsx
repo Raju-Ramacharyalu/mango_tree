@@ -397,7 +397,7 @@ export function StudentPortalPage() {
   }
 
   return (
-    <div className={isStandaloneStudent ? 'min-h-dvh w-full bg-[#FDFBF7] flex flex-col' : 'space-y-4'}>
+    <div className={isStandaloneStudent ? 'min-h-dvh w-full mt-mesh-bg flex flex-col' : 'space-y-4'}>
       {!isStandaloneStudent && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -479,8 +479,14 @@ export function StudentPortalPage() {
       )}
 
       {isLoading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
-          Loading student portal...
+        <div className={cn('mx-auto w-full max-w-lg p-5 space-y-4', !isStandaloneStudent && 'max-w-4xl')}>
+          <div className="h-28 rounded-3xl mt-shimmer" />
+          <div className="grid grid-cols-3 gap-3">
+            <div className="h-24 rounded-2xl mt-shimmer" />
+            <div className="h-24 rounded-2xl mt-shimmer" />
+            <div className="h-24 rounded-2xl mt-shimmer" />
+          </div>
+          <div className="h-36 rounded-3xl mt-shimmer" />
         </div>
       ) : !snapshot?.found || !stu ? (
         <div className={cn('rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3', isStandaloneStudent && 'm-4 my-auto')}>
@@ -500,46 +506,53 @@ export function StudentPortalPage() {
       ) : useMobileLayout ? (
         <div
           className={cn(
-            'mx-auto w-full bg-[#FDFBF7] flex flex-col',
+            'mx-auto w-full mt-mesh-bg flex flex-col',
             isStandaloneStudent
               ? 'min-h-dvh max-w-lg relative'
-              : 'max-w-[420px] min-h-[760px] rounded-[36px] border-[6px] border-slate-800 shadow-2xl relative overflow-hidden'
+              : 'max-w-[420px] min-h-[760px] rounded-[36px] border-[6px] border-[#1A1C4B] shadow-2xl relative overflow-hidden'
           )}
         >
           <div
             className={cn(
-              'px-5 pb-3 flex items-start justify-between gap-2',
+              'mt-indigo-hero text-white px-5 pb-7 rounded-b-[32px] shadow-md flex items-start justify-between gap-2',
               isStandaloneStudent ? 'pt-[max(1.25rem,env(safe-area-inset-top))]' : 'pt-6'
             )}
           >
-            <div className="min-w-0">
-              {isStandaloneStudent && (
-                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 truncate">
-                  {institutionName}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-10 w-10 rounded-xl bg-[#FFFBF2] p-1 shrink-0 ring-1 ring-amber-300/60 shadow-sm flex items-center justify-center">
+                <img src="/mangotree-logo.png" alt="Mango Tree" className="h-full w-full object-contain" />
+              </div>
+              <div className="min-w-0">
+                {isStandaloneStudent && (
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">
+                    {institutionName}
+                  </p>
+                )}
+                <p className="text-[11px] font-medium text-indigo-100/80">
+                  {new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric' })}
                 </p>
-              )}
-              <p className="text-xs font-medium text-slate-500">
-                {new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric' })}
-              </p>
-              <h2 className="text-2xl font-extrabold text-[#1a1c4b] truncate">Hi, Welcome</h2>
+                <h2 className="text-xl font-extrabold text-white truncate leading-tight">
+                  Hi, {(stu.full_name || '').trim().split(/\s+/)[0] || 'Welcome'}
+                </h2>
+              </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setSection('results')}
-                className="relative h-10 w-10 rounded-full bg-white shadow-sm border border-slate-100 flex items-center justify-center"
+                className="relative h-10 w-10 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 backdrop-blur-sm flex items-center justify-center transition active:scale-95"
                 title="Latest Results"
               >
-                <Bell className="h-4 w-4 text-[#1a1c4b]" />
+                <Bell className="h-4 w-4 text-amber-200" />
                 {consolidatedResults.length > 0 && (
-                  <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-amber-500" />
+                  <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-[#1A1C4B]" />
                 )}
               </button>
               {isStandaloneStudent && (
                 <button
                   type="button"
                   onClick={handleStudentSignOut}
-                  className="h-10 w-10 rounded-full bg-white shadow-sm border border-slate-100 flex items-center justify-center text-slate-500 hover:text-red-600"
+                  className="h-10 w-10 rounded-full bg-white/12 hover:bg-red-500/30 border border-white/20 backdrop-blur-sm flex items-center justify-center text-indigo-100 hover:text-white transition active:scale-95"
                   title="Sign Out"
                 >
                   <LogOut className="h-4 w-4" />
@@ -548,12 +561,12 @@ export function StudentPortalPage() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-5 pb-24 space-y-4">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 -mt-4 pb-24 space-y-4">
             {courseRegCtx?.is_high_priority_pending && section !== 'course-reg' && (
               <button
                 type="button"
                 onClick={() => setSection('course-reg')}
-                className="w-full text-left rounded-2xl bg-red-600 text-white p-3.5 shadow-md flex items-start gap-2.5 animate-pulse hover:bg-red-700 transition"
+                className="w-full text-left rounded-2xl bg-gradient-to-r from-red-600 to-orange-600 text-white p-3.5 shadow-md flex items-start gap-2.5 mt-card-lift"
               >
                 <AlertTriangle className="h-5 w-5 shrink-0 text-amber-200 mt-0.5" />
                 <div className="min-w-0 flex-1">
@@ -575,7 +588,7 @@ export function StudentPortalPage() {
               <button
                 type="button"
                 onClick={() => setSection('exam-apply')}
-                className="w-full text-left rounded-2xl bg-[#1a1c4b] text-white p-3.5 shadow-md flex items-start gap-2.5 border border-amber-400/60 hover:bg-slate-900 transition"
+                className="w-full text-left rounded-2xl mt-indigo-hero text-white p-3.5 shadow-md flex items-start gap-2.5 border border-amber-400/60 mt-card-lift"
               >
                 <AlertTriangle className="h-5 w-5 shrink-0 text-amber-300 mt-0.5" />
                 <div className="min-w-0 flex-1">
@@ -596,235 +609,251 @@ export function StudentPortalPage() {
               </button>
             )}
 
-            {section === 'home' ? (
-              <>
-                <div className="rounded-3xl bg-white p-4 shadow-sm border border-slate-100 space-y-4">
-                  <div className="flex items-center gap-3.5">
-                    <div className="h-14 w-14 rounded-full bg-amber-200 overflow-hidden flex items-center justify-center font-extrabold text-xl text-amber-800 shrink-0">
-                      {signedPhotoUrl && !photoFailed ? (
-                        <img
-                          src={signedPhotoUrl}
-                          alt={stu.full_name}
-                          onError={() => setPhotoFailed(true)}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        firstInitial
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-extrabold text-slate-900 truncate">{stu.full_name}</p>
-                      <p className="text-xs text-slate-500 truncate">{stu.program_name || stu.program_code}</p>
-                      <p className="text-[11px] font-mono text-slate-400">USN: {stu.registration_number}</p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-4 rounded-2xl bg-[#fff7ed] p-2.5 text-center">
-                    <div className="border-r border-amber-200/80">
-                      <p className="text-[9px] font-semibold text-amber-600">Sem</p>
-                      <p className="text-lg font-extrabold text-amber-700">
-                        {String(stu.current_sem).padStart(2, '0')}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSection('attendance')}
-                      className="border-r border-amber-200/80 hover:bg-amber-100/50 rounded-l"
-                    >
-                      <p className="text-[9px] font-semibold text-amber-600">Att %</p>
-                      <p
-                        className={cn(
-                          'text-lg font-extrabold',
-                          liveAttendance?.overall_percentage == null
-                            ? 'text-slate-500'
-                            : liveAttendance.overall_percentage >= minAttPct
-                              ? 'text-emerald-700'
-                              : liveAttendance.overall_percentage >= condAttPct
-                                ? 'text-amber-700'
-                                : 'text-red-600'
-                        )}
-                      >
-                        {liveAttendance?.overall_percentage != null
-                          ? `${Math.round(liveAttendance.overall_percentage)}%`
-                          : '—'}
-                      </p>
-                    </button>
-                    <div className="border-r border-amber-200/80">
-                      <p className="text-[9px] font-semibold text-amber-600">CGPA</p>
-                      <p className="text-lg font-extrabold text-amber-700">
-                        {consolidatedSummary && consolidatedSummary.total_courses > 0
-                          ? Number(consolidatedSummary.cgpa).toFixed(2)
-                          : 'TBD'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] font-semibold text-amber-600">Backlogs</p>
-                      <p
-                        className={cn(
-                          'text-lg font-extrabold',
-                          (consolidatedSummary?.active_backlogs ?? 0) > 0 ? 'text-red-600' : 'text-emerald-700'
-                        )}
-                      >
-                        {consolidatedSummary?.active_backlogs ?? 0}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {activeInstitutionId && (
-                  <AcademicCalendarBanner
-                    institutionId={activeInstitutionId}
-                    variant="student"
-                    cohortScopes={studentCohortScopes}
-                    programCodes={stu?.program_code ? [stu.program_code] : []}
-                    compact
-                    onNavigateAction={handleStudentCalAction}
-                  />
-                )}
-                {activeInstitutionId && stu?.id && (
-                  <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} compact />
-                )}
-
-                <div className="space-y-2.5">
-                  <h3 className="text-sm font-extrabold text-slate-900">Your campus, simplified</h3>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {[
-                      {
-                        label: 'Live Results (*)',
-                        icon: Award,
-                        color: 'text-amber-600',
-                        onClick: () => {
-                          setResultMode('CONSOLIDATED')
-                          setSection('results')
-                        },
-                      },
-                      {
-                        label: 'Cycle Print',
-                        icon: Download,
-                        color: 'text-indigo-600',
-                        onClick: () => {
-                          setResultMode('CYCLE')
-                          setSection('results')
-                        },
-                      },
-                      {
-                        label: 'Exams & Seat',
-                        icon: Calendar,
-                        color: 'text-teal-600',
-                        onClick: () => setSection('exams'),
-                      },
-                      {
-                        label: 'Hall Ticket',
-                        icon: Ticket,
-                        color: 'text-violet-600',
-                        onClick: () => setSection('hall-ticket'),
-                      },
-                      {
-                        label: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
-                          ? 'Fee Dispute (!)'
-                          : 'Exam Challans',
-                        icon: ClipboardCheck,
-                        color: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
-                          ? 'text-red-600'
-                          : 'text-amber-600',
-                        onClick: () => setSection('challans'),
-                      },
-                      {
-                        label: 'Attendance & CIE',
-                        icon: CalendarCheck2,
-                        color: 'text-emerald-600',
-                        onClick: () => setSection('attendance'),
-                      },
-                      {
-                        label: courseRegCtx?.is_high_priority_pending ? 'Course Reg !' : 'Course Reg',
-                        icon: ClipboardCheck,
-                        color: courseRegCtx?.is_high_priority_pending ? 'text-red-600' : 'text-emerald-600',
-                        onClick: () => setSection('course-reg'),
-                      },
-                      {
-                        label: examAppCtx?.is_high_priority_pending ? 'Exam Apply !' : 'Exam Apply',
-                        icon: ClipboardCheck,
-                        color: examAppCtx?.is_high_priority_pending ? 'text-amber-600' : 'text-indigo-600',
-                        onClick: () => setSection('exam-apply'),
-                      },
-                    ].map(({ label, icon: Icon, color, onClick }) => (
-                      <button
-                        key={label}
-                        type="button"
-                        onClick={onClick}
-                        className="rounded-2xl bg-white p-3 shadow-xs border border-slate-100 flex flex-col items-center gap-2 hover:border-amber-300 transition"
-                      >
-                        <div className="h-10 w-10 rounded-xl bg-slate-50 flex items-center justify-center">
-                          <Icon className={cn('h-5 w-5', color)} />
+            <div key={section} className="mt-page-enter space-y-4">
+              {section === 'home' ? (
+                <>
+                  <div className="rounded-3xl bg-white p-4 shadow-md shadow-[#1A1C4B]/5 border border-amber-200/75 space-y-4">
+                    <div className="flex items-center gap-3.5">
+                      <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 p-0.5 shadow-sm shrink-0">
+                        <div className="h-full w-full rounded-[14px] bg-amber-50 overflow-hidden flex items-center justify-center font-extrabold text-xl text-amber-800">
+                          {signedPhotoUrl && !photoFailed ? (
+                            <img
+                              src={signedPhotoUrl}
+                              alt={stu.full_name}
+                              onError={() => setPhotoFailed(true)}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            firstInitial
+                          )}
                         </div>
-                        <span className="text-[11px] font-semibold text-slate-700 text-center leading-tight">
-                          {label}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-extrabold text-[#1A1C4B] truncate">{stu.full_name}</p>
+                        <p className="text-xs text-slate-600 truncate">{stu.program_name || stu.program_code}</p>
+                        <span className="inline-block mt-0.5 rounded-md bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 text-[10px] font-mono font-bold text-amber-900">
+                          {stu.registration_number}
                         </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-extrabold text-slate-900">Semester Performance</h3>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResultMode('CONSOLIDATED')
-                        setSection('results')
-                      }}
-                      className="text-xs font-bold text-amber-600 hover:underline"
-                    >
-                      View all →
-                    </button>
-                  </div>
-                  {semesterGroups.length === 0 ? (
-                    <div className="rounded-2xl bg-white p-4 text-center text-xs text-slate-400 border border-slate-100">
-                      No published results yet.
+                      </div>
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      {semesterGroups.map((g) => (
-                        <button
-                          key={g.semNumber}
-                          type="button"
-                          onClick={() => {
+                    <div className="grid grid-cols-4 rounded-2xl bg-gradient-to-r from-[#FFF7ED] via-[#FFFBF2] to-[#ECFDF5]/60 border border-amber-200/70 p-2.5 text-center">
+                      <div className="border-r border-amber-200/80">
+                        <p className="text-[9px] font-bold uppercase tracking-wide text-amber-700">Sem</p>
+                        <p className="text-lg font-extrabold text-[#1A1C4B]">
+                          {String(stu.current_sem).padStart(2, '0')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSection('attendance')}
+                        className="border-r border-amber-200/80 hover:bg-amber-100/50 rounded-md transition"
+                      >
+                        <p className="text-[9px] font-bold uppercase tracking-wide text-amber-700">Att %</p>
+                        <p
+                          className={cn(
+                            'text-lg font-extrabold',
+                            liveAttendance?.overall_percentage == null
+                              ? 'text-slate-500'
+                              : liveAttendance.overall_percentage >= minAttPct
+                                ? 'text-emerald-700'
+                                : liveAttendance.overall_percentage >= condAttPct
+                                  ? 'text-amber-600'
+                                  : 'text-red-600'
+                          )}
+                        >
+                          {liveAttendance?.overall_percentage != null
+                            ? `${Math.round(liveAttendance.overall_percentage)}%`
+                            : '—'}
+                        </p>
+                      </button>
+                      <div className="border-r border-amber-200/80">
+                        <p className="text-[9px] font-bold uppercase tracking-wide text-amber-700">CGPA</p>
+                        <p className="text-lg font-extrabold text-orange-600">
+                          {consolidatedSummary && consolidatedSummary.total_courses > 0
+                            ? Number(consolidatedSummary.cgpa).toFixed(2)
+                            : 'TBD'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-bold uppercase tracking-wide text-amber-700">Backlogs</p>
+                        <p
+                          className={cn(
+                            'text-lg font-extrabold',
+                            (consolidatedSummary?.active_backlogs ?? 0) > 0 ? 'text-red-600' : 'text-emerald-700'
+                          )}
+                        >
+                          {consolidatedSummary?.active_backlogs ?? 0}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {activeInstitutionId && (
+                    <AcademicCalendarBanner
+                      institutionId={activeInstitutionId}
+                      variant="student"
+                      cohortScopes={studentCohortScopes}
+                      programCodes={stu?.program_code ? [stu.program_code] : []}
+                      compact
+                      onNavigateAction={handleStudentCalAction}
+                    />
+                  )}
+                  {activeInstitutionId && stu?.id && (
+                    <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} compact />
+                  )}
+
+                  <div className="space-y-2.5">
+                    <h3 className="text-sm font-extrabold text-[#1A1C4B] px-0.5">Your campus, simplified</h3>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {[
+                        {
+                          label: 'Live Results (*)',
+                          icon: Award,
+                          iconBg: 'bg-amber-100/90',
+                          color: 'text-orange-600',
+                          onClick: () => {
                             setResultMode('CONSOLIDATED')
                             setSection('results')
-                          }}
-                          className="text-left rounded-2xl bg-white p-3 border border-slate-100 shadow-xs hover:border-amber-300 transition"
+                          },
+                        },
+                        {
+                          label: 'Cycle Print',
+                          icon: Download,
+                          iconBg: 'bg-indigo-100/80',
+                          color: 'text-[#1A1C4B]',
+                          onClick: () => {
+                            setResultMode('CYCLE')
+                            setSection('results')
+                          },
+                        },
+                        {
+                          label: 'Exams & Seat',
+                          icon: Calendar,
+                          iconBg: 'bg-teal-100/80',
+                          color: 'text-teal-700',
+                          onClick: () => setSection('exams'),
+                        },
+                        {
+                          label: 'Hall Ticket',
+                          icon: Ticket,
+                          iconBg: 'bg-violet-100/80',
+                          color: 'text-violet-700',
+                          onClick: () => setSection('hall-ticket'),
+                        },
+                        {
+                          label: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
+                            ? 'Fee Dispute (!)'
+                            : 'Exam Challans',
+                          icon: ClipboardCheck,
+                          iconBg: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
+                            ? 'bg-red-100'
+                            : 'bg-orange-100/85',
+                          color: (studentChallans?.challans ?? []).some((c) => c.status === 'DISPUTED')
+                            ? 'text-red-600'
+                            : 'text-orange-700',
+                          onClick: () => setSection('challans'),
+                        },
+                        {
+                          label: 'Attendance & CIE',
+                          icon: CalendarCheck2,
+                          iconBg: 'bg-emerald-100/85',
+                          color: 'text-emerald-700',
+                          onClick: () => setSection('attendance'),
+                        },
+                        {
+                          label: courseRegCtx?.is_high_priority_pending ? 'Course Reg !' : 'Course Reg',
+                          icon: ClipboardCheck,
+                          iconBg: courseRegCtx?.is_high_priority_pending ? 'bg-red-100' : 'bg-emerald-100/85',
+                          color: courseRegCtx?.is_high_priority_pending ? 'text-red-600' : 'text-emerald-700',
+                          onClick: () => setSection('course-reg'),
+                        },
+                        {
+                          label: examAppCtx?.is_high_priority_pending ? 'Exam Apply !' : 'Exam Apply',
+                          icon: ClipboardCheck,
+                          iconBg: examAppCtx?.is_high_priority_pending ? 'bg-amber-100' : 'bg-indigo-100/80',
+                          color: examAppCtx?.is_high_priority_pending ? 'text-orange-700' : 'text-[#1A1C4B]',
+                          onClick: () => setSection('exam-apply'),
+                        },
+                      ].map(({ label, icon: Icon, iconBg, color, onClick }) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={onClick}
+                          className="rounded-2xl bg-white p-3 shadow-xs border border-amber-200/70 flex flex-col items-center gap-2 hover:border-amber-400 mt-card-lift"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-extrabold text-[#1a1c4b]">SEM {g.semNumber}</span>
-                            <span
-                              className={cn(
-                                'rounded-full px-1.5 py-0.5 text-[9px] font-bold',
-                                g.status === 'PASS' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'
-                              )}
-                            >
-                              {g.status}
-                            </span>
+                          <div className={cn('h-10 w-10 rounded-xl flex items-center justify-center', iconBg)}>
+                            <Icon className={cn('h-5 w-5', color)} />
                           </div>
-                          <p className="text-lg font-extrabold text-amber-600 mt-1">SGPA {g.sgpa.toFixed(2)}</p>
-                          <p className="text-[10px] text-slate-500">
-                            {g.crEarn}/{g.crReg} Cr · {g.pct.toFixed(1)}%
-                          </p>
+                          <span className="text-[11px] font-bold text-slate-800 text-center leading-tight">
+                            {label}
+                          </span>
                         </button>
                       ))}
                     </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              renderSectionBody(section)
-            )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between px-0.5">
+                      <h3 className="text-sm font-extrabold text-[#1A1C4B]">Semester Performance</h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResultMode('CONSOLIDATED')
+                          setSection('results')
+                        }}
+                        className="text-xs font-bold text-orange-600 hover:underline"
+                      >
+                        View all →
+                      </button>
+                    </div>
+                    {semesterGroups.length === 0 ? (
+                      <div className="rounded-2xl bg-white p-4 text-center text-xs text-slate-400 border border-amber-200/60">
+                        No published results yet.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {semesterGroups.map((g) => (
+                          <button
+                            key={g.semNumber}
+                            type="button"
+                            onClick={() => {
+                              setResultMode('CONSOLIDATED')
+                              setSection('results')
+                            }}
+                            className="text-left rounded-2xl bg-white p-3.5 border border-amber-200/70 shadow-xs hover:border-amber-400 mt-card-lift"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-extrabold text-[#1A1C4B]">SEM {g.semNumber}</span>
+                              <span
+                                className={cn(
+                                  'rounded-full px-2 py-0.5 text-[9px] font-bold',
+                                  g.status === 'PASS' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'
+                                )}
+                              >
+                                {g.status}
+                              </span>
+                            </div>
+                            <p className="text-lg font-extrabold text-orange-600 mt-1">SGPA {g.sgpa.toFixed(2)}</p>
+                            <p className="text-[10px] text-slate-500">
+                              {g.crEarn}/{g.crReg} Cr · {g.pct.toFixed(1)}%
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                renderSectionBody(section)
+              )}
+            </div>
           </div>
 
           <div
             className={cn(
-              'bg-white/95 backdrop-blur border-t border-slate-200/70 rounded-t-3xl px-3 sm:px-6 pt-3 flex justify-between',
+              'bg-white/95 backdrop-blur-md border-t border-amber-200/80 rounded-t-3xl px-2.5 sm:px-5 pt-2.5 flex justify-between',
               isStandaloneStudent
-                ? 'fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.06)]'
+                ? 'fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_24px_rgba(26,28,75,0.08)]'
                 : 'absolute bottom-0 left-0 right-0 pb-3'
             )}
           >
@@ -843,13 +872,26 @@ export function StudentPortalPage() {
                   key={id}
                   type="button"
                   onClick={() => setSection(id)}
-                  className="flex flex-col items-center gap-1 flex-1 min-w-0"
+                  className={cn(
+                    'flex flex-col items-center gap-0.5 flex-1 min-w-0 py-1 rounded-2xl transition-all duration-200 active:scale-95',
+                    active && 'bg-amber-50/90'
+                  )}
                 >
-                  <Icon className={cn('h-5 w-5 transition', active ? 'text-amber-500' : 'text-slate-400')} />
-                  <span className={cn('text-[10px] font-bold', active ? 'text-amber-600' : 'text-slate-400')}>
+                  <Icon
+                    className={cn(
+                      'h-5 w-5 transition-transform duration-200',
+                      active ? 'text-orange-600 scale-110' : 'text-slate-400'
+                    )}
+                  />
+                  <span className={cn('text-[10px] font-bold', active ? 'text-[#1A1C4B]' : 'text-slate-400')}>
                     {label}
                   </span>
-                  <span className={cn('h-1 w-5 rounded-full', active ? 'bg-amber-500' : 'bg-transparent')} />
+                  <span
+                    className={cn(
+                      'h-1 rounded-full transition-all duration-200',
+                      active ? 'w-6 bg-gradient-to-r from-amber-500 to-orange-600' : 'w-0 bg-transparent'
+                    )}
+                  />
                 </button>
               )
             })}
@@ -857,7 +899,7 @@ export function StudentPortalPage() {
         </div>
       ) : (
         <div className="max-w-4xl mx-auto space-y-4">
-          <div className="rounded-2xl bg-slate-900 text-white p-4 flex items-center gap-4 shadow-sm">
+          <div className="rounded-3xl mt-indigo-hero text-white p-5 flex items-center gap-4 shadow-md border border-amber-300/20">
             <div className="h-16 w-14 rounded-xl bg-slate-800 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0 font-bold text-xl text-amber-300">
               {signedPhotoUrl && !photoFailed ? (
                 <img
@@ -947,7 +989,7 @@ export function StudentPortalPage() {
             <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} />
           )}
 
-          <div className="grid grid-cols-3 md:grid-cols-9 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 text-xs">
+          <div className="grid grid-cols-3 md:grid-cols-9 gap-1.5 bg-white p-1.5 rounded-2xl border border-amber-200/80 shadow-xs text-xs">
             {(
               [
                 { id: 'attendance', label: 'Attendance & CIE', icon: CalendarCheck2 },
@@ -980,8 +1022,8 @@ export function StudentPortalPage() {
                 className={cn(
                   'flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg font-semibold transition',
                   (section === 'home' && id === 'results') || section === id
-                    ? 'bg-amber-500 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
+                    ? 'mt-mango-btn text-white'
+                    : 'text-slate-600 hover:bg-amber-50/80 hover:text-[#1A1C4B]'
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -990,7 +1032,9 @@ export function StudentPortalPage() {
             ))}
           </div>
 
-          {renderSectionBody(section === 'home' ? 'results' : section)}
+          <div key={section} className="mt-page-enter">
+            {renderSectionBody(section === 'home' ? 'results' : section)}
+          </div>
         </div>
       )}
     </div>

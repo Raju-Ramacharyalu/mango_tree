@@ -742,9 +742,7 @@ export function FacultyPortalPage() {
     <div
       className={
         isStandaloneFaculty
-          ? view === 'home' || view === 'updates'
-            ? 'min-h-dvh w-full bg-slate-600 flex flex-col'
-            : 'min-h-dvh w-full bg-slate-50 flex flex-col'
+          ? 'min-h-dvh w-full mt-mesh-bg flex flex-col'
           : 'space-y-4'
       }
     >
@@ -816,8 +814,14 @@ export function FacultyPortalPage() {
       )}
 
       {isLoading ? (
-        <div className={cn('py-12 text-center text-xs', isStandaloneFaculty ? 'text-slate-200' : 'text-slate-500')}>
-          Loading faculty portal...
+        <div className="mx-auto w-full max-w-4xl p-5 space-y-4">
+          <div className="h-28 rounded-3xl mt-shimmer" />
+          <div className="grid grid-cols-3 gap-3">
+            <div className="h-24 rounded-2xl mt-shimmer" />
+            <div className="h-24 rounded-2xl mt-shimmer" />
+            <div className="h-24 rounded-2xl mt-shimmer" />
+          </div>
+          <div className="h-40 rounded-3xl mt-shimmer" />
         </div>
       ) : !snapshot?.found || !fac ? (
         <div className={cn('rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3', isStandaloneFaculty && 'm-4 my-auto')}>
@@ -837,10 +841,15 @@ export function FacultyPortalPage() {
       ) : view !== 'home' && view !== 'updates' ? (
         isStandaloneFaculty ? (
           <div className="flex-1 flex flex-col">
-            <div className="sticky top-0 z-20 bg-slate-900 text-white px-4 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] flex items-center justify-between gap-2 shadow-xs">
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">{instName}</p>
-                <p className="text-xs font-bold truncate">{fac.full_name}</p>
+            <div className="sticky top-0 z-20 mt-indigo-hero text-white px-4 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] flex items-center justify-between gap-2 shadow-md">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-8 w-8 rounded-lg bg-[#FFFBF2] p-1 shrink-0 ring-1 ring-amber-300/60 flex items-center justify-center">
+                  <img src="/mangotree-logo.png" alt="Mango Tree" className="h-full w-full object-contain" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">{instName}</p>
+                  <p className="text-xs font-bold truncate">{fac.full_name}</p>
+                </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-1.5 py-0.5">
@@ -875,274 +884,299 @@ export function FacultyPortalPage() {
                 </button>
               </div>
             </div>
-            <div className="flex-1 w-full max-w-5xl mx-auto p-3 sm:p-5 pb-10">
+            <div key={view} className="flex-1 w-full max-w-5xl mx-auto p-3 sm:p-5 pb-10 mt-page-enter">
               <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
             </div>
           </div>
         ) : (
-          <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
+          <div key={view} className="mt-page-enter">
+            <Suspense fallback={<FacultyPanelFallback />}>{renderSubView()}</Suspense>
+          </div>
         )
       ) : useMobileLayout ? (
         /* MOBILE APP VIEW (standalone faculty login, < 768px, or toggled preview) */
         <div
           className={cn(
-            'mx-auto w-full bg-slate-600 p-4 space-y-4 relative flex flex-col',
+            'mx-auto w-full mt-mesh-bg relative flex flex-col',
             isStandaloneFaculty
-              ? 'min-h-dvh max-w-lg pb-24 pt-[max(1rem,env(safe-area-inset-top))]'
-              : 'max-w-[420px] rounded-[36px] pb-20 shadow-xl overflow-hidden'
+              ? 'min-h-dvh max-w-lg pb-24'
+              : 'max-w-[420px] rounded-[36px] border-[6px] border-[#1A1C4B] pb-20 shadow-2xl overflow-hidden'
           )}
         >
-          <div className="flex items-start justify-between gap-2 px-1 pt-1 text-white">
-            <div className="min-w-0">
-              {isStandaloneFaculty && (
-                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200 truncate">{instName}</p>
-              )}
-              <p className="text-[11px] text-slate-200">
-                {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
-              </p>
-              <p className="text-lg font-extrabold">Hi, Welcome</p>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setView('updates')}
-                className="relative h-9 w-9 rounded-xl border border-slate-400 flex items-center justify-center"
-                title="Pending Updates"
-              >
-                <Bell className="h-4 w-4 text-orange-100" />
-                {totalBadgeCount > 0 && (
-                  <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-orange-400" />
-                )}
-              </button>
-              {isStandaloneFaculty && (
-                <button
-                  type="button"
-                  onClick={handleFacultySignOut}
-                  className="h-9 w-9 rounded-xl border border-slate-400 flex items-center justify-center text-slate-100 hover:bg-slate-700"
-                  title="Sign Out"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 rounded-xl border border-slate-500/80 bg-slate-700/80 p-1.5">
-            <select
-              aria-label="Academic Year"
-              value={activeAcademicYear}
-              onChange={(e) => setActiveAcademicTerm(e.target.value, activeTerm)}
-              className="flex-1 rounded-lg bg-slate-800/80 border border-slate-600 px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none"
-            >
-              {academicYearOptions.map((yr) => (
-                <option key={yr} value={yr}>
-                  AY {yr}
-                </option>
-              ))}
-            </select>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-800/90 p-0.5 text-[11px] font-extrabold">
-              {(['ODD', 'EVEN'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setActiveAcademicTerm(activeAcademicYear, t)}
-                  className={cn(
-                    'px-3 py-1 rounded-md transition',
-                    activeTerm === t ? 'bg-amber-400 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
+          <div
+            className={cn(
+              'mt-indigo-hero text-white px-4 pb-6 rounded-b-[32px] shadow-md space-y-3',
+              isStandaloneFaculty ? 'pt-[max(1rem,env(safe-area-inset-top))]' : 'pt-5'
+            )}
+          >
+            <div className="flex items-start justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-10 w-10 rounded-xl bg-[#FFFBF2] p-1 shrink-0 ring-1 ring-amber-300/60 shadow-sm flex items-center justify-center">
+                  <img src="/mangotree-logo.png" alt="Mango Tree" className="h-full w-full object-contain" />
+                </div>
+                <div className="min-w-0">
+                  {isStandaloneFaculty && (
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">{instName}</p>
                   )}
+                  <p className="text-[11px] text-indigo-100/80">
+                    {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                  </p>
+                  <p className="font-display text-base font-extrabold leading-tight truncate">
+                    Welcome, {fac.full_name}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setView('updates')}
+                  className="relative h-9 w-9 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 flex items-center justify-center transition active:scale-95"
+                  title="Pending Updates"
                 >
-                  {t}
+                  <Bell className="h-4 w-4 text-amber-200" />
+                  {totalBadgeCount > 0 && (
+                    <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-[#1A1C4B]" />
+                  )}
                 </button>
-              ))}
-            </div>
-          </div>
-
-          {view === 'updates' ? (
-            <div className="rounded-2xl bg-slate-200 p-4 space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900">All Pending Updates ({feedItems.length})</h3>
-              {feedItems.length === 0 ? (
-                <p className="text-xs text-slate-600 text-center py-4">No pending updates.</p>
-              ) : (
-                feedItems.map((it) => (
-                  <button
-                    key={it.id}
-                    type="button"
-                    onClick={it.onClick}
-                    className="w-full text-left rounded-xl bg-white p-3 flex items-center gap-3"
-                  >
-                    <div className="rounded-lg bg-orange-50 px-2.5 py-1.5 text-center min-w-[48px]">
-                      <p className="text-[10px] font-bold text-amber-800">{it.month}</p>
-                      <p className="text-base font-extrabold text-amber-800">{it.date}</p>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-slate-900 truncate">{it.title}</p>
-                      <p className="text-[11px] text-slate-600 truncate">{it.code}</p>
-                      <p className="text-[10px] text-slate-400">{it.location}</p>
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="rounded-2xl bg-slate-200 p-4 space-y-3">
-                <div className="flex items-center gap-3">
-                  <div className="h-12 w-12 rounded-full bg-orange-100 text-amber-800 flex items-center justify-center font-bold text-xl shrink-0">
-                    {firstInitial}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-slate-900 truncate">{fac.full_name}</p>
-                    <p className="text-xs text-slate-600 truncate">
-                      {fac.designation} · {fac.branch_label || fac.unit_code || fac.department_label || 'Staff'}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-500">ID: {fac.employee_code}</p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 rounded-xl bg-orange-100 p-3 text-xs">
-                  <div className="border-r border-orange-200 pr-2">
-                    <p className="text-[11px] font-semibold text-orange-700">Active Term</p>
-                    <p className="font-extrabold text-orange-950 truncate">
-                      AY {activeAcademicYear} · {activeTerm}
-                    </p>
-                  </div>
-                  <div className="pl-3">
-                    <p className="text-[11px] font-semibold text-sky-700">Teaching Load</p>
-                    <p className="font-extrabold text-sky-600">
-                      {String(allocations.length).padStart(2, '0')} subjects
-                    </p>
-                  </div>
-                </div>
-                {otherTermSample && (
+                {isStandaloneFaculty && (
                   <button
                     type="button"
-                    onClick={() =>
-                      setActiveAcademicTerm(
-                        otherTermSample.academic_year,
-                        otherTermSample.term === 'EVEN' ? 'EVEN' : 'ODD'
-                      )
-                    }
-                    className="w-full rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-bold text-amber-900 flex items-center justify-between"
+                    onClick={handleFacultySignOut}
+                    className="h-9 w-9 rounded-xl bg-white/12 hover:bg-red-500/30 border border-white/20 flex items-center justify-center text-indigo-100 hover:text-white transition active:scale-95"
+                    title="Sign Out"
                   >
-                    <span>Classes found in AY {otherTermSample.academic_year} · {otherTermSample.term}</span>
-                    <span className="underline">Switch →</span>
+                    <LogOut className="h-4 w-4" />
                   </button>
                 )}
               </div>
+            </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { label: 'IA Evaluation', icon: FileText, bg: 'bg-indigo-100', badge: false, onClick: () => setView('ia_marks') },
-                  { label: 'IA QP Setter', icon: BookOpen, bg: 'bg-indigo-100', badge: pendingIaCount > 0, onClick: () => openIaSetter() },
-                  { label: 'SEE Setting', icon: Lock, bg: 'bg-indigo-100', badge: pendingSeeCount > 0, onClick: () => setView('see_duties') },
-                  { label: 'Invigilation', icon: ShieldAlert, bg: 'bg-orange-100', badge: invigDuties.length > 0, onClick: () => setView('invigilation') },
-                  { label: 'Evaluation', icon: ClipboardCheck, bg: 'bg-orange-100', badge: evalDuties.length > 0, onClick: () => setView('evaluation') },
-                  { label: 'Course Book', icon: CalendarCheck2, bg: 'bg-emerald-100', badge: allocations.length > 0, onClick: () => { setSelectedBookClass(null); setView('course_book') } },
-                ].map(({ label, icon: Icon, bg, badge, onClick }) => (
+            <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 backdrop-blur-sm p-1.5">
+              <select
+                aria-label="Academic Year"
+                value={activeAcademicYear}
+                onChange={(e) => setActiveAcademicTerm(e.target.value, activeTerm)}
+                className="flex-1 rounded-xl bg-[#11133A]/70 border border-white/15 px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none"
+              >
+                {academicYearOptions.map((yr) => (
+                  <option key={yr} value={yr} className="text-slate-900">
+                    AY {yr}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#11133A]/80 p-0.5 text-[11px] font-extrabold">
+                {(['ODD', 'EVEN'] as const).map((t) => (
                   <button
-                    key={label}
+                    key={t}
                     type="button"
-                    onClick={onClick}
-                    className="relative rounded-2xl bg-slate-50 p-3 flex flex-col items-center gap-1.5 hover:bg-white transition"
+                    onClick={() => setActiveAcademicTerm(activeAcademicYear, t)}
+                    className={cn(
+                      'px-3 py-1 rounded-lg transition',
+                      activeTerm === t
+                        ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-white shadow-xs'
+                        : 'text-indigo-200 hover:text-white'
+                    )}
                   >
-                    {badge && <span className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white" />}
-                    <div className={cn('h-11 w-11 rounded-xl flex items-center justify-center text-amber-800', bg)}>
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <span className="text-[11px] font-bold text-slate-800 text-center leading-tight">{label}</span>
+                    {t}
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
 
-              <button
-                type="button"
-                onClick={() => setView('qbank')}
-                className="w-full rounded-2xl bg-indigo-50 border border-indigo-200 px-3.5 py-3 text-left flex items-center justify-between gap-2 hover:bg-indigo-100 transition"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="h-9 w-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                    <Layers className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-indigo-950 truncate">Question Bank Contributions</p>
-                    <p className="text-[10px] text-indigo-700 truncate">Submit Scheme-Year LaTeX &amp; OMR items to BOE</p>
-                  </div>
-                </div>
-                <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
-              </button>
-
-              {allocations.length > 0 && (
-                <div className="rounded-2xl bg-slate-200 p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-extrabold text-slate-900">My Course Books</p>
-                    <span className="text-[11px] font-bold text-indigo-800">{allocations.length} Classes</span>
-                  </div>
-                  {allocations.slice(0, 4).map((cls) => (
-                    <button
-                      key={cls.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedBookClass(cls)
-                        setView('course_book')
-                      }}
-                      className="w-full text-left rounded-xl bg-white p-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-mono font-extrabold text-indigo-900">
-                          {cls.course_code} · {cls.program_code} S{cls.semester_number} {cls.section_name}
-                        </p>
-                        <p className="text-[10px] text-slate-500 truncate">{cls.course_title}</p>
-                      </div>
-                      <span className="rounded-lg bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-800 shrink-0">
-                        Attendance →
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <AcademicCalendarBanner
-                institutionId={activeInstitutionId}
-                variant="faculty"
-                cohortScopes={facultyCohortScopes}
-            programCodes={Array.from(new Set(allocations.map((a) => a.program_code)))}
-                compact
-                onNavigateAction={handleFacultyCalAction}
-              />
-
-              <div className="rounded-2xl bg-slate-200 p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-extrabold text-slate-900">Actions Required</p>
-                  <span className="text-xs font-bold text-amber-800">{feedItems.length} Tasks</span>
-                </div>
+          <div key={view} className="px-4 -mt-3 space-y-4 mt-page-enter">
+            {view === 'updates' ? (
+              <div className="rounded-3xl bg-white border border-amber-200/80 shadow-md shadow-[#1A1C4B]/5 p-4 space-y-3">
+                <h3 className="text-sm font-extrabold text-[#1A1C4B]">All Pending Updates ({feedItems.length})</h3>
                 {feedItems.length === 0 ? (
-                  <p className="text-xs text-slate-600 text-center py-3">No pending actions required.</p>
+                  <p className="text-xs text-slate-500 text-center py-4">No pending updates.</p>
                 ) : (
-                  feedItems.slice(0, 5).map((it) => (
+                  feedItems.map((it) => (
                     <button
                       key={it.id}
                       type="button"
                       onClick={it.onClick}
-                      className="w-full text-left rounded-xl bg-white p-2.5 flex items-center gap-3"
+                      className="w-full text-left rounded-2xl bg-[#FFFBF2] border border-amber-200/70 p-3 flex items-center gap-3 mt-card-lift"
                     >
-                      <div className="rounded-lg bg-orange-50 px-2 py-1 text-center min-w-[44px]">
-                        <p className="text-[9px] font-bold text-amber-800">{it.month}</p>
-                        <p className="text-sm font-extrabold text-amber-800">{it.date}</p>
+                      <div className="rounded-xl bg-gradient-to-br from-amber-100 to-orange-100 px-2.5 py-1.5 text-center min-w-[48px]">
+                        <p className="text-[10px] font-bold text-orange-700">{it.month}</p>
+                        <p className="text-base font-extrabold text-[#1A1C4B]">{it.date}</p>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-slate-900 truncate">{it.title}</p>
+                        <p className="text-xs font-bold text-[#1A1C4B] truncate">{it.title}</p>
                         <p className="text-[11px] text-slate-600 truncate">{it.code}</p>
+                        <p className="text-[10px] text-slate-400">{it.location}</p>
                       </div>
                     </button>
                   ))
                 )}
               </div>
-            </>
-          )}
+            ) : (
+              <>
+                <div className="rounded-3xl bg-white border border-amber-200/80 shadow-md shadow-[#1A1C4B]/5 p-4 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center font-extrabold text-xl shrink-0 shadow-sm">
+                      {firstInitial}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-extrabold text-[#1A1C4B] truncate">{fac.full_name}</p>
+                      <p className="text-xs text-slate-600 truncate">
+                        {fac.designation} · {fac.branch_label || fac.unit_code || fac.department_label || 'Staff'}
+                      </p>
+                      <span className="inline-block mt-0.5 rounded-md bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 text-[10px] font-mono font-bold text-amber-900">
+                        ID: {fac.employee_code}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 rounded-2xl bg-gradient-to-r from-[#FFF7ED] via-[#FFFBF2] to-[#ECFDF5]/60 border border-amber-200/70 p-3 text-xs">
+                    <div className="border-r border-amber-200/80 pr-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-orange-700">Active Term</p>
+                      <p className="font-extrabold text-[#1A1C4B] truncate">
+                        AY {activeAcademicYear} · {activeTerm}
+                      </p>
+                    </div>
+                    <div className="pl-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Teaching Load</p>
+                      <p className="font-extrabold text-emerald-800">
+                        {String(allocations.length).padStart(2, '0')} subjects
+                      </p>
+                    </div>
+                  </div>
+                  {otherTermSample && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveAcademicTerm(
+                          otherTermSample.academic_year,
+                          otherTermSample.term === 'EVEN' ? 'EVEN' : 'ODD'
+                        )
+                      }
+                      className="w-full rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] font-bold text-amber-950 flex items-center justify-between hover:bg-amber-100 transition"
+                    >
+                      <span>Classes found in AY {otherTermSample.academic_year} · {otherTermSample.term}</span>
+                      <span className="underline">Switch →</span>
+                    </button>
+                  )}
+                </div>
 
-          {/* Mobile Bottom Pill Nav */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  {[
+                    { label: 'IA Evaluation', icon: FileText, bg: 'bg-amber-100/90', fg: 'text-orange-700', badge: false, onClick: () => setView('ia_marks') },
+                    { label: 'IA QP Setter', icon: BookOpen, bg: 'bg-indigo-100/85', fg: 'text-[#1A1C4B]', badge: pendingIaCount > 0, onClick: () => openIaSetter() },
+                    { label: 'SEE Setting', icon: Lock, bg: 'bg-violet-100/85', fg: 'text-violet-800', badge: pendingSeeCount > 0, onClick: () => setView('see_duties') },
+                    { label: 'Invigilation', icon: ShieldAlert, bg: 'bg-orange-100/90', fg: 'text-orange-700', badge: invigDuties.length > 0, onClick: () => setView('invigilation') },
+                    { label: 'Evaluation', icon: ClipboardCheck, bg: 'bg-sky-100/85', fg: 'text-sky-800', badge: evalDuties.length > 0, onClick: () => setView('evaluation') },
+                    { label: 'Course Book', icon: CalendarCheck2, bg: 'bg-emerald-100/90', fg: 'text-emerald-800', badge: allocations.length > 0, onClick: () => { setSelectedBookClass(null); setView('course_book') } },
+                  ].map(({ label, icon: Icon, bg, fg, badge, onClick }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={onClick}
+                      className="relative rounded-2xl bg-white border border-amber-200/70 shadow-xs p-3 flex flex-col items-center gap-1.5 hover:border-amber-400 mt-card-lift"
+                    >
+                      {badge && <span className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full bg-orange-500 ring-2 ring-white" />}
+                      <div className={cn('h-11 w-11 rounded-xl flex items-center justify-center', bg, fg)}>
+                        <Icon className="h-5 w-5" />
+                      </div>
+                      <span className="text-[11px] font-bold text-[#1A1C4B] text-center leading-tight">{label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setView('qbank')}
+                  className="w-full rounded-2xl mt-indigo-hero text-white px-3.5 py-3 text-left flex items-center justify-between gap-2 shadow-sm mt-card-lift"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shrink-0">
+                      <Layers className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-white truncate">Question Bank Contributions</p>
+                      <p className="text-[10px] text-amber-200/90 truncate">Submit Scheme-Year LaTeX &amp; OMR items to BOE</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-amber-300 shrink-0">Open →</span>
+                </button>
+
+                {allocations.length > 0 && (
+                  <div className="rounded-3xl bg-white border border-amber-200/75 shadow-xs p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-extrabold text-[#1A1C4B]">My Course Books</p>
+                      <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        {allocations.length} Classes
+                      </span>
+                    </div>
+                    {allocations.slice(0, 4).map((cls) => (
+                      <button
+                        key={cls.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedBookClass(cls)
+                          setView('course_book')
+                        }}
+                        className="w-full text-left rounded-2xl bg-[#FFFBF2] border border-amber-200/70 p-2.5 flex items-center justify-between gap-2 mt-card-lift"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-mono font-extrabold text-[#1A1C4B]">
+                            {cls.course_code} · {cls.program_code} S{cls.semester_number} {cls.section_name}
+                          </p>
+                          <p className="text-[10px] text-slate-600 truncate">{cls.course_title}</p>
+                        </div>
+                        <span className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white shrink-0">
+                          Attendance →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <AcademicCalendarBanner
+                  institutionId={activeInstitutionId}
+                  variant="faculty"
+                  cohortScopes={facultyCohortScopes}
+                  programCodes={Array.from(new Set(allocations.map((a) => a.program_code)))}
+                  compact
+                  onNavigateAction={handleFacultyCalAction}
+                />
+
+                <div className="rounded-3xl bg-white border border-amber-200/75 shadow-xs p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-extrabold text-[#1A1C4B]">Actions Required</p>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                      {feedItems.length} Tasks
+                    </span>
+                  </div>
+                  {feedItems.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-3">No pending actions required.</p>
+                  ) : (
+                    feedItems.slice(0, 5).map((it) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={it.onClick}
+                        className="w-full text-left rounded-2xl bg-[#FFFBF2] border border-amber-200/65 p-2.5 flex items-center gap-3 mt-card-lift"
+                      >
+                        <div className="rounded-xl bg-gradient-to-br from-amber-100 to-orange-100 px-2 py-1 text-center min-w-[44px]">
+                          <p className="text-[9px] font-bold text-orange-700">{it.month}</p>
+                          <p className="text-sm font-extrabold text-[#1A1C4B]">{it.date}</p>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#1A1C4B] truncate">{it.title}</p>
+                          <p className="text-[11px] text-slate-600 truncate">{it.code}</p>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
           <div
             className={cn(
-              'rounded-full bg-slate-800/95 backdrop-blur px-3 py-2 flex justify-around text-xs shadow-lg',
+              'rounded-full bg-[#1A1C4B]/95 backdrop-blur-md border border-amber-300/25 px-2.5 py-2 flex justify-around text-xs shadow-xl',
               isStandaloneFaculty
                 ? 'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[480px] z-30'
                 : 'absolute bottom-3 left-4 right-4'
@@ -1152,8 +1186,10 @@ export function FacultyPortalPage() {
               type="button"
               onClick={() => setView('home')}
               className={cn(
-                'flex flex-col items-center gap-0.5 px-3 py-1 rounded-full',
-                view === 'home' ? 'bg-orange-100 text-amber-900 font-bold' : 'text-slate-300'
+                'flex flex-col items-center gap-0.5 px-3.5 py-1 rounded-full transition-all duration-200 active:scale-95',
+                view === 'home'
+                  ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-white font-bold shadow-sm'
+                  : 'text-indigo-200 hover:text-white'
               )}
             >
               <Home className="h-4 w-4" />
@@ -1165,7 +1201,7 @@ export function FacultyPortalPage() {
                 setSelectedBookClass(null)
                 setView('course_book')
               }}
-              className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-full text-slate-300"
+              className="flex flex-col items-center gap-0.5 px-3.5 py-1 rounded-full text-indigo-200 hover:text-white transition active:scale-95"
             >
               <CalendarCheck2 className="h-4 w-4" />
               <span className="text-[10px]">Classes</span>
@@ -1174,8 +1210,10 @@ export function FacultyPortalPage() {
               type="button"
               onClick={() => setView('updates')}
               className={cn(
-                'flex flex-col items-center gap-0.5 px-3 py-1 rounded-full',
-                view === 'updates' ? 'bg-orange-100 text-amber-900 font-bold' : 'text-slate-300'
+                'flex flex-col items-center gap-0.5 px-3.5 py-1 rounded-full transition-all duration-200 active:scale-95',
+                view === 'updates'
+                  ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-white font-bold shadow-sm'
+                  : 'text-indigo-200 hover:text-white'
               )}
             >
               <Inbox className="h-4 w-4" />
@@ -1184,7 +1222,7 @@ export function FacultyPortalPage() {
             <button
               type="button"
               onClick={() => setView('syllabus')}
-              className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-full text-slate-300"
+              className="flex flex-col items-center gap-0.5 px-3.5 py-1 rounded-full text-indigo-200 hover:text-white transition active:scale-95"
             >
               <LayoutGrid className="h-4 w-4" />
               <span className="text-[10px]">Syllabus</span>
@@ -1202,18 +1240,18 @@ export function FacultyPortalPage() {
             onNavigateAction={handleFacultyCalAction}
           />
           {/* Top Greeting Banner */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div className="rounded-3xl mt-indigo-hero text-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-md border border-amber-300/20 mt-page-enter">
             <div className="flex items-center gap-3.5">
-              <div className="h-12 w-12 rounded-full bg-orange-100 text-amber-800 flex items-center justify-center font-bold text-xl">
+              <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center font-extrabold text-xl shadow-sm">
                 {firstInitial}
               </div>
               <div>
-                <p className="text-xs font-semibold text-slate-500">
+                <p className="text-xs font-semibold text-amber-200/90">
                   {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
                 </p>
-                <h2 className="text-xl font-extrabold text-slate-900">Welcome, {fac.full_name}</h2>
-                <p className="text-xs text-slate-500">
-                  {fac.designation} · ID: <span className="font-mono font-semibold">{fac.employee_code}</span> ·{' '}
+                <h2 className="text-xl font-extrabold text-white">Welcome, {fac.full_name}</h2>
+                <p className="text-xs text-indigo-100/85">
+                  {fac.designation} · ID: <span className="font-mono font-semibold text-amber-200">{fac.employee_code}</span> ·{' '}
                   {fac.branch_label || fac.unit_name || fac.department_label || 'Faculty'}
                 </p>
               </div>
@@ -1253,7 +1291,7 @@ export function FacultyPortalPage() {
                       key={label}
                       type="button"
                       onClick={onClick}
-                      className="relative rounded-2xl border border-slate-200 bg-slate-50 p-4 flex flex-col items-center gap-2 hover:border-indigo-300 hover:bg-white transition"
+                      className="relative rounded-2xl border border-amber-200/75 bg-[#FFFBF2] p-4 flex flex-col items-center gap-2 hover:border-amber-400 hover:bg-white mt-card-lift"
                     >
                       {badge && <span className="absolute top-2.5 right-2.5 h-3 w-3 rounded-full bg-red-500 ring-2 ring-white" />}
                       <div className={cn('h-12 w-12 rounded-2xl flex items-center justify-center text-amber-800', bg)}>
@@ -1379,7 +1417,7 @@ export function FacultyPortalPage() {
                 <h3 className="text-sm font-extrabold text-slate-900">Actions Required</h3>
                 <span className="text-xs font-bold text-amber-700">{feedItems.length} Items</span>
               </div>
-              <div className="rounded-2xl bg-slate-200/80 p-3.5 space-y-2.5">
+              <div className="rounded-2xl bg-[#FFFBF2] border border-amber-200/75 p-3.5 space-y-2.5">
                 {feedItems.length === 0 ? (
                   <p className="text-xs text-slate-600 text-center py-6">No pending actions required.</p>
                 ) : (

@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+:root {
+  --mt-mango-gold: #F59E0B;
+  --mt-mango-orange: #EA580C;
+  --mt-indigo: #1A1C4B;
+  --mt-indigo-deep: #11133A;
+  --mt-ivory: #FFFBF2;
+  --mt-emerald: #15803D;
+}
+
 @layer base {
   html,
   body {
@@ -8,6 +17,131 @@
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    background-color: var(--mt-ivory);
+    @apply text-slate-900 antialiased;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: 'Poppins', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
+
+.mt-mesh-bg {
+  background-color: #FFFBF2;
+  background-image:
+    radial-gradient(circle at 92% 4%, rgba(245, 158, 11, 0.14), transparent 44%),
+    radial-gradient(circle at 8% 12%, rgba(21, 128, 61, 0.08), transparent 38%);
+}
+
+.mt-indigo-hero {
+  background-color: #1A1C4B;
+  background-image:
+    radial-gradient(circle at 88% 14%, rgba(245, 158, 11, 0.28), transparent 52%),
+    radial-gradient(circle at 12% 90%, rgba(21, 128, 61, 0.18), transparent 46%),
+    linear-gradient(145deg, #1A1C4B 0%, #24296A 58%, #151742 100%);
+}
+
+.mt-mango-btn {
+  background-image: linear-gradient(135deg, #F59E0B 0%, #EA580C 100%);
+  box-shadow: 0 6px 18px -6px rgba(234, 88, 12, 0.45);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.mt-mango-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow: 0 10px 22px -6px rgba(234, 88, 12, 0.55);
+}
+
+.mt-mango-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.mt-card-lift {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.mt-card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -10px rgba(26, 28, 75, 0.16);
+}
+
+.mt-card-lift:active {
+  transform: scale(0.975);
+}
+
+@keyframes mt-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mt-logo-bloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(10px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.03) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes mt-splash-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes mt-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.mt-page-enter {
+  animation: mt-fade-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mt-logo-bloom {
+  animation: mt-logo-bloom 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mt-splash-bar {
+  animation: mt-splash-bar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.mt-shimmer {
+  background: linear-gradient(90deg, #F6EFE0 25%, #FFFBF2 50%, #F6EFE0 75%);
+  background-size: 200% 100%;
+  animation: mt-shimmer 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-page-enter,
+  .mt-logo-bloom,
+  .mt-splash-bar,
+  .mt-shimmer {
+    animation: none !important;
+  }
+  .mt-card-lift,
+  .mt-mango-btn {
+    transition: none !important;
   }
 }

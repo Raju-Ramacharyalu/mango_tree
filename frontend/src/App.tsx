@@ -6,6 +6,7 @@ import { useAppStore } from '@/app/useAppStore'
 import { resolveUserAccess } from '@/app/rbac'
 import { AppLayout } from '@/layouts/AppLayout'
 import { LoginPage } from '@/modules/auth/LoginPage'
+import { MangoTreeSplash } from '@/components/MangoTreeSplash'
 
 const DashboardPage = lazy(() =>
   import('@/modules/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage }))
@@ -127,11 +128,7 @@ function AppRoutes() {
   }, [initializeSession])
 
   if (isLoadingAuth) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-        Verifying session...
-      </div>
-    )
+    return null
   }
 
   if (!session) {
@@ -393,12 +390,22 @@ class AppErrorBoundary extends Component<
   }
 }
 
+function BrandedAppShell() {
+  const isLoadingAuth = useAppStore((s) => s.isLoadingAuth)
+  return (
+    <>
+      <MangoTreeSplash isReady={!isLoadingAuth} />
+      <AppRoutes />
+    </>
+  )
+}
+
 export default function App() {
   return (
     <AppErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <AppRoutes />
+          <BrandedAppShell />
         </BrowserRouter>
       </QueryClientProvider>
     </AppErrorBoundary>

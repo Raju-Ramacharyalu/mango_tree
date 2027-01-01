@@ -198,24 +198,29 @@ export function AppLayout() {
 
   if (context === 'INSTITUTION' && standaloneMobileApp) {
     return (
-      <div className="min-h-dvh w-full bg-[#FDFBF7] flex flex-col">
+      <div className="min-h-dvh w-full mt-mesh-bg flex flex-col">
         <Outlet />
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div className="min-h-screen flex mt-mesh-bg">
       <aside
         className={cn(
           'fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-100 flex flex-col transition-transform lg:static lg:translate-x-0',
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
-        <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
-          <div>
-            <p className="text-sm font-semibold tracking-wide text-white">Mango Tree ERP</p>
-            <p className="text-xs text-slate-400">Multi-Tenant 3-Tier Suite</p>
+        <div className="h-16 px-4 flex items-center justify-between border-b border-indigo-900/70 bg-[#1A1C4B]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-[#FFFBF2] p-1 shrink-0 ring-1 ring-amber-300/60 flex items-center justify-center">
+              <img src="/mangotree-logo.png" alt="Mango Tree" className="h-full w-full object-contain" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-bold tracking-wide text-white truncate">Mango Tree</p>
+              <p className="text-[11px] text-amber-200/85 truncate">Smart Campus Suite</p>
+            </div>
           </div>
           <button
             type="button"
