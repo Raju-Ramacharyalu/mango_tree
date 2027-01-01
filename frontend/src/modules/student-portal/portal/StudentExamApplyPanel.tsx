@@ -44,7 +44,13 @@ export function StudentExamApplyPanel({
 
   // Initialize selections from existing registration or default all regular courses checked
   useEffect(() => {
-    if (!activeCycle) return
+    setNotice(null)
+    setErrorMsg(null)
+    if (!activeCycle) {
+      setSelectedRegularIds([])
+      setSelectedArrearIds([])
+      return
+    }
     if (existingReg && existingReg.courses.length > 0) {
       const regIds = existingReg.courses
         .filter((c) => c.registration_category === 'REGULAR')
@@ -58,7 +64,7 @@ export function StudentExamApplyPanel({
       setSelectedRegularIds(regularCourses.map((c) => c.course_id))
       setSelectedArrearIds([])
     }
-  }, [activeCycle?.id, existingReg?.id, regularCourses.length])
+  }, [ctx?.student?.id, activeCycle?.id, existingReg?.id, regularCourses])
 
   const feeMode = feeCfg?.fee_trigger_mode ?? activeCycle?.fee_trigger_mode ?? 'ARREAR_ONLY'
 

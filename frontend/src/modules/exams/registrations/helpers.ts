@@ -59,6 +59,7 @@ export interface BulkCohortPayload {
   programId: string
   periodId: string
   schemeBatch: string
+  autoApproveRegular: boolean
 }
 
 export const REG_STATUS_STYLES: Record<RegistrationStatus, string> = {
@@ -193,4 +194,24 @@ export function computeRegistrationFeeSummary(params: {
     subjectTotal,
     total: appFee + gradeFee + subjectTotal + lateFee,
   }
+}
+
+export function sortRegistrationsByBranchAndUsn<
+  T extends { program_code: string; period_name: string | null; student_reg_no: string },
+>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const brCmp = (a.program_code || '').localeCompare(b.program_code || '', undefined, { numeric: true })
+    if (brCmp !== 0) return brCmp
+    const perCmp = (a.period_name || '').localeCompare(b.period_name || '', undefined, { numeric: true })
+    if (perCmp !== 0) return perCmp
+    return (a.student_reg_no || '').localeCompare(b.student_reg_no || '', undefined, { numeric: true })
+  })
+}
+
+export function shouldAutoApproveCohortRegistration(params: {
+  autoApproveRegular: boolean
+  defaultCategory: RegistrationCourseCategory
+  totalFee: number
+}): boolean {
+  return params.autoApproveRegular && params.defaultCategory === 'REGULAR' && params.totalFee <= 0
 }

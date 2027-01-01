@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Users } from 'lucide-react'
+import { CheckCircle2, Plus, Users } from 'lucide-react'
 import { supabase, fetchAllRows } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type {
@@ -18,6 +18,8 @@ import {
   isAuditCourse,
   mapCycleToCourseCategory,
   resolveFeeRule,
+  shouldAutoApproveCohortRegistration,
+  sortRegistrationsByBranchAndUsn,
   unwrap,
   type BulkCohortPayload,
   type CreateRegistrationPayload,
@@ -146,7 +148,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
           .range(from, to)
       )
 
-      return (data ?? []).map((row) => {
+      const mapped: ExamRegistrationItem[] = (data ?? []).map((row) => {
         const stu = unwrap(
           row.students as
             | { registration_number: string; full_name: string }
@@ -203,6 +205,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
           courses,
         }
       })
+      return sortRegistrationsByBranchAndUsn(mapped)
     },
   })
 
@@ -327,42 +330,26 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
   const bulkCohortMutation = useMutation({
     mutationFn: async (payload: BulkCohortPayload) => {
       if (!cycle) throw new Error('No active cycle selected.')
-      const { programId, periodId, schemeBatch } = payload
+      const { programId, periodId, schemeBatch, autoApproveRegular } = payload
       if (!programId || !periodId) throw new Error('Choose both a Program and an Academic Period.')
 
-      const prog = programs.find((p) => p.id === programId)
-      const rule = resolveFeeRule(feeRules, cycle, prog?.program_level ?? null)
+      const targetPrograms =
+        programId === 'ALL_CYCLE_PROGRAMS'
+          ? programs.filter((p) => {
+              const levelOk =
+                !cycle.program_level ||
+                cycle.program_level === 'ALL' ||
+                p.program_level.toUpperCase() === cycle.program_level.toUpperCase()
+              const progOk =
+                !Array.isArray(cycle.target_program_ids) ||
+                cycle.target_program_ids.length === 0 ||
+                cycle.target_program_ids.includes(p.id)
+              return levelOk && progOk
+            })
+          : programs.filter((p) => p.id === programId)
 
-      const rawEnrollments = await fetchAllRows<Record<string, unknown>>((from, to) =>
-        supabase
-          .from('student_enrollments')
-          .select('id, student_id, program_id, current_period_id, program_specialization_id, secondary_specialization_id, academic_batches (scheme_batch)')
-          .eq('institution_id', institutionId)
-          .eq('program_id', programId)
-          .eq('current_period_id', periodId)
-          .eq('enrollment_status', 'ACTIVE')
-          .eq('is_current', true)
-          .order('id', { ascending: true })
-          .range(from, to)
-      )
-      const enrollments = rawEnrollments
-        .map((e) => {
-          const ab = unwrap(
-            e.academic_batches as { scheme_batch: number | null } | { scheme_batch: number | null }[] | null
-          )
-          return {
-            id: e.id as string,
-            student_id: e.student_id as string,
-            program_id: e.program_id as string,
-            current_period_id: (e.current_period_id as string | null) ?? null,
-            program_specialization_id: (e.program_specialization_id as string | null) ?? null,
-            secondary_specialization_id: (e.secondary_specialization_id as string | null) ?? null,
-            scheme_batch: ab?.scheme_batch ?? null,
-          }
-        })
-        .filter((e) => schemeBatch === 'AUTO' || String(e.scheme_batch ?? '') === schemeBatch)
-      if (enrollments.length === 0) {
-        throw new Error('No ACTIVE student enrollments found for the selected Program and Period.')
+      if (targetPrograms.length === 0) {
+        throw new Error('No eligible active programs matched this cycle.')
       }
 
       const existing = await fetchAllRows<{ student_id: string }>((from, to) =>
@@ -375,161 +362,255 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
       )
       const existingSet = new Set((existing ?? []).map((r) => r.student_id as string))
 
-      const toInsert = enrollments.filter((e) => !existingSet.has(e.student_id as string))
-      if (toInsert.length === 0) {
-        return { created: 0, skipped: enrollments.length, coursesAttached: 0 }
-      }
-
-      const { data: curricula } = await supabase
-        .from('curricula')
-        .select('id, scheme_batch, version_number')
-        .eq('institution_id', institutionId)
-        .eq('program_id', programId)
-        .eq('is_active', true)
-        .is('deleted_at', null)
-        .order('scheme_batch', { ascending: false })
-        .order('version_number', { ascending: false })
-
-      const targetScheme =
-        schemeBatch !== 'AUTO'
-          ? Number(schemeBatch)
-          : (toInsert.find((e) => e.scheme_batch !== null)?.scheme_batch ?? null)
-
-      const matchedCurriculum =
-        (targetScheme !== null ? (curricula ?? []).find((c) => Number(c.scheme_batch) === targetScheme) : null) ??
-        (curricula ?? [])[0] ??
-        null
-
-      let curriculumMapped: Array<{ course_id: string; program_specialization_id: string | null }> = []
-      if (matchedCurriculum) {
-        const { data: ccRows } = await supabase
-          .from('curriculum_courses')
-          .select('course_id, program_specialization_id')
-          .eq('curriculum_id', matchedCurriculum.id)
-          .eq('academic_period_id', periodId)
-          .eq('is_active', true)
-        curriculumMapped = (ccRows ?? []).map((r) => ({
-          course_id: r.course_id as string,
-          program_specialization_id: (r.program_specialization_id as string | null) ?? null,
-        }))
-      }
-      const enrollmentByStudent = new Map(toInsert.map((e) => [e.student_id, e]))
-      const resolveFallbackCohortCourses = (studentId: string): CourseCatalogOption[] => {
-        const enr = enrollmentByStudent.get(studentId)
-        const allowedSpecIds = new Set(
-          [enr?.program_specialization_id, enr?.secondary_specialization_id].filter((x): x is string => Boolean(x))
-        )
-        const ids = new Set(
-          curriculumMapped
-            .filter((r) => !r.program_specialization_id || allowedSpecIds.has(r.program_specialization_id))
-            .map((r) => r.course_id)
-        )
-        return coursesCatalog.filter((c) => ids.has(c.id))
-      }
-
       const catalogById = new Map(coursesCatalog.map((c) => [c.id, c]))
-      const phase1Rows = await fetchAllRows<{ student_id: string; course_id: string; course_slot_type?: string | null }>((from, to) =>
-        supabase
-          .from('academic_course_registrations')
-          .select('student_id, course_id, course_slot_type')
-          .eq('institution_id', institutionId)
-          .eq('academic_year', activeAcademicYear)
-          .eq('term', activeTerm)
-          .eq('program_id', programId)
-          .eq('status', 'ACTIVE')
-          .order('id', { ascending: true })
-          .range(from, to)
-      )
-      const phase1ByStudent = new Map<string, Array<CourseCatalogOption & { course_slot_type?: string | null }>>()
-      for (const row of phase1Rows ?? []) {
-        const crs = catalogById.get(row.course_id)
-        if (!crs) continue
-        const list = phase1ByStudent.get(row.student_id) ?? []
-        if (!list.some((x) => x.id === crs.id)) list.push({ ...crs, course_slot_type: row.course_slot_type ?? null })
-        phase1ByStudent.set(row.student_id, list)
-      }
-
-      const appFee = Number(rule?.application_fee ?? 0)
-      const gradeFee = Number(rule?.grade_card_fee ?? 0)
       const defaultCategory = mapCycleToCourseCategory(cycle.cycle_type)
+      const feeTriggerMode = cycle.fee_trigger_mode ?? 'ARREAR_ONLY'
+      const nowIso = new Date().toISOString()
 
       let createdCount = 0
+      let autoApprovedCount = 0
+      let skippedCount = 0
       let coursesAttached = 0
       const chunkSize = 100
 
-      for (let i = 0; i < toInsert.length; i += chunkSize) {
-        const batch = toInsert.slice(i, i + chunkSize)
-        const headerRows = batch.map((e) => {
-          const stuCourses = phase1ByStudent.get(e.student_id) ?? resolveFallbackCohortCourses(e.student_id)
-          const stuSubjTotal = stuCourses.reduce((sum, c) => sum + computeCourseFee(c, 1, rule), 0)
-          return {
-            institution_id: institutionId,
-            exam_cycle_id: cycle.id,
-            student_id: e.student_id,
-            enrollment_id: e.id,
-            program_id: e.program_id,
-            academic_period_id: e.current_period_id,
-            registration_type: cycle.cycle_type,
-            status: 'DRAFT',
-            application_fee: appFee,
-            grade_card_fee: gradeFee,
-            subject_fee_total: stuSubjTotal,
-            late_fee: 0,
-            payment_status: 'PENDING',
-            created_by: session?.user.id ?? null,
-            updated_by: session?.user.id ?? null,
-          }
-        })
+      for (const prog of targetPrograms) {
+        const rule = resolveFeeRule(feeRules, cycle, prog.program_level ?? null)
 
-        const { data: insertedHeaders, error: insErr } = await supabase
-          .from('exam_registrations')
-          .insert(headerRows)
-          .select('id, student_id')
-        if (insErr) throw insErr
-
-        createdCount += (insertedHeaders ?? []).length
-
-        if (insertedHeaders && insertedHeaders.length > 0) {
-          const coursePayload = insertedHeaders.flatMap((h) => {
-            const stuCourses = phase1ByStudent.get(h.student_id as string) ?? resolveFallbackCohortCourses(h.student_id as string)
-            return stuCourses.map((c) => {
-              const auditExempt = isAuditCourse(c)
-              const exempt = Boolean(c.is_online || auditExempt)
-              return {
-                institution_id: institutionId,
-                exam_cycle_id: cycle.id,
-                registration_id: h.id as string,
-                student_id: h.student_id as string,
-                course_id: c.id,
-                academic_period_id: periodId,
-                attempt_number: 1,
-                registration_category: defaultCategory,
-                is_online_exempt: exempt,
-                subject_fee: computeCourseFee(c, 1, rule),
-                eligibility_status: exempt ? 'EXEMPT' : 'ELIGIBLE',
-                created_by: session?.user.id ?? null,
-                updated_by: session?.user.id ?? null,
-              }
-            })
+        const rawEnrollments = await fetchAllRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('student_enrollments')
+            .select('id, student_id, program_id, current_period_id, program_specialization_id, secondary_specialization_id, academic_batches (scheme_batch)')
+            .eq('institution_id', institutionId)
+            .eq('program_id', prog.id)
+            .eq('current_period_id', periodId)
+            .eq('enrollment_status', 'ACTIVE')
+            .eq('is_current', true)
+            .order('id', { ascending: true })
+            .range(from, to)
+        )
+        const enrollments = rawEnrollments
+          .map((e) => {
+            const ab = unwrap(
+              e.academic_batches as { scheme_batch: number | null } | { scheme_batch: number | null }[] | null
+            )
+            return {
+              id: e.id as string,
+              student_id: e.student_id as string,
+              program_id: e.program_id as string,
+              current_period_id: (e.current_period_id as string | null) ?? null,
+              program_specialization_id: (e.program_specialization_id as string | null) ?? null,
+              secondary_specialization_id: (e.secondary_specialization_id as string | null) ?? null,
+              scheme_batch: ab?.scheme_batch ?? null,
+            }
           })
-          if (coursePayload.length > 0) {
-            const { error: cErr } = await supabase.from('exam_registration_courses').insert(coursePayload)
-            if (cErr) throw cErr
-            coursesAttached += coursePayload.length
+          .filter((e) => schemeBatch === 'AUTO' || String(e.scheme_batch ?? '') === schemeBatch)
+
+        if (enrollments.length === 0) continue
+
+        const toInsert = enrollments.filter((e) => !existingSet.has(e.student_id))
+        skippedCount += enrollments.length - toInsert.length
+        if (toInsert.length === 0) continue
+
+        const { data: curricula } = await supabase
+          .from('curricula')
+          .select('id, scheme_batch, version_number')
+          .eq('institution_id', institutionId)
+          .eq('program_id', prog.id)
+          .eq('is_active', true)
+          .is('deleted_at', null)
+          .order('scheme_batch', { ascending: false })
+          .order('version_number', { ascending: false })
+
+        const targetScheme =
+          schemeBatch !== 'AUTO'
+            ? Number(schemeBatch)
+            : (toInsert.find((e) => e.scheme_batch !== null)?.scheme_batch ?? null)
+
+        const matchedCurriculum =
+          (targetScheme !== null ? (curricula ?? []).find((c) => Number(c.scheme_batch) === targetScheme) : null) ??
+          (curricula ?? [])[0] ??
+          null
+
+        let curriculumMapped: Array<{ course_id: string; program_specialization_id: string | null }> = []
+        if (matchedCurriculum) {
+          const { data: ccRows } = await supabase
+            .from('curriculum_courses')
+            .select('course_id, program_specialization_id')
+            .eq('curriculum_id', matchedCurriculum.id)
+            .eq('academic_period_id', periodId)
+            .eq('is_active', true)
+          curriculumMapped = (ccRows ?? []).map((r) => ({
+            course_id: r.course_id as string,
+            program_specialization_id: (r.program_specialization_id as string | null) ?? null,
+          }))
+        }
+
+        const enrollmentByStudent = new Map(toInsert.map((e) => [e.student_id, e]))
+        const resolveFallbackCohortCourses = (studentId: string): CourseCatalogOption[] => {
+          const enr = enrollmentByStudent.get(studentId)
+          const allowedSpecIds = new Set(
+            [enr?.program_specialization_id, enr?.secondary_specialization_id].filter((x): x is string => Boolean(x))
+          )
+          const ids = new Set(
+            curriculumMapped
+              .filter((r) => !r.program_specialization_id || allowedSpecIds.has(r.program_specialization_id))
+              .map((r) => r.course_id)
+          )
+          return coursesCatalog.filter((c) => ids.has(c.id))
+        }
+
+        const phase1Rows = await fetchAllRows<{ student_id: string; course_id: string; course_slot_type?: string | null }>((from, to) =>
+          supabase
+            .from('academic_course_registrations')
+            .select('student_id, course_id, course_slot_type')
+            .eq('institution_id', institutionId)
+            .eq('academic_year', activeAcademicYear)
+            .eq('term', activeTerm)
+            .eq('program_id', prog.id)
+            .eq('status', 'ACTIVE')
+            .order('id', { ascending: true })
+            .range(from, to)
+        )
+        const phase1ByStudent = new Map<string, Array<CourseCatalogOption & { course_slot_type?: string | null }>>()
+        for (const row of phase1Rows ?? []) {
+          const crs = catalogById.get(row.course_id)
+          if (!crs) continue
+          const list = phase1ByStudent.get(row.student_id) ?? []
+          if (!list.some((x) => x.id === crs.id)) list.push({ ...crs, course_slot_type: row.course_slot_type ?? null })
+          phase1ByStudent.set(row.student_id, list)
+        }
+
+        const billBase = !(feeTriggerMode === 'ARREAR_ONLY' && defaultCategory === 'REGULAR')
+        const appFee = billBase ? Number(rule?.application_fee ?? 0) : 0
+        const gradeFee = billBase ? Number(rule?.grade_card_fee ?? 0) : 0
+
+        for (let i = 0; i < toInsert.length; i += chunkSize) {
+          const batch = toInsert.slice(i, i + chunkSize)
+          const headerRows = batch.map((e) => {
+            const stuCourses = phase1ByStudent.get(e.student_id) ?? resolveFallbackCohortCourses(e.student_id)
+            const stuSubjTotal = stuCourses.reduce(
+              (sum, c) =>
+                sum +
+                computeCourseFee(c, 1, rule, {
+                  registrationCategory: defaultCategory,
+                  feeTriggerMode,
+                }),
+              0
+            )
+            const totalFee = appFee + gradeFee + stuSubjTotal
+            const doAutoApprove = shouldAutoApproveCohortRegistration({
+              autoApproveRegular,
+              defaultCategory,
+              totalFee,
+            })
+            if (doAutoApprove) autoApprovedCount += 1
+            return {
+              institution_id: institutionId,
+              exam_cycle_id: cycle.id,
+              student_id: e.student_id,
+              enrollment_id: e.id,
+              program_id: e.program_id,
+              academic_period_id: e.current_period_id,
+              registration_type: cycle.cycle_type,
+              status: doAutoApprove ? 'APPROVED' : 'DRAFT',
+              approved_at: doAutoApprove ? nowIso : null,
+              approved_by: doAutoApprove ? (session?.user.id ?? null) : null,
+              application_fee: appFee,
+              grade_card_fee: gradeFee,
+              subject_fee_total: stuSubjTotal,
+              late_fee: 0,
+              payment_status: totalFee <= 0 ? 'WAIVED' : 'PENDING',
+              created_by: session?.user.id ?? null,
+              updated_by: session?.user.id ?? null,
+            }
+          })
+
+          const { data: insertedHeaders, error: insErr } = await supabase
+            .from('exam_registrations')
+            .insert(headerRows)
+            .select('id, student_id')
+          if (insErr) throw insErr
+
+          createdCount += (insertedHeaders ?? []).length
+          for (const h of insertedHeaders ?? []) existingSet.add(h.student_id as string)
+
+          if (insertedHeaders && insertedHeaders.length > 0) {
+            const coursePayload = insertedHeaders.flatMap((h) => {
+              const stuCourses = phase1ByStudent.get(h.student_id as string) ?? resolveFallbackCohortCourses(h.student_id as string)
+              return stuCourses.map((c) => {
+                const auditExempt = isAuditCourse(c)
+                const exempt = Boolean(c.is_online || auditExempt)
+                return {
+                  institution_id: institutionId,
+                  exam_cycle_id: cycle.id,
+                  registration_id: h.id as string,
+                  student_id: h.student_id as string,
+                  course_id: c.id,
+                  academic_period_id: periodId,
+                  attempt_number: 1,
+                  registration_category: defaultCategory,
+                  is_online_exempt: exempt,
+                  subject_fee: computeCourseFee(c, 1, rule, {
+                    registrationCategory: defaultCategory,
+                    feeTriggerMode,
+                  }),
+                  eligibility_status: exempt ? 'EXEMPT' : 'ELIGIBLE',
+                  created_by: session?.user.id ?? null,
+                  updated_by: session?.user.id ?? null,
+                }
+              })
+            })
+            if (coursePayload.length > 0) {
+              const { error: cErr } = await supabase.from('exam_registration_courses').insert(coursePayload)
+              if (cErr) throw cErr
+              coursesAttached += coursePayload.length
+            }
           }
         }
       }
 
-      return { created: createdCount, skipped: existingSet.size, coursesAttached }
+      if (createdCount === 0 && skippedCount === 0) {
+        throw new Error('No ACTIVE student enrollments found for the selected Program(s) and Period.')
+      }
+
+      return { created: createdCount, autoApproved: autoApprovedCount, skipped: skippedCount, coursesAttached }
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['exam_registrations', institutionId, cycle?.id] })
       setBulkNotice(
-        `Created ${res.created} draft registrations (${res.coursesAttached} course entries attached, ${res.skipped} already registered skipped).`
+        `Created ${res.created} registration(s) (${res.autoApproved} auto-approved, ${res.coursesAttached} course entries attached, ${res.skipped} already registered skipped).`
       )
     },
     onError: (err) => {
       setBulkNotice(err instanceof Error ? err.message : 'Batch generation failed')
+    },
+  })
+
+  const bulkApproveZeroFeeMutation = useMutation({
+    mutationFn: async (targetIds: string[]) => {
+      if (!cycle || targetIds.length === 0) return 0
+      const nowIso = new Date().toISOString()
+      const chunkSize = 100
+      let approved = 0
+      for (let i = 0; i < targetIds.length; i += chunkSize) {
+        const chunk = targetIds.slice(i, i + chunkSize)
+        const { error } = await supabase
+          .from('exam_registrations')
+          .update({
+            status: 'APPROVED',
+            payment_status: 'WAIVED',
+            approved_at: nowIso,
+            approved_by: session?.user.id ?? null,
+            updated_by: session?.user.id ?? null,
+          })
+          .in('id', chunk)
+        if (error) throw error
+        approved += chunk.length
+      }
+      return approved
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['exam_registrations', institutionId, cycle?.id] })
     },
   })
 
@@ -589,6 +670,19 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
     })
   }, [registrations, searchQuery, statusFilter, paymentFilter])
 
+  const zeroFeeDraftIds = useMemo(
+    () =>
+      filteredRegistrations
+        .filter(
+          (r) =>
+            (r.status === 'DRAFT' || r.status === 'SUBMITTED') &&
+            Number(r.total_fee ?? 0) <= 0 &&
+            !r.courses.some((c) => c.registration_category !== 'REGULAR' && c.eligibility_status === 'WITHHELD')
+        )
+        .map((r) => r.id),
+    [filteredRegistrations]
+  )
+
   if (!cycle) {
     return (
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-800">
@@ -610,6 +704,27 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
         </div>
         {canManage && (
           <div className="flex items-center gap-2">
+            {zeroFeeDraftIds.length > 0 && (
+              <button
+                type="button"
+                disabled={bulkApproveZeroFeeMutation.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Approve all ${zeroFeeDraftIds.length} visible ₹0 DRAFT/SUBMITTED Regular registration(s) and mark fee WAIVED?`
+                    )
+                  ) {
+                    bulkApproveZeroFeeMutation.mutate(zeroFeeDraftIds)
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {bulkApproveZeroFeeMutation.isPending
+                  ? 'Approving...'
+                  : `Approve ₹0 Drafts (${zeroFeeDraftIds.length})`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -619,7 +734,7 @@ export function RegistrationsTab({ institutionId, cycle, canManage, canDelete }:
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <Users className="h-4 w-4" />
-              Batch Cohort Drafts
+              Batch Cohort Register
             </button>
             <button
               type="button"

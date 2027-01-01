@@ -26,15 +26,18 @@ export function BulkCohortModal({
   const [bulkProgramId, setBulkProgramId] = useState('')
   const [bulkPeriodId, setBulkPeriodId] = useState('')
   const [bulkSchemeBatch, setBulkSchemeBatch] = useState('AUTO')
+  const isRegularArrearOnly =
+    cycle.cycle_type === 'REGULAR' && (cycle.fee_trigger_mode ?? 'ARREAR_ONLY') === 'ARREAR_ONLY'
+  const [autoApproveRegular, setAutoApproveRegular] = useState(isRegularArrearOnly)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
       <div className="w-full max-w-lg rounded-xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div>
-            <h3 className="text-base font-semibold text-slate-900">Batch Cohort Draft Registrations</h3>
+            <h3 className="text-base font-semibold text-slate-900">Batch Cohort Registrations</h3>
             <p className="text-xs text-slate-500">
-              Generate DRAFT registrations for all ACTIVE students in a Program &amp; Semester for {cycle.code}.
+              Register all ACTIVE students in a Program (or all cycle programs) &amp; Semester for {cycle.code}.
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600">
@@ -54,7 +57,15 @@ export function BulkCohortModal({
             <OpenBookSelect
               value={bulkProgramId}
               onChange={setBulkProgramId}
-              options={programs
+              options={[
+                {
+                  value: 'ALL_CYCLE_PROGRAMS',
+                  label: 'All Eligible Programs in Cycle (Bulk All Branches)',
+                  folder: 'Bulk Scope',
+                  badge: cycle.program_level || 'ALL',
+                  searchText: 'all eligible programs branches bulk',
+                },
+                ...programs
                 .filter((p) => {
                   const levelOk =
                     !cycle.program_level ||
@@ -72,7 +83,8 @@ export function BulkCohortModal({
                   folder: `${p.program_level} Programs`,
                   badge: p.program_level,
                   searchText: `${p.code} ${p.name} ${p.program_level}`.toLowerCase(),
-                }))}
+                })),
+              ]}
               placeholder="Select Program..."
               searchPlaceholder="Search program code or name..."
             />
@@ -115,9 +127,27 @@ export function BulkCohortModal({
               searchPlaceholder="Search semester / period..."
             />
           </div>
+          {cycle.cycle_type === 'REGULAR' && (
+            <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs text-emerald-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoApproveRegular}
+                onChange={(e) => setAutoApproveRegular(e.target.checked)}
+                className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+              />
+              <span>
+                <strong>Auto-Approve ₹0 Regular Registrations (APPROVED + WAIVED)</strong>
+                <span className="block text-[11px] text-emerald-800/90">
+                  {isRegularArrearOnly
+                    ? 'Cycle is in Arrear-Fees-Only mode (Regular = ₹0). Students will be approved immediately with WAIVED fee status.'
+                    : 'Only ₹0 Regular registrations are auto-approved; paid registrations stay DRAFT/PENDING.'}
+                </span>
+              </span>
+            </label>
+          )}
           <p className="text-[11px] text-slate-500">
-            Already-registered students are skipped automatically. Active curriculum courses mapped to this program
-            &amp; period will be attached with ONLINE courses marked exempt.
+            Already-registered students are skipped automatically. Phase-1 registered courses (or active curriculum
+            courses) are attached with ONLINE &amp; AUDIT courses marked exempt.
           </p>
         </div>
 
@@ -137,11 +167,12 @@ export function BulkCohortModal({
                 programId: bulkProgramId,
                 periodId: bulkPeriodId,
                 schemeBatch: bulkSchemeBatch,
+                autoApproveRegular,
               })
             }
             className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
-            {isGenerating ? 'Generating...' : 'Generate Cohort Drafts'}
+            {isGenerating ? 'Generating...' : autoApproveRegular ? 'Generate & Auto-Approve Regulars' : 'Generate Cohort Drafts'}
           </button>
         </div>
       </div>

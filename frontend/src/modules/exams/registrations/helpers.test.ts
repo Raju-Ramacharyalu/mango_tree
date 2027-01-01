@@ -7,6 +7,7 @@ import {
   mapCycleToCourseCategory,
   resolveFeeRule,
 } from './helpers'
+import { shouldAutoApproveCohortRegistration, sortRegistrationsByBranchAndUsn } from './helpers'
 
 function makeRule(overrides: Partial<ExamFeeRule>): ExamFeeRule {
   return {
@@ -135,5 +136,37 @@ describe('registrations helpers', () => {
     expect(isAuditCourse({ category_code: 'AUDIT' })).toBe(true)
     expect(computeCourseFee({ is_online: false, category_code: 'AUDIT', course_slot_type: 'AUDIT' }, 1, rule)).toBe(0)
     expect(computeCourseFee({ is_online: false, category_code: 'EQUIVALENCE', course_slot_type: 'EQUIVALENCE' }, 1, rule)).toBe(400)
+  })
+
+  it('sorts registrations uniformly by branch, semester, and ascending numeric USN', () => {
+    const sorted = sortRegistrationsByBranchAndUsn([
+      { program_code: 'SDS', period_name: 'Semester 3', student_reg_no: '1AM25SDS10' },
+      { program_code: 'MCA', period_name: 'Semester 3', student_reg_no: '1AM25MC047' },
+      { program_code: 'SDS', period_name: 'Semester 3', student_reg_no: '1AM25SDS02' },
+      { program_code: 'LVS', period_name: 'Semester 3', student_reg_no: '1AM25LVS01' },
+      { program_code: 'MCA', period_name: 'Semester 3', student_reg_no: '1AM25MC005' },
+    ])
+    expect(sorted.map((r) => r.student_reg_no)).toEqual([
+      '1AM25LVS01',
+      '1AM25MC005',
+      '1AM25MC047',
+      '1AM25SDS02',
+      '1AM25SDS10',
+    ])
+  })
+
+  it('auto-approves only ₹0 REGULAR cohort registrations when toggle is enabled', () => {
+    expect(
+      shouldAutoApproveCohortRegistration({ autoApproveRegular: true, defaultCategory: 'REGULAR', totalFee: 0 })
+    ).toBe(true)
+    expect(
+      shouldAutoApproveCohortRegistration({ autoApproveRegular: true, defaultCategory: 'REGULAR', totalFee: 600 })
+    ).toBe(false)
+    expect(
+      shouldAutoApproveCohortRegistration({ autoApproveRegular: true, defaultCategory: 'ARREAR', totalFee: 0 })
+    ).toBe(false)
+    expect(
+      shouldAutoApproveCohortRegistration({ autoApproveRegular: false, defaultCategory: 'REGULAR', totalFee: 0 })
+    ).toBe(false)
   })
 })
