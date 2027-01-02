@@ -12,6 +12,7 @@ export type PortalSection =
   | 'subjects'
   | 'profile'
   | 'growth'
+  | 'career'
 
 export interface StudentCourseRegContext {
   found: boolean

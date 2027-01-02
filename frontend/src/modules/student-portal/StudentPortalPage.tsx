@@ -18,6 +18,7 @@ import {
   CalendarCheck2,
   Target,
   LogOut,
+  Briefcase,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -46,6 +47,9 @@ import { StudentProgressionCard } from './StudentProgressionCard'
 
 const StudentGrowthGoalsPanel = lazy(() =>
   import('./StudentGrowthGoalsPanel').then((m) => ({ default: m.StudentGrowthGoalsPanel }))
+)
+const StudentCareerPortfolioPanel = lazy(() =>
+  import('./StudentCareerPortfolioPanel').then((m) => ({ default: m.StudentCareerPortfolioPanel }))
 )
 import { StudentCourseRegPanel } from './portal/StudentCourseRegPanel'
 import { StudentExamApplyPanel } from './portal/StudentExamApplyPanel'
@@ -276,6 +280,18 @@ export function StudentPortalPage() {
       return (
         <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading Goals &amp; Growth...</div>}>
           <StudentGrowthGoalsPanel institutionId={activeInstitutionId!} previewUsn={activePreviewUsn} />
+        </Suspense>
+      )
+    }
+    if (targetSection === 'career') {
+      return (
+        <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading CO-PO Career Portfolio...</div>}>
+          <StudentCareerPortfolioPanel
+            institutionId={activeInstitutionId!}
+            institutionName={institutionName}
+            previewUsn={activePreviewUsn}
+            signedPhotoUrl={signedPhotoUrl}
+          />
         </Suspense>
       )
     }
@@ -712,7 +728,24 @@ export function StudentPortalPage() {
                   )}
 
                   <div className="space-y-2.5">
-                    <h3 className="text-sm font-extrabold text-[#1A1C4B] px-0.5">Your campus, simplified</h3>
+                    <button
+                    type="button"
+                    onClick={() => setSection('career')}
+                    className="w-full rounded-2xl mt-indigo-hero text-white px-4 py-3 text-left flex items-center justify-between gap-2 shadow-sm mt-card-lift"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shrink-0">
+                        <Briefcase className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-white truncate">Career &amp; CO–PO Portfolio</p>
+                        <p className="text-[10px] text-amber-200/90 truncate">Projects, CO–PO scores, Campus Drives &amp; Talent Sheet</p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-bold text-amber-300 shrink-0">Open →</span>
+                  </button>
+
+                  <h3 className="text-sm font-extrabold text-[#1A1C4B] px-0.5">Your campus, simplified</h3>
                     <div className="grid grid-cols-3 gap-2.5">
                       {[
                         {
@@ -872,6 +905,7 @@ export function StudentPortalPage() {
                 { id: 'results', label: 'Results', icon: Award },
                 { id: 'exams', label: 'Exams', icon: Calendar },
                 { id: 'growth', label: 'Goals', icon: Target },
+                { id: 'career', label: 'Career & CO-PO', icon: Briefcase },
                 { id: 'profile', label: 'Profile', icon: User },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
@@ -1006,7 +1040,7 @@ export function StudentPortalPage() {
             <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} />
           )}
 
-          <div className="grid grid-cols-3 md:grid-cols-9 gap-1.5 bg-white p-1.5 rounded-2xl border border-amber-200/80 shadow-xs text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-1.5 bg-white p-1.5 rounded-2xl border border-amber-200/80 shadow-xs text-xs">
             {(
               [
                 { id: 'attendance', label: 'Attendance & CIE', icon: CalendarCheck2 },
