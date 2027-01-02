@@ -70,6 +70,8 @@ export interface StaffProfileRecord {
   is_evaluator: boolean
   is_active: boolean
   staff_pin?: string | null
+  staff_category?: 'TEACHING' | 'NON_TEACHING' | 'TECHNICAL_LAB' | 'ADMINISTRATIVE' | null
+  photo_url?: string | null
 }
 
 export interface AuditLogRecord {

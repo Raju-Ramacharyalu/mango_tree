@@ -1,26 +1,36 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import Papa from 'papaparse'
 import {
+  Camera,
   CheckCircle2,
   Copy,
   Download,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   KeyRound,
   Pencil,
   Plus,
   Power,
   RefreshCw,
   Search,
+  Upload,
+  User,
   X,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
+import { PRIVATE_ASSETS_BUCKET, signPrivateAssets } from '@/modules/exams/printBranding'
 import type { StaffProfileRecord } from '@/types/users'
 import {
+  STAFF_CATEGORY_OPTIONS,
   buildStaffPinCsv,
   formatStaffPortalReadiness,
   generateFourDigitPin,
+  normalizeStaffCategory,
+  parseBulkStaffCsvRows,
   sanitizeStaffPinInput,
+  type StaffCategoryCode,
 } from './staffPinHelpers'
 
 interface StaffDirectoryTabProps {
@@ -30,17 +40,25 @@ interface StaffDirectoryTabProps {
 
 export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTabProps) {
   const queryClient = useQueryClient()
+  const csvInputRef = useRef<HTMLInputElement | null>(null)
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
+
   const [search, setSearch] = useState('')
   const [deptFilter, setDeptFilter] = useState('ALL')
+  const [catFilter, setCatFilter] = useState<'ALL' | StaffCategoryCode>('ALL')
   const [revealAllPins, setRevealAllPins] = useState(false)
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [bulkBusy, setBulkBusy] = useState(false)
+
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({})
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<StaffProfileRecord | null>(null)
   const [employeeCode, setEmployeeCode] = useState('')
   const [fullName, setFullName] = useState('')
+  const [staffCategory, setStaffCategory] = useState<StaffCategoryCode>('TEACHING')
   const [designation, setDesignation] = useState('Assistant Professor')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
@@ -48,6 +66,9 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
   const [branchLabel, setBranchLabel] = useState('')
   const [staffPin, setStaffPin] = useState('')
   const [isEvaluator, setIsEvaluator] = useState(false)
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
+  const [existingPhotoPath, setExistingPhotoPath] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
   const { data: staff = [], isLoading } = useQuery({
@@ -64,10 +85,33 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     },
   })
 
+  useEffect(() => {
+    const paths = staff.map((s) => s.photo_url).filter((p): p is string => Boolean(p && p.trim()))
+    if (paths.length === 0) {
+      setPhotoUrls({})
+      return
+    }
+    let cancelled = false
+    signPrivateAssets(paths, 600).then((map) => {
+      if (cancelled) return
+      const next: Record<string, string> = {}
+      for (const s of staff) {
+        if (s.photo_url && map.has(s.photo_url.trim())) {
+          next[s.id] = map.get(s.photo_url.trim())!
+        }
+      }
+      setPhotoUrls(next)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [staff])
+
   const invalidateStaffCaches = () => {
     queryClient.invalidateQueries({ queryKey: ['staff-profiles', institutionId] })
     queryClient.invalidateQueries({ queryKey: ['faculty_staff_directory', institutionId] })
     queryClient.invalidateQueries({ queryKey: ['faculty_staff_360_profile', institutionId] })
+    queryClient.invalidateQueries({ queryKey: ['principal_office_brief', institutionId] })
   }
 
   const branchOptions = useMemo(() => {
@@ -77,6 +121,21 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
       if (key) set.add(key)
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [staff])
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<StaffCategoryCode, number> = {
+      TEACHING: 0,
+      TECHNICAL_LAB: 0,
+      ADMINISTRATIVE: 0,
+      NON_TEACHING: 0,
+    }
+    for (const s of staff) {
+      if (!s.is_active) continue
+      const c = normalizeStaffCategory(s.staff_category, s.designation)
+      counts[c] += 1
+    }
+    return counts
   }, [staff])
 
   const missingPinCount = useMemo(
@@ -89,6 +148,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     setFormError(null)
     setEmployeeCode('')
     setFullName('')
+    setStaffCategory('TEACHING')
     setDesignation('Assistant Professor')
     setEmail('')
     setPhone('')
@@ -96,6 +156,9 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     setBranchLabel('')
     setStaffPin(generateFourDigitPin())
     setIsEvaluator(false)
+    setPhotoFile(null)
+    setPhotoPreview(null)
+    setExistingPhotoPath(null)
     setModalOpen(true)
   }
 
@@ -104,6 +167,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     setFormError(null)
     setEmployeeCode(row.employee_code)
     setFullName(row.full_name)
+    setStaffCategory(normalizeStaffCategory(row.staff_category, row.designation))
     setDesignation(row.designation)
     setEmail(row.email ?? '')
     setPhone(row.phone ?? '')
@@ -111,29 +175,62 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     setBranchLabel(row.branch_label ?? '')
     setStaffPin((row.staff_pin ?? '').trim())
     setIsEvaluator(row.is_evaluator)
+    setPhotoFile(null)
+    setExistingPhotoPath(row.photo_url ?? null)
+    setPhotoPreview(photoUrls[row.id] ?? null)
     setModalOpen(true)
+  }
+
+  const handlePhotoPick = (file: File) => {
+    if (file.size > 3 * 1024 * 1024) {
+      setFormError('Staff photo must be under 3 MB (JPG, PNG, or WebP).')
+      return
+    }
+    setFormError(null)
+    setPhotoFile(file)
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setPhotoPreview(reader.result)
+    }
+    reader.readAsDataURL(file)
   }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       setFormError(null)
-      if (!employeeCode.trim() || !fullName.trim() || !designation.trim()) {
+      const cleanCode = employeeCode.trim().toUpperCase()
+      if (!cleanCode || !fullName.trim() || !designation.trim()) {
         throw new Error('Employee code, full name, and designation are required.')
       }
       const cleanPin = sanitizeStaffPinInput(staffPin)
       if (cleanPin && cleanPin.length < 4) {
         throw new Error('Portal / Vault PIN must be at least 4 digits (or leave blank).')
       }
+
+      let finalPhotoPath = existingPhotoPath
+      if (photoFile) {
+        const ext = (photoFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
+        const safeStem = cleanCode.replace(/[^A-Z0-9_-]/g, '')
+        const storagePath = `${institutionId}/staff/${safeStem}.${ext}`
+        const { error: upErr } = await supabase.storage
+          .from(PRIVATE_ASSETS_BUCKET)
+          .upload(storagePath, photoFile, { upsert: true, contentType: photoFile.type || 'image/jpeg' })
+        if (upErr) throw new Error(`Photo upload failed: ${upErr.message}`)
+        finalPhotoPath = storagePath
+      }
+
       const payload = {
         institution_id: institutionId,
-        employee_code: employeeCode.trim().toUpperCase(),
+        employee_code: cleanCode,
         full_name: fullName.trim(),
+        staff_category: staffCategory,
         designation: designation.trim(),
         email: email.trim().toLowerCase() || null,
         phone: phone.trim() || null,
         department_label: deptLabel.trim().toUpperCase() || null,
         branch_label: branchLabel.trim().toUpperCase() || null,
         staff_pin: cleanPin || null,
+        photo_url: finalPhotoPath,
         is_evaluator: isEvaluator,
       }
       if (editing) {
@@ -147,7 +244,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     onSuccess: () => {
       invalidateStaffCaches()
       setModalOpen(false)
-      setNotice('Staff profile saved.')
+      setNotice('Staff profile & photo saved.')
     },
     onError: (err) => setFormError(err instanceof Error ? err.message : 'Failed to save staff profile'),
   })
@@ -199,9 +296,93 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     onSuccess: () => invalidateStaffCaches(),
   })
 
+  const handleDownloadBulkTemplate = () => {
+    const csv =
+      '\uFEFFemployee_code,full_name,staff_category,designation,department_label,branch_label,email,phone,is_evaluator\r\n' +
+      'OFF001,Ramesh Kumar,ADMINISTRATIVE,Office Superintendent,PRINCIPAL OFFICE,ADMIN,office@institution.edu,9845000001,No\r\n' +
+      'LAB001,Kavitha S,TECHNICAL_LAB,Lab Instructor,COMPUTER SCIENCE,CS,kavitha.lab@institution.edu,9845000002,No\r\n' +
+      'SUP001,Manjunath R,NON_TEACHING,Exam Section Attender,EXAMINATION SECTION,COE,,9845000003,No\r\n'
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'Bulk_Staff_Import_Template.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const handleBulkCsvUpload = (file: File) => {
+    setBulkBusy(true)
+    setNotice(null)
+    Papa.parse<Record<string, unknown>>(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (parsed) => {
+        try {
+          const { valid, skipped } = parseBulkStaffCsvRows(parsed.data)
+          if (valid.length === 0) {
+            setNotice('No valid staff rows found. Ensure CSV headers include employee_code and full_name.')
+            return
+          }
+          const existingByCode = new Map(staff.map((s) => [s.employee_code.trim().toUpperCase(), s]))
+          let inserted = 0
+          let updated = 0
+          for (const row of valid) {
+            const hit = existingByCode.get(row.employee_code)
+            if (hit) {
+              const { error } = await supabase
+                .from('staff_profiles')
+                .update({
+                  full_name: row.full_name,
+                  staff_category: row.staff_category,
+                  designation: row.designation,
+                  department_label: row.department_label ?? hit.department_label,
+                  branch_label: row.branch_label ?? hit.branch_label,
+                  email: row.email ?? hit.email,
+                  phone: row.phone ?? hit.phone,
+                  is_evaluator: row.is_evaluator,
+                  staff_pin: (hit.staff_pin ?? '').trim() || row.staff_pin,
+                })
+                .eq('id', hit.id)
+              if (!error) updated += 1
+            } else {
+              const { error } = await supabase.from('staff_profiles').insert({
+                institution_id: institutionId,
+                employee_code: row.employee_code,
+                full_name: row.full_name,
+                staff_category: row.staff_category,
+                designation: row.designation,
+                department_label: row.department_label,
+                branch_label: row.branch_label,
+                email: row.email,
+                phone: row.phone,
+                is_evaluator: row.is_evaluator,
+                staff_pin: row.staff_pin,
+                is_active: true,
+              })
+              if (!error) inserted += 1
+            }
+          }
+          invalidateStaffCaches()
+          setNotice(
+            `Bulk Staff Import Complete: ${inserted} added, ${updated} updated${skipped > 0 ? `, ${skipped} skipped` : ''}.`
+          )
+        } finally {
+          setBulkBusy(false)
+        }
+      },
+      error: () => {
+        setBulkBusy(false)
+        setNotice('Could not parse CSV file.')
+      },
+    })
+  }
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return staff.filter((s) => {
+      const cat = normalizeStaffCategory(s.staff_category, s.designation)
+      if (catFilter !== 'ALL' && cat !== catFilter) return false
       if (deptFilter !== 'ALL') {
         const key = (s.branch_label || s.department_label || '').trim().toUpperCase()
         if (key !== deptFilter) return false
@@ -216,7 +397,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
         (s.email ?? '').toLowerCase().includes(q)
       )
     })
-  }, [staff, deptFilter, search])
+  }, [staff, catFilter, deptFilter, search])
 
   const handleCopyPin = (row: StaffProfileRecord) => {
     const pin = (row.staff_pin ?? '').trim()
@@ -233,7 +414,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `Staff_Portal_PINs_${deptFilter === 'ALL' ? 'ALL' : deptFilter}.csv`
+    a.download = `Staff_Portal_PINs_${catFilter}_${deptFilter}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -251,6 +432,35 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
           </button>
         </div>
       )}
+
+      {/* Category Summary Pills */}
+      <div className="flex flex-wrap gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setCatFilter('ALL')}
+          className={`rounded-full border px-3 py-1 font-semibold transition ${
+            catFilter === 'ALL'
+              ? 'bg-[#1A1C4B] text-white border-[#1A1C4B]'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+          }`}
+        >
+          All Active ({categoryCounts.TEACHING + categoryCounts.TECHNICAL_LAB + categoryCounts.ADMINISTRATIVE + categoryCounts.NON_TEACHING})
+        </button>
+        {STAFF_CATEGORY_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => setCatFilter(opt.value)}
+            className={`rounded-full border px-3 py-1 font-semibold transition ${
+              catFilter === opt.value
+                ? 'bg-[#1A1C4B] text-white border-[#1A1C4B]'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            {opt.label} ({categoryCounts[opt.value]})
+          </button>
+        ))}
+      </div>
 
       <div className="bg-white rounded-lg border border-slate-200 shadow-xs">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -270,7 +480,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
               onChange={(e) => setDeptFilter(e.target.value)}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700"
             >
-              <option value="ALL">All Branches ({staff.length})</option>
+              <option value="ALL">All Branches / Units</option>
               {branchOptions.map((b) => (
                 <option key={b} value={b}>
                   {b}
@@ -281,13 +491,42 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
 
           {canManage && (
             <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) handleBulkCsvUpload(f)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleDownloadBulkTemplate}
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                title="Download CSV template for Non-Teaching, Lab & Teaching bulk import"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                Staff CSV Template
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => csvInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-900 disabled:opacity-50"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {bulkBusy ? 'Importing...' : 'Bulk Import Staff'}
+              </button>
               <button
                 type="button"
                 onClick={() => setRevealAllPins((v) => !v)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
               >
                 {revealAllPins ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {revealAllPins ? 'Hide All PINs' : 'Show All PINs'}
+                {revealAllPins ? 'Hide PINs' : 'Show PINs'}
               </button>
               {missingPinCount > 0 && (
                 <button
@@ -297,7 +536,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 disabled:opacity-50"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
-                  Issue Missing PINs ({missingPinCount})
+                  Issue PINs ({missingPinCount})
                 </button>
               )}
               <button
@@ -305,7 +544,6 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                 disabled={filtered.length === 0}
                 onClick={handleExportPinsCsv}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 disabled:opacity-40"
-                title="Download Faculty ID & 4-Digit PIN sheet for distribution"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export PIN CSV
@@ -316,7 +554,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
               >
                 <Plus className="h-4 w-4" />
-                Add Staff Profile
+                Add Staff
               </button>
             </div>
           )}
@@ -335,10 +573,9 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                 <tr>
                   <th className="px-4 py-3">Staff Code</th>
                   <th className="px-4 py-3">Name &amp; Contact</th>
-                  <th className="px-4 py-3">Designation</th>
+                  <th className="px-4 py-3">Category &amp; Designation</th>
                   <th className="px-4 py-3">Dept / Branch</th>
                   {canManage && <th className="px-4 py-3">Portal &amp; 4-Digit PIN</th>}
-                  <th className="px-4 py-3">Evaluator</th>
                   <th className="px-4 py-3">Status</th>
                   {canManage && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
@@ -348,17 +585,36 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                   const pinVal = (s.staff_pin ?? '').trim()
                   const isVisible = revealAllPins || Boolean(revealedIds[s.id])
                   const readiness = formatStaffPortalReadiness(Boolean(s.user_id), Boolean(pinVal))
+                  const cat = normalizeStaffCategory(s.staff_category, s.designation)
+                  const catMeta = STAFF_CATEGORY_OPTIONS.find((o) => o.value === cat) ?? STAFF_CATEGORY_OPTIONS[0]
+                  const avatarUrl = photoUrls[s.id]
                   return (
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">{s.employee_code}</td>
                       <td className="px-4 py-3">
-                        <p className="font-medium text-slate-900">{s.full_name}</p>
-                        <p className="text-xs text-slate-500">
-                          {s.email ?? 'No email'}
-                          {s.phone ? ` · ${s.phone}` : ''}
-                        </p>
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-9 w-9 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                            {avatarUrl ? (
+                              <img src={avatarUrl} alt={s.full_name} className="h-full w-full object-cover object-top" />
+                            ) : (
+                              <User className="h-4 w-4 text-slate-400" />
+                            )}
+                          </div>
+                          <div>
+                            <p className="font-medium text-slate-900">{s.full_name}</p>
+                            <p className="text-xs text-slate-500">
+                              {s.email ?? 'No email'}
+                              {s.phone ? ` · ${s.phone}` : ''}
+                            </p>
+                          </div>
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">{s.designation}</td>
+                      <td className="px-4 py-3 text-xs">
+                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${catMeta.badgeCls}`}>
+                          {catMeta.short}
+                        </span>
+                        <p className="text-slate-700 mt-1">{s.designation}</p>
+                      </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {[s.department_label, s.branch_label].filter(Boolean).join(' / ') || '—'}
                       </td>
@@ -372,9 +628,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setRevealedIds((prev) => ({ ...prev, [s.id]: !prev[s.id] }))
-                                  }
+                                  onClick={() => setRevealedIds((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
                                   className="p-1 rounded text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                                   title={isVisible ? 'Hide PIN' : 'Reveal PIN'}
                                 >
@@ -425,13 +679,6 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                           </p>
                         </td>
                       )}
-                      <td className="px-4 py-3 text-xs">
-                        {s.is_evaluator ? (
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">Yes</span>
-                        ) : (
-                          <span className="text-slate-400">No</span>
-                        )}
-                      </td>
                       <td className="px-4 py-3">
                         <span
                           className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -447,7 +694,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                             type="button"
                             onClick={() => openEdit(s)}
                             className="p-1.5 rounded text-slate-600 hover:bg-slate-100"
-                            title="Edit Staff Profile"
+                            title="Edit Staff Profile & Photo"
                           >
                             <Pencil className="h-4 w-4" />
                           </button>
@@ -471,8 +718,8 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-lg w-full max-w-lg">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-lg w-full max-w-lg my-4">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">
                 {editing ? 'Edit Staff Profile' : 'Add Staff Profile'}
@@ -482,14 +729,73 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
               </button>
             </div>
             <div className="p-5 space-y-4">
+              {/* Staff Photo Picker */}
+              <div className="flex items-center gap-4 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="h-16 w-14 rounded-lg bg-white border border-slate-300 overflow-hidden flex items-center justify-center shrink-0">
+                  {photoPreview ? (
+                    <img src={photoPreview} alt="Staff preview" className="h-full w-full object-cover object-top" />
+                  ) : (
+                    <User className="h-7 w-7 text-slate-400" />
+                  )}
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  <p className="font-semibold text-slate-800">Staff Passport Photo</p>
+                  <p className="text-slate-500">Shown in Staff Directory, Faculty / Staff 360° &amp; A4 Dossier PDF.</p>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) handlePhotoPick(f)
+                      e.target.value = ''
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-50"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    {photoPreview ? 'Change Photo' : 'Upload Photo (JPG/PNG)'}
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Staff / Faculty Code *</label>
                   <input
                     value={employeeCode}
                     onChange={(e) => setEmployeeCode(e.target.value)}
-                    placeholder="e.g., CS2601"
+                    placeholder="e.g., CS2601 or OFF01"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm uppercase font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Staff Category *</label>
+                  <select
+                    value={staffCategory}
+                    onChange={(e) => setStaffCategory(e.target.value as StaffCategoryCode)}
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    {STAFF_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
+                  <input
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -497,19 +803,12 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                   <input
                     value={designation}
                     onChange={(e) => setDesignation(e.target.value)}
-                    placeholder="e.g., Assistant Professor"
+                    placeholder="e.g., Assistant Professor / Office Clerk"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
-                <input
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
@@ -517,7 +816,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="faculty@institution.edu"
+                    placeholder="staff@institution.edu"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -532,22 +831,23 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                   />
                 </div>
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Department Label</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Department / Section</label>
                   <input
                     value={deptLabel}
                     onChange={(e) => setDeptLabel(e.target.value)}
-                    placeholder="e.g., CSE"
+                    placeholder="e.g., CSE / COE OFFICE"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm uppercase"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Branch Code</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Branch / Unit Code</label>
                   <input
                     value={branchLabel}
                     onChange={(e) => setBranchLabel(e.target.value)}
-                    placeholder="e.g., CS"
+                    placeholder="e.g., CS / ADMIN"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm uppercase"
                   />
                 </div>
@@ -573,6 +873,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                   </div>
                 </div>
               </div>
+
               <label className="inline-flex items-center gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"

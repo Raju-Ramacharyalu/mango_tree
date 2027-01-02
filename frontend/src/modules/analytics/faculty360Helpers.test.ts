@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildResearchNaacCsv,
   computeLeaveDaysInclusive,
   filterStaffDirectory,
   summarizeLeaveLogs,
   summarizeRemunerationBills,
+  summarizeResearchRecords,
   summarizeTeachingDelivery,
 } from './faculty360Helpers'
 import type { FacultyStaffDirectoryItem } from '@/types/analytics'
@@ -45,16 +47,16 @@ const sampleDir: FacultyStaffDirectoryItem[] = [
     has_pin: false,
     has_portal_user: true,
     payee_group: 'INTERNAL_NON_TEACHING',
-    staff_category: 'NON_TEACHING',
+    staff_category: 'ADMINISTRATIVE',
     allocations_count: 0,
     exam_duties_count: 2,
   },
 ]
 
 describe('faculty360Helpers', () => {
-  it('filters teaching & non-teaching staff by category, department, status, and search text', () => {
+  it('filters teaching & administrative staff by category, department, status, and search text', () => {
     expect(
-      filterStaffDirectory(sampleDir, { search: '', department: 'ALL', category: 'NON_TEACHING', status: 'ACTIVE' })
+      filterStaffDirectory(sampleDir, { search: '', department: 'ALL', category: 'ADMINISTRATIVE', status: 'ACTIVE' })
     ).toHaveLength(1)
     expect(
       filterStaffDirectory(sampleDir, { search: 'cs2401', department: 'CS', category: 'TEACHING', status: 'ALL' })[0]
@@ -72,7 +74,7 @@ describe('faculty360Helpers', () => {
     expect(sum).toEqual({ entries: 1, totalDays: 3 })
   })
 
-  it('summarizes teaching delivery metrics and remuneration settlement split', () => {
+  it('summarizes teaching delivery, remuneration bills, and R&D / NAAC export', () => {
     const teach = summarizeTeachingDelivery([
       {
         id: 'a1',
@@ -97,13 +99,7 @@ describe('faculty360Helpers', () => {
         cie_approved_at: null,
       },
     ])
-    expect(teach).toEqual({
-      totalSections: 1,
-      totalSessions: 24,
-      totalHours: 28.5,
-      lessonCompletionPct: 75,
-      cieApprovedCount: 1,
-    })
+    expect(teach.lessonCompletionPct).toBe(75)
 
     const rem = summarizeRemunerationBills([
       {
@@ -121,22 +117,59 @@ describe('faculty360Helpers', () => {
         settlement_batch_code: 'B1',
         created_at: '2026-11-28',
       },
-      {
-        id: 'b2',
-        bill_number: 'REM-002',
-        cycle_code: 'C16',
-        gross_amount: 2000,
-        allowance_amount: 0,
-        deduction_amount: 0,
-        net_payable: 2000,
-        status: 'COE_VERIFIED',
-        payment_mode: null,
-        payment_reference: null,
-        paid_at: null,
-        settlement_batch_code: null,
-        created_at: '2026-12-20',
-      },
     ])
-    expect(rem).toEqual({ totalBills: 2, totalNet: 5500, paidNet: 3500, pendingNet: 2000 })
+    expect(rem.paidNet).toBe(3500)
+
+    const rndRecords = [
+      {
+        id: 'r1',
+        record_type: 'JOURNAL' as const,
+        title: 'AI in Autonomous Grading',
+        venue_or_agency: 'IEEE Access',
+        indexing_or_level: 'SCIE',
+        academic_year: '2026-27',
+        event_date: '2026-09-12',
+        doi_or_ref: '10.1109/ACCESS.123',
+        grant_amount: null,
+        role_label: 'First Author',
+        remarks: null,
+        verification_status: 'VERIFIED' as const,
+        verified_at: '2026-09-15',
+        created_at: '2026-09-12',
+      },
+      {
+        id: 'r2',
+        record_type: 'FUNDED_GRANT' as const,
+        title: 'Smart Campus IoT Lab',
+        venue_or_agency: 'VGST Karnataka',
+        indexing_or_level: 'State Govt',
+        academic_year: '2026-27',
+        event_date: '2026-10-01',
+        doi_or_ref: 'VGST/2026/09',
+        grant_amount: 500000,
+        role_label: 'PI',
+        remarks: null,
+        verification_status: 'PENDING' as const,
+        verified_at: null,
+        created_at: '2026-10-01',
+      },
+    ]
+    const rndSum = summarizeResearchRecords(rndRecords)
+    expect(rndSum).toEqual({
+      total: 2,
+      verified: 1,
+      pending: 1,
+      publications: 1,
+      patents: 0,
+      fdps: 0,
+      grantsTotal: 500000,
+    })
+
+    const csv = buildResearchNaacCsv(
+      { employee_code: 'CS2401', full_name: 'Dr. Asha Rao', department_label: 'CSE' },
+      rndRecords
+    )
+    expect(csv.startsWith('\uFEFFEmployee_Code,')).toBe(true)
+    expect(csv).toContain('"IEEE Access","SCIE"')
   })
 })

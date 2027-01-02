@@ -98,7 +98,7 @@ export interface MarksAuditLogRow {
   created_at: string
 }
 
-export type StaffCategoryType = 'TEACHING' | 'NON_TEACHING'
+export type StaffCategoryType = 'TEACHING' | 'NON_TEACHING' | 'TECHNICAL_LAB' | 'ADMINISTRATIVE'
 
 export interface FacultyStaffDirectoryItem {
   id: string
@@ -106,6 +106,7 @@ export interface FacultyStaffDirectoryItem {
   full_name: string
   email: string | null
   phone: string | null
+  photo_url?: string | null
   designation: string
   department_label: string
   branch_label: string
@@ -119,6 +120,7 @@ export interface FacultyStaffDirectoryItem {
   staff_category: StaffCategoryType
   allocations_count: number
   exam_duties_count: number
+  rnd_count?: number
 }
 
 export interface Faculty360AllocationItem {
@@ -235,11 +237,40 @@ export interface Faculty360MentoringItem {
   status: string
 }
 
+
+export type ResearchRecordType =
+  | 'JOURNAL'
+  | 'CONFERENCE'
+  | 'PATENT'
+  | 'FUNDED_GRANT'
+  | 'BOOK_CHAPTER'
+  | 'FDP_WORKSHOP'
+  | 'PHD_GUIDANCE'
+  | 'AWARD'
+
+export interface Faculty360ResearchRecord {
+  id: string
+  record_type: ResearchRecordType
+  title: string
+  venue_or_agency: string | null
+  indexing_or_level: string | null
+  academic_year: string | null
+  event_date: string | null
+  doi_or_ref: string | null
+  grant_amount: number | null
+  role_label: string | null
+  remarks: string | null
+  verification_status: 'PENDING' | 'VERIFIED' | 'REJECTED'
+  verified_at: string | null
+  created_at: string
+}
+
 export interface FacultyStaff360Response {
   found: boolean
   reason?: string
   can_view_finance?: boolean
   can_view_coe?: boolean
+  can_verify_rnd?: boolean
   staff?: FacultyStaffDirectoryItem & {
     membership_status?: string | null
     joined_at?: string | null
@@ -259,4 +290,11 @@ export interface FacultyStaff360Response {
   remuneration_bills?: Faculty360RemunerationBill[]
   leave_logs?: Faculty360LeaveItem[]
   mentoring_plans?: Faculty360MentoringItem[]
+  research_records?: Faculty360ResearchRecord[]
+  rnd_summary?: {
+    total: number
+    verified: number
+    pending: number
+    grants_total: number
+  }
 }
