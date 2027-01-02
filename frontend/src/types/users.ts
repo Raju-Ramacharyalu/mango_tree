@@ -69,6 +69,7 @@ export interface StaffProfileRecord {
   branch_label: string | null
   is_evaluator: boolean
   is_active: boolean
+  staff_pin?: string | null
 }
 
 export interface AuditLogRecord {

@@ -513,7 +513,7 @@ export function FacultyStaff360Tab({
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                          Portal: {staff.has_portal_user ? 'Linked' : 'Not Linked'} · Vault PIN:{' '}
+                          Portal: {staff.has_portal_user ? 'Active (Linked)' : staff.has_pin ? 'Ready for 1st PIN Login' : 'PIN Missing'} · Vault PIN:{' '}
                           {staff.has_pin ? 'Configured' : 'Not Set'}
                         </span>
                       </div>
