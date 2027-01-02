@@ -433,6 +433,7 @@ export function FacultyPortalPage() {
       return (
         <FacultySelfServicePanel
           institutionId={activeInstitutionId}
+          institutionName={instName}
           academicYear={activeAcademicYear}
           faculty={fac}
           isPreviewMode={Boolean(activePreviewCode)}
@@ -1126,8 +1127,8 @@ export function FacultyPortalPage() {
                       <Award className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-[#1A1C4B] truncate">R&amp;D, FDPs &amp; Leave Requests</p>
-                      <p className="text-[10px] text-slate-600 truncate">Submit publications, workshops &amp; leaves to Principal Desk</p>
+                      <p className="text-xs font-extrabold text-[#1A1C4B] truncate">Payouts, 360° Appraisal, R&amp;D &amp; Leaves</p>
+                      <p className="text-[10px] text-slate-600 truncate">Track remuneration UTRs, print appraisal PDF, log R&amp;D &amp; leaves</p>
                     </div>
                   </div>
                   <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
@@ -1466,8 +1467,8 @@ export function FacultyPortalPage() {
                 <div className="flex items-center gap-2">
                   <Award className="h-4 w-4 text-purple-700 shrink-0" />
                   <div>
-                    <p className="text-xs font-extrabold text-purple-950">My R&amp;D, FDPs &amp; Leave Requests</p>
-                    <p className="text-[10px] text-purple-800">Submit papers, workshops &amp; leaves directly to Principal Desk</p>
+                    <p className="text-xs font-extrabold text-purple-950">My Payouts, 360° Appraisal, R&amp;D &amp; Leaves</p>
+                    <p className="text-[10px] text-purple-800">Track COE remuneration bills, print appraisal PDF, submit R&amp;D &amp; leaves</p>
                   </div>
                 </div>
                 <span className="text-xs font-bold text-purple-800 shrink-0">Open →</span>

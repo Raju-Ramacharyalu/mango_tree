@@ -36,13 +36,9 @@ import type {
   ResearchRecordType,
   StaffCategoryType,
 } from '@/types/analytics'
-import {
-  escapeHtml,
-  fetchInstitutionBranding,
-  openBrandedPrintWindow,
-  renderBrandedHeaderHtml,
-  signPrivateAssets,
-} from '@/modules/exams/printBranding'
+import { signPrivateAssets } from '@/modules/exams/printBranding'
+import { printFaculty360DossierPdf } from './faculty360Print'
+import { CampusRndRollupTab } from './CampusRndRollupTab'
 import { cn } from '@/utils/cn'
 import { FacultyPerformanceTab } from './FacultyPerformanceTab'
 import {
@@ -57,7 +53,7 @@ import {
   summarizeTeachingDelivery,
 } from './faculty360Helpers'
 
-type Faculty360Mode = 'DOSSIER' | 'PASS_RATES'
+type Faculty360Mode = 'DOSSIER' | 'CAMPUS_RND' | 'PASS_RATES'
 type DossierSection = 'TEACHING' | 'RND' | 'EXAMS' | 'REMUNERATION' | 'MENTORING_LEAVES'
 
 export function FacultyStaff360Tab({
@@ -296,148 +292,11 @@ export function FacultyStaff360Tab({
 
   const handlePrintDossier = async () => {
     if (!dossier?.found || !staff) return
-    const branding = await fetchInstitutionBranding(institutionId, institutionName)
-    const catMeta = STAFF_CATEGORY_BADGES[staff.staff_category] ?? STAFF_CATEGORY_BADGES.TEACHING
-
-    const allocRows = allocations
-      .map(
-        (a) => `<tr>
-          <td>${escapeHtml(a.academic_year)} (${escapeHtml(a.term)})</td>
-          <td><strong>${escapeHtml(a.course_code)}</strong> — ${escapeHtml(a.course_title)}</td>
-          <td>${escapeHtml(a.program_code)} · S${a.semester_number} · ${escapeHtml(a.section_name)}</td>
-          <td style="text-align:center">${a.sessions_logged} (${a.hours_logged}h)</td>
-          <td style="text-align:center">${a.lesson_topics_total > 0 ? `${a.lesson_topics_completed}/${a.lesson_topics_total}` : '—'}</td>
-          <td style="text-align:center">${escapeHtml(a.cie_status ?? '—')}</td>
-        </tr>`
-      )
-      .join('')
-
-    const rndRows = researchRecords
-      .filter((r) => r.verification_status !== 'REJECTED')
-      .map(
-        (r) => `<tr>
-          <td>${escapeHtml(RND_TYPE_META[r.record_type]?.label ?? r.record_type)}</td>
-          <td><strong>${escapeHtml(r.title)}</strong>${r.doi_or_ref ? `<br/><span style="color:#475569;font-size:9px">Ref: ${escapeHtml(r.doi_or_ref)}</span>` : ''}</td>
-          <td>${escapeHtml(r.venue_or_agency ?? '—')}</td>
-          <td style="text-align:center">${escapeHtml(r.indexing_or_level ?? '—')}</td>
-          <td style="text-align:center">${escapeHtml(r.academic_year ?? r.event_date ?? '—')}</td>
-          <td style="text-align:center">${escapeHtml(r.verification_status)}</td>
-        </tr>`
-      )
-      .join('')
-
-    const examSummaryHtml = `
-      <table style="width:100%;border-collapse:collapse;font-size:10px;margin-top:6px">
-        <thead>
-          <tr style="background:#f1f5f9">
-            <th style="border:1px solid #cbd5e1;padding:5px">IA QP Sets</th>
-            <th style="border:1px solid #cbd5e1;padding:5px">BOE / SEE Nominations</th>
-            <th style="border:1px solid #cbd5e1;padding:5px">Invigilation Duties</th>
-            <th style="border:1px solid #cbd5e1;padding:5px">Evaluation Duties</th>
-            <th style="border:1px solid #cbd5e1;padding:5px">Scripts Evaluated</th>
-            <th style="border:1px solid #cbd5e1;padding:5px">QBank Approved / Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:700">${iaDuties.length}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:700">${seeNominations.length}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:700">${invigDuties.length}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:700">${evalDuties.length}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:700">${totalScriptsEvaluated}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:700">${qbank.approved} / ${qbank.total}</td>
-          </tr>
-        </tbody>
-      </table>`
-
-    const remSectionHtml = dossier.can_view_finance
-      ? `<h3 style="margin:14px 0 4px;font-size:11px;text-transform:uppercase;color:#1e1b4b">Remuneration &amp; Settlements</h3>
-         <p style="font-size:10px;margin:0 0 6px;color:#334155">
-           Total Bills: <strong>${remMetrics.totalBills}</strong> · Net Payable: <strong>₹${remMetrics.totalNet.toLocaleString('en-IN')}</strong> · Paid: <strong>₹${remMetrics.paidNet.toLocaleString('en-IN')}</strong> · Pending: <strong>₹${remMetrics.pendingNet.toLocaleString('en-IN')}</strong>
-         </p>`
-      : ''
-
-    openBrandedPrintWindow({
-      title: `Faculty_Staff_360_${staff.employee_code}`,
-      landscape: false,
-      branding,
-      bodyHtml: `
-        ${renderBrandedHeaderHtml(
-          branding,
-          'FACULTY / STAFF 360° LONGITUDINAL DOSSIER',
-          `${staff.employee_code} · ${staff.designation} · ${staff.department_label}`
-        )}
-        <div style="margin:10px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:10.5px">
-          <div style="display:flex;align-items:center;gap:12px">
-            ${
-              signedStaffPhoto
-                ? `<img src="${escapeHtml(signedStaffPhoto)}" style="width:56px;height:68px;object-fit:cover;object-position:top;border-radius:6px;border:1px solid #cbd5e1" alt="" />`
-                : ''
-            }
-            <div>
-              <div style="font-size:14px;font-weight:800;color:#0f172a">${escapeHtml(staff.full_name)}</div>
-              <div style="margin-top:2px;color:#334155">
-                <strong>Employee ID:</strong> ${escapeHtml(staff.employee_code)} &nbsp;|&nbsp;
-                <strong>Category:</strong> ${escapeHtml(catMeta.label)} &nbsp;|&nbsp;
-                <strong>Status:</strong> ${staff.is_active ? 'ACTIVE' : 'INACTIVE'}
-              </div>
-              <div style="margin-top:2px;color:#475569">
-                <strong>Department:</strong> ${escapeHtml(staff.department_label)} &nbsp;|&nbsp;
-                <strong>Email:</strong> ${escapeHtml(staff.email || 'N/A')} &nbsp;|&nbsp;
-                <strong>Phone:</strong> ${escapeHtml(staff.phone || 'N/A')}
-              </div>
-            </div>
-          </div>
-          <div style="text-align:right;white-space:nowrap">
-            <div><strong>Sections Handled:</strong> ${teachMetrics.totalSections}</div>
-            <div><strong>R&amp;D / FDPs:</strong> ${rndMetrics.total} (${rndMetrics.verified} verified)</div>
-            <div><strong>Mentored Students:</strong> ${mentoring.length}</div>
-            <div><strong>Leave Days Recorded:</strong> ${leaveMetrics.totalDays}d (${leaveMetrics.entries})</div>
-          </div>
-        </div>
-
-        <h3 style="margin:12px 0 4px;font-size:11px;text-transform:uppercase;color:#1e1b4b">Teaching Load &amp; Academic Delivery (${allocations.length})</h3>
-        ${
-          allocations.length === 0
-            ? '<p style="font-size:10px;color:#64748b">No classroom section allocations recorded.</p>'
-            : `<table style="width:100%;border-collapse:collapse;font-size:10px">
-                <thead>
-                  <tr style="background:#f1f5f9">
-                    <th style="border:1px solid #cbd5e1;padding:5px;text-align:left">AY / Term</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px;text-align:left">Course</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px;text-align:left">Class</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px">Sessions (Hrs)</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px">Lesson Plan</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px">CIE</th>
-                  </tr>
-                </thead>
-                <tbody>${allocRows}</tbody>
-              </table>`
-        }
-
-        <h3 style="margin:14px 0 4px;font-size:11px;text-transform:uppercase;color:#1e1b4b">R&amp;D, Publications, Patents, Grants &amp; FDPs (${rndMetrics.total})</h3>
-        ${
-          rndMetrics.total === 0
-            ? '<p style="font-size:10px;color:#64748b">No R&amp;D or FDP records logged yet.</p>'
-            : `<table style="width:100%;border-collapse:collapse;font-size:10px">
-                <thead>
-                  <tr style="background:#f1f5f9">
-                    <th style="border:1px solid #cbd5e1;padding:5px;text-align:left">Type</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px;text-align:left">Title &amp; Reference</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px;text-align:left">Venue / Agency</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px">Index / Level</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px">AY / Date</th>
-                    <th style="border:1px solid #cbd5e1;padding:5px">Status</th>
-                  </tr>
-                </thead>
-                <tbody>${rndRows}</tbody>
-              </table>`
-        }
-
-        <h3 style="margin:14px 0 4px;font-size:11px;text-transform:uppercase;color:#1e1b4b">Examination &amp; COE Track Record</h3>
-        ${examSummaryHtml}
-        ${remSectionHtml}
-      `,
+    await printFaculty360DossierPdf({
+      institutionId,
+      institutionName,
+      dossier,
+      signedPhotoUrl: signedStaffPhoto,
     })
   }
 
@@ -458,6 +317,19 @@ export function FacultyStaff360Tab({
           >
             <Users className="h-3.5 w-3.5" />
             Faculty / Staff 360° Dossier
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('CAMPUS_RND')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition',
+              mode === 'CAMPUS_RND'
+                ? 'bg-[#1A1C4B] text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            )}
+          >
+            <Award className="h-3.5 w-3.5" />
+            Campus R&amp;D &amp; IQAC
           </button>
           <button
             type="button"
@@ -490,7 +362,14 @@ export function FacultyStaff360Tab({
         </div>
       </div>
 
-      {mode === 'PASS_RATES' ? (
+      {mode === 'CAMPUS_RND' ? (
+        <CampusRndRollupTab
+          institutionId={institutionId}
+          institutionName={institutionName}
+          directory={directory}
+          onSelectFaculty={(query) => openDossierFor(query)}
+        />
+      ) : mode === 'PASS_RATES' ? (
         <FacultyPerformanceTab
           institutionId={institutionId}
           cycle={cycle}

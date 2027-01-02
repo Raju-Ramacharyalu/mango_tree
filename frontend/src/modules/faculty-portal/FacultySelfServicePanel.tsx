@@ -3,24 +3,36 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Award,
+  BookOpen,
   CalendarClock,
   CheckCircle2,
   ChevronLeft,
+  ClipboardCheck,
+  Lock,
   Plus,
+  Printer,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
 import type { FacultyProfileSummary } from '@/types/facultyPortal'
-import type { Faculty360ResearchRecord, ResearchRecordType } from '@/types/analytics'
+import type {
+  Faculty360ResearchRecord,
+  FacultyStaff360Response,
+  ResearchRecordType,
+} from '@/types/analytics'
 import type { LeaveType } from '@/types/governance'
 import {
   RND_TYPE_META,
   computeLeaveDaysInclusive,
   summarizeLeaveLogs,
+  summarizeRemunerationBills,
   summarizeResearchRecords,
+  summarizeTeachingDelivery,
 } from '@/modules/analytics/faculty360Helpers'
+import { printFaculty360DossierPdf } from '@/modules/analytics/faculty360Print'
 import { cn } from '@/utils/cn'
 
 interface LeaveRow {
@@ -44,12 +56,14 @@ const LEAVE_TYPES: Array<{ value: LeaveType; label: string }> = [
 
 export function FacultySelfServicePanel({
   institutionId,
+  institutionName,
   academicYear,
   faculty,
   isPreviewMode,
   onBack,
 }: {
   institutionId: string
+  institutionName: string
   academicYear: string
   faculty: FacultyProfileSummary
   isPreviewMode: boolean
@@ -58,7 +72,7 @@ export function FacultySelfServicePanel({
   const queryClient = useQueryClient()
   const session = useAppStore((s) => s.session)
 
-  const [tab, setTab] = useState<'RND' | 'LEAVES'>('RND')
+  const [tab, setTab] = useState<'PORTFOLIO' | 'RND' | 'LEAVES'>('PORTFOLIO')
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -80,6 +94,19 @@ export function FacultySelfServicePanel({
   const [leaveEnd, setLeaveEnd] = useState(() => new Date().toISOString().slice(0, 10))
   const [leaveType, setLeaveType] = useState<LeaveType>('CASUAL')
   const [leaveReason, setLeaveReason] = useState('')
+
+  const { data: selfDossier, isLoading: loadingDossier } = useQuery<FacultyStaff360Response>({
+    queryKey: ['faculty_self_360_dossier', institutionId, faculty.id],
+    enabled: Boolean(institutionId && faculty.id),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_faculty_staff_360_profile', {
+        p_institution_id: institutionId,
+        p_query: faculty.id,
+      })
+      if (error) throw error
+      return data as FacultyStaff360Response
+    },
+  })
 
   const { data: rndRecords = [], isLoading: loadingRnd } = useQuery<Faculty360ResearchRecord[]>({
     queryKey: ['faculty_self_rnd', institutionId, faculty.id],
@@ -115,6 +142,26 @@ export function FacultySelfServicePanel({
   const rndSummary = useMemo(() => summarizeResearchRecords(rndRecords), [rndRecords])
   const leaveSummary = useMemo(() => summarizeLeaveLogs(leaveRows), [leaveRows])
   const requestedDays = computeLeaveDaysInclusive(leaveStart, leaveEnd)
+
+  const remBills = selfDossier?.remuneration_bills ?? []
+  const allocations = selfDossier?.allocations ?? []
+  const invigCount = (selfDossier?.invigilation_duties ?? []).length
+  const evalCount = (selfDossier?.evaluation_duties ?? []).length
+  const scriptsCount = (selfDossier?.evaluation_duties ?? []).reduce(
+    (s, d) => s + Number(d.assigned_scripts_count || 0),
+    0
+  )
+  const qbank = selfDossier?.qbank_summary ?? { total: 0, approved: 0, submitted: 0, courses_count: 0 }
+  const remMetrics = useMemo(() => summarizeRemunerationBills(remBills), [remBills])
+  const teachMetrics = useMemo(() => summarizeTeachingDelivery(allocations), [allocations])
+
+  const refreshSelfCaches = () => {
+    queryClient.invalidateQueries({ queryKey: ['faculty_self_rnd', institutionId, faculty.id] })
+    queryClient.invalidateQueries({ queryKey: ['faculty_self_leaves', institutionId, faculty.id] })
+    queryClient.invalidateQueries({ queryKey: ['faculty_self_360_dossier', institutionId, faculty.id] })
+    queryClient.invalidateQueries({ queryKey: ['principal_office_brief', institutionId] })
+    queryClient.invalidateQueries({ queryKey: ['campus_rnd_rollup', institutionId] })
+  }
 
   const submitRndMutation = useMutation({
     mutationFn: async () => {
@@ -152,8 +199,7 @@ export function FacultySelfServicePanel({
       setRndDoi('')
       setRndGrant('')
       setRndRole('')
-      queryClient.invalidateQueries({ queryKey: ['faculty_self_rnd', institutionId, faculty.id] })
-      queryClient.invalidateQueries({ queryKey: ['principal_office_brief', institutionId] })
+      refreshSelfCaches()
     },
     onError: (e) => setErrorMsg(e instanceof Error ? e.message : 'Could not submit R&D entry'),
   })
@@ -168,10 +214,7 @@ export function FacultySelfServicePanel({
         .eq('staff_profile_id', faculty.id)
       if (error) throw error
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['faculty_self_rnd', institutionId, faculty.id] })
-      queryClient.invalidateQueries({ queryKey: ['principal_office_brief', institutionId] })
-    },
+    onSuccess: () => refreshSelfCaches(),
     onError: (e) => setErrorMsg(e instanceof Error ? e.message : 'Could not remove pending entry'),
   })
 
@@ -196,8 +239,7 @@ export function FacultySelfServicePanel({
       setNotice('Leave request submitted to Principal Office Desk for approval.')
       setLeaveFormOpen(false)
       setLeaveReason('')
-      queryClient.invalidateQueries({ queryKey: ['faculty_self_leaves', institutionId, faculty.id] })
-      queryClient.invalidateQueries({ queryKey: ['principal_office_brief', institutionId] })
+      refreshSelfCaches()
     },
     onError: (e) => setErrorMsg(e instanceof Error ? e.message : 'Could not submit leave request'),
   })
@@ -214,11 +256,20 @@ export function FacultySelfServicePanel({
     },
     onSuccess: () => {
       setNotice('Pending leave request withdrawn.')
-      queryClient.invalidateQueries({ queryKey: ['faculty_self_leaves', institutionId, faculty.id] })
-      queryClient.invalidateQueries({ queryKey: ['principal_office_brief', institutionId] })
+      refreshSelfCaches()
     },
     onError: (e) => setErrorMsg(e instanceof Error ? e.message : 'Could not withdraw leave request'),
   })
+
+  const handlePrintAppraisalPdf = async () => {
+    if (!selfDossier?.found) return
+    await printFaculty360DossierPdf({
+      institutionId,
+      institutionName,
+      dossier: selfDossier,
+      reportTitle: 'FACULTY 360° SELF-APPRAISAL & CONTRIBUTION PORTFOLIO',
+    })
+  }
 
   return (
     <div className="space-y-4 text-xs">
@@ -237,7 +288,7 @@ export function FacultySelfServicePanel({
 
       {isPreviewMode && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-amber-900">
-          <strong>Admin Preview Active:</strong> Viewing self-service records for{' '}
+          <strong>Admin Preview Active:</strong> Viewing portfolio &amp; self-service records for{' '}
           <strong>{faculty.full_name}</strong> ({faculty.employee_code}).
         </div>
       )}
@@ -258,8 +309,19 @@ export function FacultySelfServicePanel({
         </div>
       )}
 
-      {/* Pill Switcher */}
-      <div className="inline-flex rounded-xl border border-amber-200 bg-white p-1 shadow-xs">
+      {/* 3-Tab Pill Switcher */}
+      <div className="inline-flex flex-wrap rounded-xl border border-amber-200 bg-white p-1 shadow-xs gap-1">
+        <button
+          type="button"
+          onClick={() => setTab('PORTFOLIO')}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-bold transition',
+            tab === 'PORTFOLIO' ? 'bg-[#1A1C4B] text-white' : 'text-slate-600 hover:bg-amber-50'
+          )}
+        >
+          <Wallet className="h-3.5 w-3.5" />
+          Payouts &amp; 360° Appraisal ({remBills.length})
+        </button>
         <button
           type="button"
           onClick={() => setTab('RND')}
@@ -284,7 +346,223 @@ export function FacultySelfServicePanel({
         </button>
       </div>
 
-      {/* TAB 1: MY R&D, PUBLICATIONS & FDPs */}
+      {/* TAB 1: PAYOUTS & 360° ANNUAL APPRAISAL PORTFOLIO */}
+      {tab === 'PORTFOLIO' && (
+        <div className="space-y-4">
+          {loadingDossier ? (
+            <div className="rounded-2xl border border-amber-200/80 bg-white p-8 text-center text-slate-500">
+              Compiling your remuneration settlements &amp; 360° appraisal summary...
+            </div>
+          ) : (
+            <>
+              {/* Appraisal Hero Banner */}
+              <div className="rounded-2xl border border-amber-200/80 bg-white p-4 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#1A1C4B]">
+                      My COE Remuneration &amp; 360° Appraisal Portfolio
+                    </h2>
+                    <p className="text-[11px] text-slate-600">
+                      Track your valuation/invigilation bill settlements and print your official institutional 360° appraisal dossier.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!selfDossier?.found}
+                    onClick={() => void handlePrintAppraisalPdf()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1A1C4B] px-3.5 py-2 font-bold text-white hover:bg-indigo-900 disabled:opacity-40 shrink-0"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-amber-300" />
+                    Print 360° Appraisal PDF
+                  </button>
+                </div>
+
+                {/* KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3">
+                    <p className="text-[10px] font-bold uppercase text-emerald-700">Settled / Paid</p>
+                    <p className="text-lg font-extrabold text-emerald-950 mt-0.5">
+                      {selfDossier?.can_view_finance
+                        ? `₹${remMetrics.paidNet.toLocaleString('en-IN')}`
+                        : '—'}
+                    </p>
+                    <p className="text-[10px] text-emerald-700">
+                      of ₹{remMetrics.totalNet.toLocaleString('en-IN')} billed
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-3">
+                    <p className="text-[10px] font-bold uppercase text-amber-800">Pending Settlement</p>
+                    <p className="text-lg font-extrabold text-amber-950 mt-0.5">
+                      {selfDossier?.can_view_finance
+                        ? `₹${remMetrics.pendingNet.toLocaleString('en-IN')}`
+                        : '—'}
+                    </p>
+                    <p className="text-[10px] text-amber-800">{remMetrics.totalBills} total bill(s)</p>
+                  </div>
+                  <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3">
+                    <p className="text-[10px] font-bold uppercase text-indigo-700">Teaching &amp; Hours</p>
+                    <p className="text-lg font-extrabold text-indigo-950 mt-0.5">
+                      {teachMetrics.totalSections} Sec · {teachMetrics.totalHours}h
+                    </p>
+                    <p className="text-[10px] text-indigo-700">
+                      {teachMetrics.cieApprovedCount} CIE approved
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-purple-50/70 border border-purple-200 p-3">
+                    <p className="text-[10px] font-bold uppercase text-purple-800">R&amp;D &amp; COE Duties</p>
+                    <p className="text-lg font-extrabold text-purple-950 mt-0.5">
+                      {rndSummary.verified} R&amp;D · {invigCount + evalCount} Duties
+                    </p>
+                    <p className="text-[10px] text-purple-700">
+                      {scriptsCount} scripts · {qbank.approved}/{qbank.total} QBank
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Remuneration Bill Settlement Ledger */}
+              <div className="rounded-2xl border border-amber-200/80 bg-white overflow-hidden shadow-xs">
+                <div className="px-4 py-3 bg-[#FFFBF2] border-b border-amber-200/70 flex items-center justify-between">
+                  <span className="font-extrabold text-[#1A1C4B] inline-flex items-center gap-1.5">
+                    <Wallet className="h-4 w-4 text-amber-700" />
+                    My Exam &amp; Duty Remuneration Bills ({remBills.length})
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    Generated → COE Verified → Finance Approved → Paid
+                  </span>
+                </div>
+
+                {!selfDossier?.can_view_finance ? (
+                  <div className="p-8 text-center text-slate-500 space-y-1.5">
+                    <Lock className="h-5 w-5 text-slate-400 mx-auto" />
+                    <p className="font-semibold text-slate-700">Portal Account Link Required</p>
+                    <p className="text-[11px]">
+                      Sign in with your own Faculty ID &amp; 4-digit PIN at <strong>/faculty</strong> to view your personal bank settlement &amp; remuneration bills.
+                    </p>
+                  </div>
+                ) : remBills.length === 0 ? (
+                  <div className="p-8 text-center text-slate-500">
+                    No exam remuneration bills have been generated for <strong>{faculty.employee_code}</strong> yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th className="px-3.5 py-2.5">Bill #</th>
+                          <th className="px-3.5 py-2.5">Exam Cycle</th>
+                          <th className="px-3.5 py-2.5 text-right">Gross</th>
+                          <th className="px-3.5 py-2.5 text-right">TA/DA</th>
+                          <th className="px-3.5 py-2.5 text-right">Net Payable</th>
+                          <th className="px-3.5 py-2.5 text-center">Status</th>
+                          <th className="px-3.5 py-2.5">UTR / Settlement Ref</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {remBills.map((b) => (
+                          <tr key={b.id} className="hover:bg-slate-50">
+                            <td className="px-3.5 py-2.5 font-mono font-bold text-indigo-900">{b.bill_number}</td>
+                            <td className="px-3.5 py-2.5 text-slate-700">{b.cycle_code}</td>
+                            <td className="px-3.5 py-2.5 text-right font-mono">
+                              ₹{Number(b.gross_amount).toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-mono">
+                              ₹{Number(b.allowance_amount).toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-mono font-bold text-slate-900">
+                              ₹{Number(b.net_payable).toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-center">
+                              <span
+                                className={cn(
+                                  'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                                  b.status === 'PAID'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : b.status === 'FINANCE_APPROVED'
+                                      ? 'bg-sky-100 text-sky-800'
+                                      : b.status === 'COE_VERIFIED'
+                                        ? 'bg-indigo-100 text-indigo-800'
+                                        : 'bg-amber-100 text-amber-900'
+                                )}
+                              >
+                                {b.status.replace(/_/g, ' ')}
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-slate-600">
+                              {b.payment_reference || b.settlement_batch_code || 'Awaiting payout'}
+                              {b.paid_at ? ` · ${b.paid_at.slice(0, 10)}` : ''}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Longitudinal Teaching & Duties Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+                  <p className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                    <BookOpen className="h-4 w-4 text-indigo-600" /> Longitudinal Teaching History ({allocations.length})
+                  </p>
+                  {allocations.length === 0 ? (
+                    <p className="text-slate-400">No section allocations recorded yet.</p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                      {allocations.slice(0, 8).map((a) => (
+                        <div key={a.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                          <div className="min-w-0">
+                            <p className="font-mono font-bold text-indigo-900 truncate">
+                              {a.course_code} · {a.program_code} S{a.semester_number} {a.section_name}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              {a.academic_year} ({a.term}) · {a.sessions_logged} sess ({a.hours_logged}h)
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                            {a.cie_status ?? 'Active'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+                  <p className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                    <ClipboardCheck className="h-4 w-4 text-amber-600" /> Appraisal Evidence Snapshot
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-slate-50 p-2.5">
+                      <p className="text-slate-500">Invigilation Duties</p>
+                      <p className="text-base font-extrabold text-slate-900">{invigCount}</p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2.5">
+                      <p className="text-slate-500">Scripts Evaluated</p>
+                      <p className="text-base font-extrabold text-slate-900">{scriptsCount}</p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2.5">
+                      <p className="text-slate-500">QBank Approved</p>
+                      <p className="text-base font-extrabold text-slate-900">
+                        {qbank.approved} / {qbank.total}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2.5">
+                      <p className="text-slate-500">Mentored Students</p>
+                      <p className="text-base font-extrabold text-slate-900">
+                        {(selfDossier?.mentoring_plans ?? []).length}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: MY R&D, PUBLICATIONS & FDPs */}
       {tab === 'RND' && (
         <div className="rounded-2xl border border-amber-200/80 bg-white overflow-hidden shadow-xs">
           <div className="px-4 py-3 bg-[#FFFBF2] border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2">
@@ -500,7 +778,7 @@ export function FacultySelfServicePanel({
         </div>
       )}
 
-      {/* TAB 2: MY LEAVE REQUESTS */}
+      {/* TAB 3: MY LEAVE REQUESTS */}
       {tab === 'LEAVES' && (
         <div className="rounded-2xl border border-amber-200/80 bg-white overflow-hidden shadow-xs">
           <div className="px-4 py-3 bg-[#FFFBF2] border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2">
