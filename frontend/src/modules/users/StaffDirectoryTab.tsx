@@ -5,14 +5,18 @@ import {
   Camera,
   CheckCircle2,
   Copy,
+  CreditCard,
   Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
   KeyRound,
+  Layers,
+  PenLine,
   Pencil,
   Plus,
   Power,
+  Printer,
   RefreshCw,
   Search,
   Upload,
@@ -20,6 +24,8 @@ import {
   X,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
+import { useAppStore } from '@/app/useAppStore'
+import { useInstitutionPolicy } from '@/services/institutionPolicy'
 import { PRIVATE_ASSETS_BUCKET, signPrivateAssets } from '@/modules/exams/printBranding'
 import type { StaffProfileRecord } from '@/types/users'
 import {
@@ -32,6 +38,12 @@ import {
   sanitizeStaffPinInput,
   type StaffCategoryCode,
 } from './staffPinHelpers'
+import {
+  groupStaffIdCards,
+  paginateStaffIdCardsForA4,
+  printStaffIdCardsGrid,
+  type StaffIdCardPayload,
+} from './staffIdCardEngine'
 
 interface StaffDirectoryTabProps {
   institutionId: string
@@ -40,6 +52,8 @@ interface StaffDirectoryTabProps {
 
 export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTabProps) {
   const queryClient = useQueryClient()
+  const activeAcademicYear = useAppStore((s) => s.activeAcademicYear)
+  const { data: instPolicy } = useInstitutionPolicy(institutionId)
   const csvInputRef = useRef<HTMLInputElement | null>(null)
   const photoInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -51,6 +65,16 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
+
+  // Staff ID Card Print Studio state
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
+  const [idModalOpen, setIdModalOpen] = useState(false)
+  const [idSplitByGroup, setIdSplitByGroup] = useState(true)
+  const [idIncludeSig, setIdIncludeSig] = useState(true)
+  const [idSigLabel, setIdSigLabel] = useState('Principal')
+  const [idFooterDomain, setIdFooterDomain] = useState('')
+  const [idValidity, setIdValidity] = useState(() => (activeAcademicYear ? `AY ${activeAcademicYear}` : ''))
+  const [isPrintingIds, setIsPrintingIds] = useState(false)
 
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({})
 
@@ -70,6 +94,12 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
   const [photoPreview, setPhotoPreview] = useState<string | null>(null)
   const [existingPhotoPath, setExistingPhotoPath] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (instPolicy?.website_domain && !idFooterDomain) {
+      setIdFooterDomain(instPolicy.website_domain)
+    }
+  }, [instPolicy?.website_domain, idFooterDomain])
 
   const { data: staff = [], isLoading } = useQuery({
     queryKey: ['staff-profiles', institutionId],
@@ -399,6 +429,68 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
     })
   }, [staff, catFilter, deptFilter, search])
 
+  const selectedStaffRows = useMemo(
+    () => staff.filter((s) => Boolean(selectedIds[s.id])),
+    [staff, selectedIds]
+  )
+
+  const idPrintTargetRows = useMemo(
+    () => (selectedStaffRows.length > 0 ? selectedStaffRows : filtered.filter((s) => s.is_active)),
+    [selectedStaffRows, filtered]
+  )
+
+  const idGroupBatches = useMemo(() => groupStaffIdCards(idPrintTargetRows), [idPrintTargetRows])
+  const idPagesEstimate = useMemo(
+    () =>
+      paginateStaffIdCardsForA4(idPrintTargetRows, {
+        splitByGroup: idSplitByGroup && idGroupBatches.length > 1,
+      }).length,
+    [idPrintTargetRows, idSplitByGroup, idGroupBatches.length]
+  )
+  const idPhotosLinkedCount = useMemo(
+    () => idPrintTargetRows.filter((s) => Boolean(s.photo_url?.trim())).length,
+    [idPrintTargetRows]
+  )
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((s) => Boolean(selectedIds[s.id]))
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = { ...prev }
+        for (const s of filtered) delete next[s.id]
+        return next
+      })
+    } else {
+      setSelectedIds((prev) => {
+        const next = { ...prev }
+        for (const s of filtered) next[s.id] = true
+        return next
+      })
+    }
+  }
+
+  const handlePrintStaffIds = async (rows: StaffIdCardPayload[], single = false) => {
+    if (rows.length === 0) return
+    setIsPrintingIds(true)
+    try {
+      await printStaffIdCardsGrid({
+        institutionId,
+        cards: rows,
+        splitByGroup: single ? false : idSplitByGroup,
+        includeSignature: idIncludeSig,
+        signatoryLabel: idSigLabel,
+        footerDomain: idFooterDomain,
+        validityLabel: idValidity,
+        categoryFilter: catFilter,
+        deptFilter,
+      })
+    } finally {
+      setIsPrintingIds(false)
+    }
+  }
+
   const handleCopyPin = (row: StaffProfileRecord) => {
     const pin = (row.staff_pin ?? '').trim()
     if (!pin) return
@@ -434,32 +526,52 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
       )}
 
       {/* Category Summary Pills */}
-      <div className="flex flex-wrap gap-2 text-xs">
-        <button
-          type="button"
-          onClick={() => setCatFilter('ALL')}
-          className={`rounded-full border px-3 py-1 font-semibold transition ${
-            catFilter === 'ALL'
-              ? 'bg-[#1A1C4B] text-white border-[#1A1C4B]'
-              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-          }`}
-        >
-          All Active ({categoryCounts.TEACHING + categoryCounts.TECHNICAL_LAB + categoryCounts.ADMINISTRATIVE + categoryCounts.NON_TEACHING})
-        </button>
-        {STAFF_CATEGORY_OPTIONS.map((opt) => (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap gap-2">
           <button
-            key={opt.value}
             type="button"
-            onClick={() => setCatFilter(opt.value)}
+            onClick={() => setCatFilter('ALL')}
             className={`rounded-full border px-3 py-1 font-semibold transition ${
-              catFilter === opt.value
+              catFilter === 'ALL'
                 ? 'bg-[#1A1C4B] text-white border-[#1A1C4B]'
                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
             }`}
           >
-            {opt.label} ({categoryCounts[opt.value]})
+            All Active (
+            {categoryCounts.TEACHING +
+              categoryCounts.TECHNICAL_LAB +
+              categoryCounts.ADMINISTRATIVE +
+              categoryCounts.NON_TEACHING}
+            )
           </button>
-        ))}
+          {STAFF_CATEGORY_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setCatFilter(opt.value)}
+              className={`rounded-full border px-3 py-1 font-semibold transition ${
+                catFilter === opt.value
+                  ? 'bg-[#1A1C4B] text-white border-[#1A1C4B]'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              {opt.label} ({categoryCounts[opt.value]})
+            </button>
+          ))}
+        </div>
+
+        {selectedStaffRows.length > 0 && (
+          <div className="inline-flex items-center gap-2 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-indigo-900 font-semibold">
+            <span>{selectedStaffRows.length} selected for ID batch</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds({})}
+              className="text-indigo-700 hover:underline"
+            >
+              Clear
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="bg-white rounded-lg border border-slate-200 shadow-xs">
@@ -504,12 +616,22 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
               />
               <button
                 type="button"
+                disabled={idPrintTargetRows.length === 0}
+                onClick={() => setIdModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#1A1C4B] hover:bg-indigo-900 text-white text-xs font-semibold disabled:opacity-40"
+                title="Open 12-Up A4 Staff ID Card Print Studio (48x68mm Portrait)"
+              >
+                <CreditCard className="h-3.5 w-3.5 text-amber-300" />
+                Print ID Cards ({idPrintTargetRows.length})
+              </button>
+              <button
+                type="button"
                 onClick={handleDownloadBulkTemplate}
                 className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
                 title="Download CSV template for Non-Teaching, Lab & Teaching bulk import"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-                Staff CSV Template
+                CSV Template
               </button>
               <button
                 type="button"
@@ -518,7 +640,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                 className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-900 disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {bulkBusy ? 'Importing...' : 'Bulk Import Staff'}
+                {bulkBusy ? 'Importing...' : 'Bulk Import'}
               </button>
               <button
                 type="button"
@@ -546,7 +668,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export PIN CSV
+                PIN CSV
               </button>
               <button
                 type="button"
@@ -571,6 +693,17 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
                 <tr>
+                  {canManage && (
+                    <th className="px-3 py-3 w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all filtered staff for ID printing"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAllFiltered}
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                    </th>
+                  )}
                   <th className="px-4 py-3">Staff Code</th>
                   <th className="px-4 py-3">Name &amp; Contact</th>
                   <th className="px-4 py-3">Category &amp; Designation</th>
@@ -588,8 +721,27 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                   const cat = normalizeStaffCategory(s.staff_category, s.designation)
                   const catMeta = STAFF_CATEGORY_OPTIONS.find((o) => o.value === cat) ?? STAFF_CATEGORY_OPTIONS[0]
                   const avatarUrl = photoUrls[s.id]
+                  const isChecked = Boolean(selectedIds[s.id])
                   return (
-                    <tr key={s.id} className="hover:bg-slate-50">
+                    <tr key={s.id} className={isChecked ? 'bg-indigo-50/40' : 'hover:bg-slate-50'}>
+                      {canManage && (
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${s.employee_code}`}
+                            checked={isChecked}
+                            onChange={() =>
+                              setSelectedIds((prev) => {
+                                const next = { ...prev }
+                                if (next[s.id]) delete next[s.id]
+                                else next[s.id] = true
+                                return next
+                              })
+                            }
+                            className="rounded border-slate-300 text-indigo-600"
+                          />
+                        </td>
+                      )}
                       <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">{s.employee_code}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5">
@@ -692,6 +844,15 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                         <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                           <button
                             type="button"
+                            disabled={isPrintingIds}
+                            onClick={() => void handlePrintStaffIds([s], true)}
+                            className="p-1.5 rounded text-indigo-700 hover:bg-indigo-50"
+                            title="Print Single 48×68mm Staff ID Card"
+                          >
+                            <CreditCard className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEdit(s)}
                             className="p-1.5 rounded text-slate-600 hover:bg-slate-100"
                             title="Edit Staff Profile & Photo"
@@ -717,6 +878,135 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
         )}
       </div>
 
+      {/* 12-Up Staff ID Card Print Studio Modal */}
+      {idModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-lg w-full max-w-lg my-4">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CreditCard className="h-4 w-4 text-indigo-600" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  12-Up Faculty &amp; Staff ID Card Studio (48×68mm A4)
+                </h2>
+              </div>
+              <button type="button" onClick={() => setIdModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <div className="rounded-lg bg-indigo-50/70 border border-indigo-200 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold text-indigo-950">
+                    {selectedStaffRows.length > 0
+                      ? `Printing ${idPrintTargetRows.length} Selected Staff Profile(s)`
+                      : `Printing All ${idPrintTargetRows.length} Active Filtered Staff`}
+                  </p>
+                  <p className="text-[11px] text-indigo-800 mt-0.5">
+                    {idPagesEstimate} A4 portrait {idPagesEstimate === 1 ? 'sheet' : 'sheets'} (3×4 grid) ·{' '}
+                    {idPhotosLinkedCount}/{idPrintTargetRows.length} passport photos linked
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#1A1C4B] text-amber-300 px-2.5 py-1 text-[10px] font-bold">
+                  {idGroupBatches.length} Group(s)
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={idSplitByGroup}
+                    onChange={(e) => setIdSplitByGroup(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                  Start each Staff Category / Department on a fresh A4 sheet (easier distribution)
+                </label>
+                <label className="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={idIncludeSig}
+                    onChange={(e) => setIdIncludeSig(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  <PenLine className="h-3.5 w-3.5 text-indigo-600" />
+                  Attach Principal Digital Signature on cards
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Signatory Label</label>
+                  <input
+                    value={idSigLabel}
+                    onChange={(e) => setIdSigLabel(e.target.value)}
+                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Footer Website</label>
+                  <input
+                    value={idFooterDomain}
+                    onChange={(e) => setIdFooterDomain(e.target.value)}
+                    placeholder="institution.edu"
+                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Validity Tag (Optional)</label>
+                  <input
+                    value={idValidity}
+                    onChange={(e) => setIdValidity(e.target.value)}
+                    placeholder="e.g., AY 2026-27"
+                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <span className="rounded px-2 py-0.5 text-[10px] font-bold text-white" style={{ background: '#17A2B8' }}>
+                  FACULTY
+                </span>
+                <span className="rounded px-2 py-0.5 text-[10px] font-bold text-white" style={{ background: '#0D9488' }}>
+                  TECH / LAB
+                </span>
+                <span className="rounded px-2 py-0.5 text-[10px] font-bold text-white" style={{ background: '#B45309' }}>
+                  ADMIN / OFFICE
+                </span>
+                <span className="rounded px-2 py-0.5 text-[10px] font-bold text-white" style={{ background: '#475569' }}>
+                  SUPPORT STAFF
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIdModalOpen(false)}
+                  className="px-4 py-2 rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isPrintingIds || idPrintTargetRows.length === 0}
+                  onClick={async () => {
+                    await handlePrintStaffIds(idPrintTargetRows, false)
+                    setIdModalOpen(false)
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#1A1C4B] hover:bg-indigo-900 text-white font-semibold disabled:opacity-40"
+                >
+                  <Printer className="h-3.5 w-3.5 text-amber-300" />
+                  {isPrintingIds
+                    ? 'Signing Staff Photos...'
+                    : `Print / Save PDF (${idPrintTargetRows.length} Cards · ${idPagesEstimate} A4)`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Staff Profile Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-xl border border-slate-200 shadow-lg w-full max-w-lg my-4">
@@ -740,7 +1030,7 @@ export function StaffDirectoryTab({ institutionId, canManage }: StaffDirectoryTa
                 </div>
                 <div className="space-y-1.5 text-xs">
                   <p className="font-semibold text-slate-800">Staff Passport Photo</p>
-                  <p className="text-slate-500">Shown in Staff Directory, Faculty / Staff 360° &amp; A4 Dossier PDF.</p>
+                  <p className="text-slate-500">Shown on 12-Up Staff ID Cards, Staff Directory &amp; 360° Dossier.</p>
                   <input
                     ref={photoInputRef}
                     type="file"
