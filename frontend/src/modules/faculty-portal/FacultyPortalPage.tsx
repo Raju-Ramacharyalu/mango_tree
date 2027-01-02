@@ -25,6 +25,7 @@ import {
   Layers,
   LogOut,
   Award,
+  Camera,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -61,6 +62,8 @@ function FacultyPanelFallback() {
 import { cn } from '@/utils/cn'
 import { AcademicCalendarBanner, type CalendarBannerAction } from '@/modules/academics/AcademicCalendarBanner'
 import { PortalCircularsFeed } from '@/modules/principal-desk/PortalCircularsFeed'
+import { signPrivateAssets } from '@/modules/exams/printBranding'
+import { FacultyPhotoUploadModal } from './FacultyPhotoUploadModal'
 import { resolveCohortScope } from '@/modules/academics/calendarHelpers'
 
 type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements' | 'qbank' | 'self_service'
@@ -94,6 +97,8 @@ export function FacultyPortalPage() {
   const [activePreviewCode, setActivePreviewCode] = useState('')
   const [isDesktopViewport, setIsDesktopViewport] = useState(() => window.innerWidth >= 768)
   const [forceMobilePreview, setForceMobilePreview] = useState(false)
+  const [photoModalOpen, setPhotoModalOpen] = useState(false)
+  const [photoToast, setPhotoToast] = useState<string | null>(null)
 
   useEffect(() => {
     const onResize = () => setIsDesktopViewport(window.innerWidth >= 768)
@@ -142,6 +147,23 @@ export function FacultyPortalPage() {
       })
       if (rpcErr) throw rpcErr
       return data as FacultyPortalSnapshot
+    },
+  })
+
+  const { data: signedFacultyPhotoUrl = null, refetch: refetchFacultyPhoto } = useQuery<string | null>({
+    queryKey: ['faculty_self_photo', activeInstitutionId, snapshot?.faculty?.id],
+    enabled: context === 'INSTITUTION' && Boolean(activeInstitutionId && snapshot?.faculty?.id),
+    staleTime: 120_000,
+    queryFn: async () => {
+      const { data: row } = await supabase
+        .from('staff_profiles')
+        .select('photo_url')
+        .eq('id', snapshot!.faculty!.id)
+        .maybeSingle()
+      const path = (row?.photo_url as string | null)?.trim()
+      if (!path) return null
+      const map = await signPrivateAssets([path], 600)
+      return map.get(path) ?? null
     },
   })
 
@@ -1032,9 +1054,25 @@ export function FacultyPortalPage() {
               <>
                 <div className="rounded-3xl bg-white border border-amber-200/80 shadow-md shadow-[#1A1C4B]/5 p-4 space-y-3">
                   <div className="flex items-center gap-3">
-                    <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center font-extrabold text-xl shrink-0 shadow-sm">
-                      {firstInitial}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPhotoModalOpen(true)}
+                      title="Upload or change your profile photo"
+                      className="relative h-14 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center font-extrabold text-xl shrink-0 shadow-sm overflow-hidden group ring-2 ring-amber-200"
+                    >
+                      {signedFacultyPhotoUrl ? (
+                        <img
+                          src={signedFacultyPhotoUrl}
+                          alt={fac.full_name}
+                          className="h-full w-full object-cover object-top"
+                        />
+                      ) : (
+                        firstInitial
+                      )}
+                      <span className="absolute bottom-0 inset-x-0 bg-[#1A1C4B]/80 text-[9px] font-bold text-amber-200 py-0.5 flex items-center justify-center gap-0.5">
+                        <Camera className="h-2.5 w-2.5" />
+                      </span>
+                    </button>
                     <div className="min-w-0">
                       <p className="text-sm font-extrabold text-[#1A1C4B] truncate">{fac.full_name}</p>
                       <p className="text-xs text-slate-600 truncate">
@@ -1288,9 +1326,25 @@ export function FacultyPortalPage() {
           {/* Top Greeting Banner */}
           <div className="rounded-3xl mt-indigo-hero text-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-md border border-amber-300/20 mt-page-enter">
             <div className="flex items-center gap-3.5">
-              <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center font-extrabold text-xl shadow-sm">
-                {firstInitial}
-              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoModalOpen(true)}
+                title="Click to upload or update your Staff ID & 360° profile photo"
+                className="relative h-16 w-14 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center font-extrabold text-xl shrink-0 shadow-sm overflow-hidden ring-2 ring-amber-300/70 hover:ring-amber-300 transition"
+              >
+                {signedFacultyPhotoUrl ? (
+                  <img
+                    src={signedFacultyPhotoUrl}
+                    alt={fac.full_name}
+                    className="h-full w-full object-cover object-top"
+                  />
+                ) : (
+                  firstInitial
+                )}
+                <span className="absolute bottom-0 inset-x-0 bg-[#1A1C4B]/85 text-[9px] font-bold text-amber-200 py-0.5 flex items-center justify-center gap-0.5">
+                  <Camera className="h-2.5 w-2.5" /> Photo
+                </span>
+              </button>
               <div>
                 <p className="text-xs font-semibold text-amber-200/90">
                   {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
@@ -1511,6 +1565,26 @@ export function FacultyPortalPage() {
             </div>
           </div>
         </div>
+      )}
+      {photoToast && (
+        <div className="fixed bottom-20 right-4 z-40 rounded-xl bg-emerald-700 text-white px-4 py-2.5 text-xs font-bold shadow-lg flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 text-emerald-200" />
+          <span>{photoToast}</span>
+        </div>
+      )}
+      {photoModalOpen && fac && (
+        <FacultyPhotoUploadModal
+          institutionId={activeInstitutionId}
+          faculty={fac}
+          currentPhotoUrl={signedFacultyPhotoUrl}
+          isPreviewMode={Boolean(activePreviewCode)}
+          onClose={() => setPhotoModalOpen(false)}
+          onUploaded={() => {
+            void refetchFacultyPhoto()
+            setPhotoToast('Profile photo updated for Staff ID & 360°!')
+            window.setTimeout(() => setPhotoToast(null), 3500)
+          }}
+        />
       )}
     </div>
   )
