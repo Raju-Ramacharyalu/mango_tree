@@ -26,6 +26,12 @@ const AcademicsPage = lazy(() =>
 const AdmissionsPage = lazy(() =>
   import('@/modules/admissions/AdmissionsPage').then((m) => ({ default: m.AdmissionsPage }))
 )
+const PlacementsPage = lazy(() =>
+  import('@/modules/placements/PlacementsPage').then((m) => ({ default: m.PlacementsPage }))
+)
+const RecruiterShortlistPage = lazy(() =>
+  import('@/modules/placements/RecruiterShortlistPage').then((m) => ({ default: m.RecruiterShortlistPage }))
+)
 const HrRecruitmentPage = lazy(() =>
   import('@/modules/hr-recruitment/HrRecruitmentPage').then((m) => ({ default: m.HrRecruitmentPage }))
 )
@@ -141,6 +147,7 @@ function AppRoutes() {
           <Route path="/setter-drafter" element={<ExternalSeeDrafterPage />} />
           <Route path="/kiosk" element={<AdmissionsKioskPage />} />
           <Route path="/kiosk-tv" element={<KioskTvBoardPage />} />
+          <Route path="/recruiter-shortlist" element={<RecruiterShortlistPage />} />
           <Route path="/student" element={<LoginPage mode="STUDENT" />} />
           <Route path="/student-portal" element={<LoginPage mode="STUDENT" />} />
           <Route path="/faculty" element={<LoginPage mode="FACULTY" />} />
@@ -182,6 +189,14 @@ function AppRoutes() {
         element={
           <Suspense fallback={<RouteFallback />}>
             <KioskTvBoardPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/recruiter-shortlist"
+        element={
+          <Suspense fallback={<RouteFallback />}>
+            <RecruiterShortlistPage />
           </Suspense>
         }
       />
@@ -296,6 +311,14 @@ function AppRoutes() {
           element={
             <TierRouteGuard path="/admissions">
               <AdmissionsPage />
+            </TierRouteGuard>
+          }
+        />
+        <Route
+          path="/placements"
+          element={
+            <TierRouteGuard path="/placements">
+              <PlacementsPage />
             </TierRouteGuard>
           }
         />

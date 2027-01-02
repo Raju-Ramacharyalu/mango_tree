@@ -80,6 +80,7 @@ const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { to: '/admissions', label: 'Group Admissions', icon: UserPlus },
       { to: '/hr-recruitment', label: 'HR & Recruitment', icon: Briefcase },
+      { to: '/placements', label: 'Placements & CO-PO', icon: GraduationCap },
       { to: '/front-office', label: 'Front Office Desk', icon: Store },
     ],
   },
