@@ -25,6 +25,7 @@ import {
   UserCheck,
   UserPlus,
   TrendingUp,
+  Award,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { buildDynamicAcademicYears } from '@/services/institutionPolicy'
@@ -51,6 +52,7 @@ const NAV_GROUPS: NavGroupDef[] = [
     title: 'Overview & Intelligence',
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+      { to: '/principal-desk', label: 'Principal Office Desk', icon: Award },
       { to: '/analytics', label: 'Analytics & Insights', icon: TrendingUp },
     ],
   },

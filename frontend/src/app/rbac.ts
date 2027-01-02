@@ -359,6 +359,7 @@ export function resolveUserAccess(params: {
   } else if (effectiveTier === 'ALL') {
     for (const r of [
       '/',
+      '/principal-desk',
       '/analytics',
       '/department',
       '/committees',
@@ -415,7 +416,7 @@ export function resolveUserAccess(params: {
     canMarkRemPaid = true
   } else if (isPreviewMode) {
     if (effectiveTier === 'MANAGEMENT') {
-      for (const r of ['/', '/admissions', '/hr-recruitment', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
+      for (const r of ['/', '/principal-desk', '/admissions', '/hr-recruitment', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/academics', '/exams', '/audit-logs']) {
         routes.add(r)
       }
       ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -423,7 +424,7 @@ export function resolveUserAccess(params: {
       operationsTabs.add('mis')
       ALL_GOVERNANCE_TABS.forEach((t) => governanceTabs.add(t))
     } else if (effectiveTier === 'LEAD_TEAM') {
-      for (const r of ['/', '/admissions', '/hr-recruitment', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
+      for (const r of ['/', '/principal-desk', '/admissions', '/hr-recruitment', '/faculty-portal', '/front-office', '/department', '/committees', '/governance', '/operations', '/analytics', '/student-portal', '/academics', '/exams']) {
         routes.add(r)
       }
       ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -452,7 +453,7 @@ export function resolveUserAccess(params: {
     }
   } else {
     if (isManagementOnly) {
-      for (const r of ['/', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/admissions', '/hr-recruitment', '/front-office', '/audit-logs']) {
+      for (const r of ['/', '/principal-desk', '/analytics', '/governance', '/department', '/committees', '/academics', '/exams', '/operations', '/admissions', '/hr-recruitment', '/front-office', '/audit-logs']) {
         routes.add(r)
       }
       ;(['cycles', 'appearing', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))
@@ -464,6 +465,7 @@ export function resolveUserAccess(params: {
     if (isPrincipalOrExecutive) {
       for (const r of [
         '/',
+        '/principal-desk',
         '/analytics',
         '/governance',
         '/department',
@@ -539,7 +541,7 @@ export function resolveUserAccess(params: {
     }
 
     if (isAcademicLead) {
-      for (const r of ['/', '/department', '/committees', '/governance', '/academics', '/analytics', '/faculty-portal', '/exams', '/operations', '/hr-recruitment', '/front-office', '/student-portal']) {
+      for (const r of ['/', '/principal-desk', '/department', '/committees', '/governance', '/academics', '/analytics', '/faculty-portal', '/exams', '/operations', '/hr-recruitment', '/front-office', '/student-portal']) {
         routes.add(r)
       }
       ;(['cycles', 'registrations', 'timetable', 'appearing', 'lab-exams', 'forms-qpds', 'results'] as ExamTabId[]).forEach((t) => examTabs.add(t))

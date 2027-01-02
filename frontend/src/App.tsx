@@ -50,6 +50,9 @@ const KioskTvBoardPage = lazy(() =>
 const OperationsPage = lazy(() =>
   import('@/modules/operations/OperationsPage').then((m) => ({ default: m.OperationsPage }))
 )
+const PrincipalDeskPage = lazy(() =>
+  import('@/modules/principal-desk/PrincipalDeskPage').then((m) => ({ default: m.PrincipalDeskPage }))
+)
 const AnalyticsPage = lazy(() =>
   import('@/modules/analytics/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
 )
@@ -245,6 +248,14 @@ function AppRoutes() {
           element={
             <TierRouteGuard path="/qp-vault">
               <QpVaultPage />
+            </TierRouteGuard>
+          }
+        />
+        <Route
+          path="/principal-desk"
+          element={
+            <TierRouteGuard path="/principal-desk">
+              <PrincipalDeskPage />
             </TierRouteGuard>
           }
         />
