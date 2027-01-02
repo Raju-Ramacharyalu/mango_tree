@@ -28,6 +28,7 @@ import { StudentLiveAttendancePanel, type StudentLiveAttendanceResponse } from '
 import { StudentChallansPanel, type StudentChallansResponse } from './StudentChallansPanel'
 import { cn } from '@/utils/cn'
 import { AcademicCalendarBanner, type CalendarBannerAction } from '@/modules/academics/AcademicCalendarBanner'
+import { PortalCircularsFeed } from '@/modules/principal-desk/PortalCircularsFeed'
 import { resolveCohortScope } from '@/modules/academics/calendarHelpers'
 import {
   groupConsolidatedResultsBySemester,
@@ -698,6 +699,14 @@ export function StudentPortalPage() {
                       onNavigateAction={handleStudentCalAction}
                     />
                   )}
+                  {activeInstitutionId && (
+                    <PortalCircularsFeed
+                      institutionId={activeInstitutionId}
+                      institutionName={institutionName}
+                      audiences={['ALL', 'STUDENTS']}
+                      compact
+                    />
+                  )}
                   {activeInstitutionId && stu?.id && (
                     <StudentProgressionCard institutionId={activeInstitutionId} studentId={stu.id} compact />
                   )}
@@ -982,6 +991,14 @@ export function StudentPortalPage() {
               cohortScopes={studentCohortScopes}
                     programCodes={stu?.program_code ? [stu.program_code] : []}
               onNavigateAction={handleStudentCalAction}
+            />
+          )}
+
+          {activeInstitutionId && (
+            <PortalCircularsFeed
+              institutionId={activeInstitutionId}
+              institutionName={institutionName}
+              audiences={['ALL', 'STUDENTS']}
             />
           )}
 

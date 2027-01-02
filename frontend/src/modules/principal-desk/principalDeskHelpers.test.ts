@@ -5,6 +5,7 @@ import {
   classifyTapalDueStatus,
   computeTotalPendingApprovals,
 } from './principalDeskHelpers'
+import { filterCircularsForAudience } from './PortalCircularsFeed'
 
 describe('principalDeskHelpers', () => {
   it('sums all five principal approval queues accurately', () => {
@@ -54,5 +55,15 @@ describe('principalDeskHelpers', () => {
     ])
     expect(csv.startsWith('\uFEFFRegister_No,')).toBe(true)
     expect(csv).toContain('"INW-27-0001","INWARD","2027-01-02","VTU"')
+  })
+
+  it('filters published circulars strictly by target audience for Student and Faculty portals', () => {
+    const sample = [
+      { id: '1', ref_number: 'R1', doc_type: 'CIRCULAR' as const, academic_year: '2026-27', issue_date: '2027-01-02', subject: 'Campus Holiday', body_text: 'Body', target_audience: 'ALL' as const, priority: 'NORMAL' as const, status: 'PUBLISHED' as const, copy_to_list: null, signatory_label: 'Principal', include_signature: true, published_at: null, created_at: '' },
+      { id: '2', ref_number: 'R2', doc_type: 'OFFICE_ORDER' as const, academic_year: '2026-27', issue_date: '2027-01-02', subject: 'Faculty Appraisal', body_text: 'Body', target_audience: 'FACULTY' as const, priority: 'IMPORTANT' as const, status: 'PUBLISHED' as const, copy_to_list: null, signatory_label: 'Principal', include_signature: true, published_at: null, created_at: '' },
+      { id: '3', ref_number: 'R3', doc_type: 'NOTICE' as const, academic_year: '2026-27', issue_date: '2027-01-02', subject: 'Draft Notice', body_text: 'Body', target_audience: 'STUDENTS' as const, priority: 'NORMAL' as const, status: 'DRAFT' as const, copy_to_list: null, signatory_label: 'Principal', include_signature: true, published_at: null, created_at: '' },
+    ]
+    expect(filterCircularsForAudience(sample, ['ALL', 'STUDENTS']).map((c) => c.id)).toEqual(['1'])
+    expect(filterCircularsForAudience(sample, ['ALL', 'FACULTY', 'NON_TEACHING', 'HODS']).map((c) => c.id)).toEqual(['1', '2'])
   })
 })

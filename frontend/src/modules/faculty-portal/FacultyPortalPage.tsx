@@ -24,6 +24,7 @@ import {
   Handshake,
   Layers,
   LogOut,
+  Award,
 } from 'lucide-react'
 import { supabase } from '@/services/supabase'
 import { useAppStore } from '@/app/useAppStore'
@@ -46,6 +47,9 @@ const FacultyGrowthAgreementsPanel = lazy(() =>
 const FacultyQuestionBankPanel = lazy(() =>
   import('./FacultyQuestionBankPanel').then((m) => ({ default: m.FacultyQuestionBankPanel }))
 )
+const FacultySelfServicePanel = lazy(() =>
+  import('./FacultySelfServicePanel').then((m) => ({ default: m.FacultySelfServicePanel }))
+)
 
 function FacultyPanelFallback() {
   return (
@@ -56,9 +60,10 @@ function FacultyPanelFallback() {
 }
 import { cn } from '@/utils/cn'
 import { AcademicCalendarBanner, type CalendarBannerAction } from '@/modules/academics/AcademicCalendarBanner'
+import { PortalCircularsFeed } from '@/modules/principal-desk/PortalCircularsFeed'
 import { resolveCohortScope } from '@/modules/academics/calendarHelpers'
 
-type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements' | 'qbank'
+type FacultyView = 'home' | 'course_book' | 'ia_marks' | 'ia_drafter' | 'see_duties' | 'invigilation' | 'evaluation' | 'syllabus' | 'updates' | 'agreements' | 'qbank' | 'self_service'
 
 interface FeedItem {
   id: string
@@ -419,6 +424,17 @@ export function FacultyPortalPage() {
           faculty={fac}
           allocations={allocations}
           syllabi={syllabi}
+          isPreviewMode={Boolean(activePreviewCode)}
+          onBack={() => setView('home')}
+        />
+      )
+    }
+    if (view === 'self_service') {
+      return (
+        <FacultySelfServicePanel
+          institutionId={activeInstitutionId}
+          academicYear={activeAcademicYear}
+          faculty={fac}
           isPreviewMode={Boolean(activePreviewCode)}
           onBack={() => setView('home')}
         />
@@ -1100,6 +1116,23 @@ export function FacultyPortalPage() {
                   <span className="text-xs font-bold text-amber-300 shrink-0">Open →</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setView('self_service')}
+                  className="w-full rounded-2xl bg-white border border-amber-200/80 px-3.5 py-3 text-left flex items-center justify-between gap-2 shadow-xs hover:border-amber-400 mt-card-lift"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-9 w-9 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center shrink-0">
+                      <Award className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-[#1A1C4B] truncate">R&amp;D, FDPs &amp; Leave Requests</p>
+                      <p className="text-[10px] text-slate-600 truncate">Submit publications, workshops &amp; leaves to Principal Desk</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
+                </button>
+
                 {allocations.length > 0 && (
                   <div className="rounded-3xl bg-white border border-amber-200/75 shadow-xs p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
@@ -1131,6 +1164,13 @@ export function FacultyPortalPage() {
                     ))}
                   </div>
                 )}
+
+                <PortalCircularsFeed
+                  institutionId={activeInstitutionId}
+                  institutionName={instName}
+                  audiences={['ALL', 'FACULTY', 'NON_TEACHING', 'HODS']}
+                  compact
+                />
 
                 <AcademicCalendarBanner
                   institutionId={activeInstitutionId}
@@ -1238,6 +1278,11 @@ export function FacultyPortalPage() {
             cohortScopes={facultyCohortScopes}
             programCodes={Array.from(new Set(allocations.map((a) => a.program_code)))}
             onNavigateAction={handleFacultyCalAction}
+          />
+          <PortalCircularsFeed
+            institutionId={activeInstitutionId}
+            institutionName={instName}
+            audiences={['ALL', 'FACULTY', 'NON_TEACHING', 'HODS']}
           />
           {/* Top Greeting Banner */}
           <div className="rounded-3xl mt-indigo-hero text-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-md border border-amber-300/20 mt-page-enter">
@@ -1412,6 +1457,20 @@ export function FacultyPortalPage() {
                   </div>
                 </div>
                 <span className="text-xs font-bold text-indigo-700 shrink-0">Open →</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('self_service')}
+                className="w-full rounded-xl border border-purple-200 bg-purple-50/70 px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-purple-100 transition mb-2"
+              >
+                <div className="flex items-center gap-2">
+                  <Award className="h-4 w-4 text-purple-700 shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-purple-950">My R&amp;D, FDPs &amp; Leave Requests</p>
+                    <p className="text-[10px] text-purple-800">Submit papers, workshops &amp; leaves directly to Principal Desk</p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-purple-800 shrink-0">Open →</span>
               </button>
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-slate-900">Actions Required</h3>
