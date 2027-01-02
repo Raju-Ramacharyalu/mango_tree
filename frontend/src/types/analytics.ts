@@ -97,3 +97,166 @@ export interface MarksAuditLogRow {
   changed_by_label: string | null
   created_at: string
 }
+
+export type StaffCategoryType = 'TEACHING' | 'NON_TEACHING'
+
+export interface FacultyStaffDirectoryItem {
+  id: string
+  employee_code: string
+  full_name: string
+  email: string | null
+  phone: string | null
+  designation: string
+  department_label: string
+  branch_label: string
+  unit_code: string | null
+  unit_name: string | null
+  is_evaluator: boolean
+  is_active: boolean
+  has_pin: boolean
+  has_portal_user: boolean
+  payee_group: string | null
+  staff_category: StaffCategoryType
+  allocations_count: number
+  exam_duties_count: number
+}
+
+export interface Faculty360AllocationItem {
+  id: string
+  academic_year: string
+  term: string
+  program_code: string
+  program_name: string
+  semester_number: number
+  section_name: string
+  course_code: string
+  course_title: string
+  credits: number
+  is_active: boolean
+  sessions_logged: number
+  hours_logged: number
+  avg_attendance_pct: number | null
+  last_session_date: string | null
+  lesson_topics_total: number
+  lesson_topics_completed: number
+  cie_status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | null
+  cie_submitted_at: string | null
+  cie_approved_at: string | null
+}
+
+export interface Faculty360IaDuty {
+  id: string
+  cycle_code: string
+  academic_year: string
+  course_code: string
+  course_title: string
+  ia_number: number
+  num_sets: number
+  qp_pattern: string
+  status: string
+  updated_at: string
+}
+
+export interface Faculty360SeeNomination {
+  id: string
+  cycle_code: string
+  academic_year: string
+  course_code: string
+  course_title: string
+  department_name: string
+  nomination_status: string
+  is_selected: boolean
+  is_received: boolean
+  paper_submitted: boolean
+  created_at: string
+}
+
+export interface Faculty360InvigilationDuty {
+  id: string
+  cycle_code: string
+  exam_date: string
+  session_code: string
+  duty_role: string
+  room_number: string | null
+  status: string
+  remarks: string | null
+}
+
+export interface Faculty360EvaluationDuty {
+  id: string
+  cycle_code: string
+  course_code: string
+  course_title: string
+  fifo_rank: number
+  assigned_bundles_count: number
+  assigned_scripts_count: number
+  status: string
+  invited_at: string
+  completed_at: string | null
+}
+
+export interface Faculty360RemunerationBill {
+  id: string
+  bill_number: string
+  cycle_code: string
+  gross_amount: number
+  allowance_amount: number
+  deduction_amount: number
+  net_payable: number
+  status: string
+  payment_mode: string | null
+  payment_reference: string | null
+  paid_at: string | null
+  settlement_batch_code: string | null
+  created_at: string
+}
+
+export interface Faculty360LeaveItem {
+  id: string
+  start_date: string
+  end_date: string
+  leave_type: string
+  reason: string | null
+  status: string
+}
+
+export interface Faculty360MentoringItem {
+  id: string
+  cycle_code: string
+  usn: string
+  student_name: string
+  program_code: string
+  plan_type: string
+  risk_band: string
+  baseline_score: number | null
+  post_score: number | null
+  lift_delta: number | null
+  remedial_sessions_attended: number
+  status: string
+}
+
+export interface FacultyStaff360Response {
+  found: boolean
+  reason?: string
+  can_view_finance?: boolean
+  can_view_coe?: boolean
+  staff?: FacultyStaffDirectoryItem & {
+    membership_status?: string | null
+    joined_at?: string | null
+    created_at?: string
+  }
+  allocations?: Faculty360AllocationItem[]
+  ia_duties?: Faculty360IaDuty[]
+  see_nominations?: Faculty360SeeNomination[]
+  invigilation_duties?: Faculty360InvigilationDuty[]
+  evaluation_duties?: Faculty360EvaluationDuty[]
+  qbank_summary?: {
+    total: number
+    approved: number
+    submitted: number
+    courses_count: number
+  }
+  remuneration_bills?: Faculty360RemunerationBill[]
+  leave_logs?: Faculty360LeaveItem[]
+  mentoring_plans?: Faculty360MentoringItem[]
+}

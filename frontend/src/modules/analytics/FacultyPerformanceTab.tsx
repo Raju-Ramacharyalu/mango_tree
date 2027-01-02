@@ -10,9 +10,11 @@ import { cn } from '@/utils/cn'
 export function FacultyPerformanceTab({
   institutionId,
   cycle,
+  onSelectFaculty,
 }: {
   institutionId: string
   cycle: ExamCycle | null
+  onSelectFaculty?: (query: string) => void
 }) {
   const [csvRows, setCsvRows] = useState<FacultyPerfSummaryRow[] | null>(null)
   const [matchInfo, setMatchInfo] = useState<string | null>(null)
@@ -189,7 +191,20 @@ export function FacultyPerformanceTab({
               ) : (
                 activeRows.map((r, i) => (
                   <tr key={`${r.faculty_name}-${r.course_code}-${i}`} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5 font-semibold text-slate-900">{r.faculty_name}</td>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">
+                      {onSelectFaculty ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectFaculty(r.faculty_code || r.faculty_name)}
+                          className="text-left hover:text-indigo-700 hover:underline"
+                          title="Open Faculty / Staff 360° Dossier"
+                        >
+                          {r.faculty_name}
+                        </button>
+                      ) : (
+                        r.faculty_name
+                      )}
+                    </td>
                     <td className="px-4 py-2.5 font-mono font-bold text-indigo-900">{r.course_code}</td>
                     <td className="px-4 py-2.5 text-center">{r.registered}</td>
                     <td className="px-4 py-2.5 text-center">{r.attended}</td>

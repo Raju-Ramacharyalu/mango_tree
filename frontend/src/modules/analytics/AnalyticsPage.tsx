@@ -17,7 +17,7 @@ import type { ExamCycle } from '@/types/exams'
 import { InstitutionalOverviewTab } from './InstitutionalOverviewTab'
 import { CycleAnalyticsTab } from './CycleAnalyticsTab'
 import { Student360Tab } from './Student360Tab'
-import { FacultyPerformanceTab } from './FacultyPerformanceTab'
+import { FacultyStaff360Tab } from './FacultyStaff360Tab'
 
 const ObeMentoringTab = lazy(() =>
   import('./ObeMentoringTab').then((m) => ({ default: m.ObeMentoringTab }))
@@ -89,7 +89,7 @@ export function AnalyticsPage() {
     { id: 'overview', label: 'Institutional Overview', icon: Building2 },
     { id: 'cycle', label: 'Exam Cycle Analytics', icon: BarChart3 },
     { id: 'student360', label: 'Student 360°', icon: UserSearch },
-    { id: 'faculty', label: 'Faculty Performance', icon: GraduationCap },
+    { id: 'faculty', label: 'Faculty / Staff 360°', icon: GraduationCap },
     { id: 'obe_mentoring', label: 'OBE CO–PO & Student Uplift', icon: Target },
     { id: 'vision_mission', label: 'Vision & Mission Scorecard', icon: Compass },
   ]
@@ -98,9 +98,9 @@ export function AnalyticsPage() {
     <div className="space-y-5">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Global Analytics &amp; Student 360°</h1>
+          <h1 className="text-xl font-bold text-slate-900">Global Analytics &amp; 360° Profiles</h1>
           <p className="text-sm text-slate-500">
-            Read-only institutional intelligence, cross-cycle student transcripts, and faculty pass-rate analytics.
+            Read-only institutional intelligence, cross-cycle Student 360° transcripts, and Faculty / Staff 360° dossiers.
           </p>
         </div>
 
@@ -170,7 +170,13 @@ export function AnalyticsPage() {
       {activeTab === 'overview' && <InstitutionalOverviewTab institutionId={activeInstitutionId} />}
       {activeTab === 'cycle' && <CycleAnalyticsTab institutionId={activeInstitutionId} cycle={activeCycle} />}
       {activeTab === 'student360' && <Student360Tab institutionId={activeInstitutionId} />}
-      {activeTab === 'faculty' && <FacultyPerformanceTab institutionId={activeInstitutionId} cycle={activeCycle} />}
+      {activeTab === 'faculty' && (
+        <FacultyStaff360Tab
+          institutionId={activeInstitutionId}
+          institutionName={activeMembership?.institution.name ?? 'Institution'}
+          cycle={activeCycle}
+        />
+      )}
       {activeTab === 'obe_mentoring' && (
         <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading OBE CO–PO &amp; Uplift Desk...</div>}>
           <ObeMentoringTab
